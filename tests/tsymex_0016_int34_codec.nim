@@ -53,20 +53,21 @@ suite "INT-34 C1: Soundness":
     check n > 1000
 
   test "the encoding's bytes":
-    check encodeSoundness(Soundness()) == "4:0:0:0:0:0"
+    check encodeSoundness(Soundness()) == "5:0:0:0:0:0"
     check encodeSoundness(Soundness(pathTaint: {scSpurious},
                                     runTaint: {scSpurious, scIncomplete},
                                     replay: rsConfirmed, witnessUnsafe: true,
                                     witnessUndefined: {UbOrdinal(0), UbOrdinal(3)},
                                     runDependence: {rdReplay})) ==
-      "4:1:3:2:1:9:4"
-    check soundnessMeta(Soundness()) == {"soundness": "4:0:0:0:0:0"}.toTable
+      "5:1:3:2:1:9:4"
+    check soundnessMeta(Soundness()) == {"soundness": "5:0:0:0:0:0"}.toTable
 
   test "a decode refuses what no encode writes":
-    for v in ["", "4", "3:0:0:0:0", "5:0:0:0:0:0", "4:0:0:0:0:00",
-              "4:0:0:0:0:01", "4:4:0:0:0:0", "4:0:0:5:0:0", "4:0:0:0:2:0",
-              "4:0:0:0:0:0:0", "4:0:0:0:0:0:8", "4:0:0:0:0:x",
-              "4:10:0:0:0:0", "4:0:0:0:0:0:1:1", "4:0:0:0:0:" & $(1 shl 30)]:
+    for v in ["", "5", "3:0:0:0:0", "4:0:0:0:0:0", "6:0:0:0:0:0",
+              "5:0:0:0:0:00",
+              "5:0:0:0:0:01", "5:8:0:0:0:0", "5:0:0:6:0:0", "5:0:0:0:2:0",
+              "5:0:0:0:0:0:0", "5:0:0:0:0:0:8", "5:0:0:0:0:x",
+              "5:10:0:0:0:0", "5:0:0:0:0:0:1:1", "5:0:0:0:0:" & $(1 shl 30)]:
       check decodeSoundness(v).isNone
     check storedSoundness(initTable[string, string]()).isNone
 

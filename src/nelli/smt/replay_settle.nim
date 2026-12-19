@@ -153,7 +153,10 @@ proc settleCandidate*(raw: RawResult; c: SatCandidate;
   ##     (`sxSat`/`sxRaised`) carrying its model as the witness, its
   ##     `pathTaint` (still `scSpurious`, with RFC-0005 S11's `replay =
   ##     rsConfirmed` beside it -- the one writer of `rsConfirmed`) and its
-  ##     own extraction errors after the run's. RFC-0005 0.9.1 (WA-2): a child
+  ##     own extraction errors after the run's. RFC-0016 K9d-gN: a candidate
+  ##     whose path read an unwritten global's entry value (`scAmbient`)
+  ##     settles `rsAmbient` instead (not trusted), and the bit is dropped
+  ##     from the settled `pathTaint`. RFC-0005 0.9.1 (WA-2): a child
   ##     that ended or hung after the target sets `witnessUnsafe`, with a
   ##     `feReplayCrashed`/`feReplayTimedOut` hint (`confirmedEnding`). No
   ##     `diagnostics`: every other finding is either a candidate nobody
@@ -191,12 +194,20 @@ proc settleCandidate*(raw: RawResult; c: SatCandidate;
   # RFC-0005 S11: the claim's soundness -- its own path, the run's
   # coordinate (re-derived: the candidate's extraction errors are now part
   # of this result's error list), and the replay that confirmed it.
-  result.soundness    = Soundness(pathTaint: c.pathTaint,
+  # RFC-0016 K9d-gN: a confirmation of a path that read an unwritten global's
+  # entry value (`scAmbient`) was made under the host's globals, which the
+  # witness does not carry: `rsAmbient`, not trusted. The bit is consumed
+  # here, so a settled `pathTaint` never holds it.
+  let settledReplay =
+    if replayed.replayStatus == rsConfirmed and scAmbient in c.pathTaint:
+      rsAmbient
+    else: replayed.replayStatus
+  result.soundness    = Soundness(pathTaint: c.pathTaint - {scAmbient},
                                   buildSegment: raw.soundness.buildSegment,   # RFC-0016 K5a
                                   buildRow: raw.soundness.buildRow,
                                   witnessUndefined: liftedUndefined(c, lift),   # RFC-0016 W1-d3, W3-z R7
                                   runTaint: runTaintOf(result.errors),
-                                  replay: replayed.replayStatus,
+                                  replay: settledReplay,
                                   witnessUnsafe: c.witnessUnsafe or replayed.endsChild,   # RFC-0016 WA-B (S4)
                                   runDependence: raw.soundness.runDependence +
                                                  replayed.runDependence)

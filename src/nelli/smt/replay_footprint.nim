@@ -95,7 +95,10 @@ func replayEligible*(pathTaint: Taint): bool =
   ## eligible. A `dcFabricated` candidate is thereby `roInconclusive` by
   ## construction, at no cost (§0.3: the k-unroll SAT payoff is empty), and
   ## that is the bound on the non-termination hazard.
-  pathTaint <= pathTaint(dcFreshSymbol)
+  ## RFC-0016 K9d-gN: `scAmbient` is not a degrade's channel but the fact the
+  ## path read a global's entry value, which the replay gate does not weigh
+  ## (the replay is where that value is the host's: `settleCandidate`).
+  pathTaint - {scAmbient} <= pathTaint(dcFreshSymbol)
 
 func replayInScope*(target: SymexTarget): bool =
   ## RFC-0005 §4.2 "Defect-flavoured targets": the target kinds replay may

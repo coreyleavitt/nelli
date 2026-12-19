@@ -32,9 +32,9 @@ import ../engine/types as engineTypes
 
 const soundnessMetaKey = "soundness"
   ## The metadata key of the stored `Soundness`.
-const soundnessMetaVersion = "4"
+const soundnessMetaVersion = "5"
   ## The encoding's own version:
-  ## `"4:<pathTaint>:<runTaint>:<replay>:<unsafe>:<undefined>"`, each taint a
+  ## `"5:<pathTaint>:<runTaint>:<replay>:<unsafe>:<undefined>"`, each taint a
   ## bitmask over `SoundnessChannel` ordinals, `replay` the `ReplayStatus`'s
   ## ordinal and `unsafe` `witnessUnsafe` as `0`/`1`. RFC-0016 W1-d3: the
   ## sixth field is `witnessUndefined`, a canonical decimal integer of any
@@ -50,7 +50,8 @@ const soundnessMetaVersion = "4"
   ## it was proved under: a miss (a cold start), not an error. Review R2 (DD1):
   ## version 3 is the one where `witnessUnsafe` also marks an unconfirmed
   ## witness whose replay ended its child; a version 2 record cannot say so,
-  ## and is a miss.
+  ## and is a miss. RFC-0016 K9d-gN: version 5 adds `scAmbient` (taint bit 2)
+  ## and `rsAmbient` (replay 5); a version 4 record is a miss.
 
 func taintBits(t: Taint): int =
   for c in t: result = result or (1 shl ord(c))
@@ -70,10 +71,11 @@ const
   allRunBits = (1 shl (ord(high(RunDependence)) + 1)) - 1
 static:
   doAssert ord(scSpurious) == 0 and ord(scIncomplete) == 1 and
-           high(SoundnessChannel) == scIncomplete
+           ord(scAmbient) == 2 and high(SoundnessChannel) == scAmbient
   doAssert ord(rsUnsettled) == 0 and ord(rsNotNeeded) == 1 and
            ord(rsConfirmed) == 2 and ord(rsUnconfirmed) == 3 and
-           ord(rsRefused) == 4 and high(ReplayStatus) == rsRefused
+           ord(rsRefused) == 4 and ord(rsAmbient) == 5 and
+           high(ReplayStatus) == rsAmbient
   doAssert ord(rdQueryTimeout) == 0 and ord(rdNativeStack) == 1 and
            ord(rdReplay) == 2 and high(RunDependence) == rdReplay
   doAssert allBits <= 9 and allRunBits <= 9 and ord(high(ReplayStatus)) <= 9

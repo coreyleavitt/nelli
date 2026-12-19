@@ -2302,7 +2302,7 @@ const renderAsChoicesVersion* = "12"
 ##   and every aliasing parameter. A read of it taints the path
 ##   `feGlobalHavoc`: an `sxUnsat` stands for every entry value, a hit is
 ##   decided only when a replay of the compiled program (which carries the
-##   global as the process holds it) confirms it. Verdicts change: a read of
+##   global as the process holds it) confirms it; K9d-gN (976->977): that confirmation is `rsAmbient`, not trusted, as the witness does not carry the global. Verdicts change: a read of
 ##   such a global, `feGlobalReadUnmodelled` before, is decided or replay-refuted.
 
 ## - RFC-0016 W-40b (579->580, renumbered from 587 at landing): a closure iterator held in a `let` (`let c = it;
@@ -2770,7 +2770,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 slice 114mt' (973->974): the variant reads of a ref cell -- the whole read `p[]`, the arm field read, and the carry of a same-branch discriminator move -- assert the input cell's well-formedness only where the read is not of the value the heap's last store wrote there (`cellStoredAt`), as 114mt made the plain deref. Verdicts unchanged; no key bytes change.
 ## - RFC-0016 slice 114mt'' (974->975): `checkExact`'s uncapped route asks a query that mentions a string / seq but has no leaf to cap theory-free first (`groundFactsFirst`: no sequence theory plus `seqRangeFacts`, under `factsFirstRLimit`), returning its UNSAT before the sequence search. An unknown can become UNSAT. No key bytes change.
 ## - RFC-0016 HRV-13e item 2 (975->976, a placeholder number): the value-level `if` join (`mergeValueIf`, with the `elif` and `case` forms) is the concolic follow walk's only. The whole-run gate's tail walk (`tailGate`) follows the witness's own arm, which its pins decide, as it did before the join: the join built both arms' terms (`ite(k > 0, "pos", "neg" ++ str.from_int(k))`), spent the run's tail budget and failed a replay-confirmed sat closed (`ubTailUnverified`). Verdicts change (a trusted sat where the tail was unverified); key bytes unchanged.
-const symexWalkerVersion* = "976"
+## - RFC-0016 K9d-gN (976->977): a candidate whose path read the entry value of a module-level global no write on it set (`feGlobalHavoc` from an unwritten global, `scAmbient`) and whose replay confirms the hit settles `rsAmbient`, not `rsConfirmed`: the replay child is forked from the host, so it ran under the host's globals, which the witness does not carry (`pinFind`, a fresh process, failed on the same witness). Not a `{.noinit.}` local, a variant's bytes or an opaque call's havoc, which the replay reproduces. Such candidates are replayed after the others, so a trusted claim on another path still wins; an `rsAmbient` claim is never stored (`cacheable`), and the verdict encoding is version 5 (`scAmbient`, `rsAmbient`). Verdicts change: such claims go from trusted `rsConfirmed` to untrusted `rsAmbient`, with status `sxSat` unchanged; key bytes unchanged.
+const symexWalkerVersion* = "977"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

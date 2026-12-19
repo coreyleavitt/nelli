@@ -38,7 +38,7 @@ suite "INT-34 (1): gap and hint kinds are enums":
     let db = inMemoryDatabase()
     let key = symexCacheKeyForFn(int34Fn, tLabel("int34"),
                                  defaultSymexSettings())
-    var meta = {"soundness": "4:0:0:1:0:0", "gapsv": "1", "gapsn": "1",
+    var meta = {"soundness": "5:0:0:1:0:0", "gapsv": "1", "gapsn": "1",
                 "gapsc0": "0", "gapsk0": "feOpaqueCallUnmodelled",
                 "gapsm0": "m"}.toTable
     db.save(key & cacheKeyUnknown, @[], meta, verdictCacheMaxEntries)
@@ -139,7 +139,7 @@ proc seed(db: ExampleDatabase): seq[string] =
     db.save(k, @[integerChoice(1, 0, 9, 0)], {"soundness": "x"}.toTable, 4)
   let mine = symexCacheKeyForFn(int34Fn, tLabel("int34"),
                                 defaultSymexSettings()) & cacheKeyUnknown
-  db.save(mine, @[], {"soundness": "4:0:0:1:0:0"}.toTable, 4)
+  db.save(mine, @[], {"soundness": "5:0:0:1:0:0"}.toTable, 4)
   db.save("myTestId", @[integerChoice(3, 0, 9, 0)], 4)
   db.save("sx2-looking but not a key", @[integerChoice(4, 0, 9, 0)], 4)
   @[mine, "myTestId", "sx2-looking but not a key"]

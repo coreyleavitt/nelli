@@ -2071,7 +2071,7 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 slice 114mt' (973->974): the variant reads of a stored ref cell assert no input-cell facts; key bytes unchanged.
     ## RFC-0016 slice 114mt'' (974->975): an uncapped string / seq query is asked theory-free first; key bytes unchanged.
     ## RFC-0016 HRV-13e item 2 (975->976): the value-level `if` join is the concolic follow walk's only; the tail walk follows the witness's arm; key bytes unchanged.
-    check symexWalkerVersion == "976"
+    check symexWalkerVersion == "977"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

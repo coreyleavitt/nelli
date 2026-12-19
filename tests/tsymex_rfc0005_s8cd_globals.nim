@@ -13,6 +13,7 @@
 import std/[unittest, strutils, sets]
 import nelli/symex
 import nelli/smt/canonicalize
+import nelli/smt/soundness
 from ./s8cu_helpers import pinFind
 import nelli/engine/markers
 
@@ -111,6 +112,19 @@ proc entryAfterElemWrite(p: ptr int; k: int) =
   gN[0] = k
   if p != nil and p[] == 3: symexTarget("p_ini")
 
+var gOwn: int
+
+proc opSetOwn(a: int) {.symexOpaque.} =
+  gOwn = a
+
+proc ownedThenRead(v: int) =
+  # RFC-0016 K9d-gN: the walk writes `gOwn` before the opaque call reads or
+  # sets it, so no entry value of a global is observed: the replay's child
+  # carries the whole state from the witness.
+  gOwn = 0
+  opSetOwn(v)
+  if gOwn == 5: symexTarget("k9gn_own")
+
 proc popMayDangle(p: ptr int) =
   # A resize may move the buffer: still declines, on this path.
   discard gN.pop()
@@ -145,7 +159,29 @@ suite "S8cd item 2: a ptr of unknown origin over a global's entry cell":
     let r = pinFind(entryAfterElemWrite, tLabel("p_ini"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status in {sxSat, sxUnknown, sxRaised}
+    check r.errors.hasKind(feGlobalHavoc)   # K9d-gN: strengthened
     check not r.errors.hasKind(feUnsupportedOp)
+
+  test "K9d-gN: a hit through a global's entry value is ambient, not trusted":
+    # Not order-dependent: the global is set here, so the replay child, forked
+    # from this process, runs with `gN = @[1]` and confirms a witness that
+    # does not set it. A fresh process would raise IndexDefect first.
+    gN = @[1]
+    let r = symexFind(entryAfterElemWrite, tLabel("p_ini"))
+    checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+    check r.status == sxSat
+    check r.soundness.replay == rsAmbient
+    check not r.trusted
+    check r.errors.hasKind(feGlobalHavoc)
+    check scAmbient notin r.soundness.pathTaint
+
+  test "K9d-gN: a global the walk owns stays a trusted replay-confirmed hit":
+    let r = symexFind(ownedThenRead, tLabel("k9gn_own"))
+    checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+    check r.status == sxSat
+    check r.soundness.replay == rsConfirmed
+    check r.trusted
+    check r.errors.hasKind(feGlobalHavoc)   # the opaque call's havoc
 
   test "a pop still declines: the pointer may dangle":
     let r = symexFind(popMayDangle, tLabel("p_dangle"))
@@ -262,3 +298,5 @@ suite "S8cd item 5: a receiver is not observed whole":
 suite "S8cd":
   test "walker floor":
     check parseInt(symexWalkerVersion) >= 249
+  test "K9d-gN walker floor":
+    check parseInt(symexWalkerVersion) >= 977

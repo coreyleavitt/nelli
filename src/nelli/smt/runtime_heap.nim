@@ -4174,7 +4174,8 @@ proc multiRefImageRead(ptrExpr: IRExpr; mv: IRType; axIx: int; field: string;
            not unwrittenIndependent(ctx, ex, exactVal.get, newSeq[Z3Bool](),
                                     w.settings):
           taintInPlace(ex, w.degrade(unwrittenKind(part), unwrittenMsg(part),
-                                     ub = unwrittenUb(part)))
+                                     ub = unwrittenUb(part),
+                                     ambient = unwrittenAmbient(part)))
         result.add ex
         # only a discriminator's bytes can be no value of it
         declined = if isDisc: some(outCond and not inR) else: none(Z3Bool)
@@ -4765,7 +4766,8 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
                 if part.len > 0:
                   taintInPlace(exact, w.degrade(unwrittenKind(part),
                                                 unwrittenMsg(part),
-                                                ub = unwrittenUb(part)))
+                                                ub = unwrittenUb(part),
+                                                ambient = unwrittenAmbient(part)))
                 survivors.add exact
             else:
               survivors.add inactiveFieldSide(forkPath(cpA, basePc, cpA.env),
@@ -4849,7 +4851,8 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
           if partIn.len > 0:
             taintInPlace(child, w.degrade(unwrittenKind(partIn),
                                           unwrittenMsg(partIn),
-                                          ub = unwrittenUb(partIn)))
+                                          ub = unwrittenUb(partIn),
+                                          ambient = unwrittenAmbient(partIn)))
           survivors.add child
       return exact(survivors)
     let sortTy = if isField: stmt.dObjTy else: stmt.dElemTy
@@ -5082,14 +5085,16 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
               let hit = forkPath(cp2, cp2.pc & @[tr.unwritten.get], hitEnv)
               taintInPlace(hit, w.degrade(unwrittenKind(tr.part),
                                           unwrittenMsg(tr.part),
-                                          ub = unwrittenUb(tr.part)))
+                                          ub = unwrittenUb(tr.part),
+                                          ambient = unwrittenAmbient(tr.part)))
               survivors.add hit
             cp2.pc.add not tr.unwritten.get
           # The pointer's own cell may hold one (an `addr` actual's copy).
           let unwritten = unwrittenIn(valSV)
           if unwritten.len > 0 and unwrittenKind(unwritten) == feGlobalHavoc:
             taintInPlace(cp2, w.degrade(feGlobalHavoc, unwrittenMsg(unwritten),
-                                        ub = unwrittenUb(unwritten)))
+                                        ub = unwrittenUb(unwritten),
+                                        ambient = unwrittenAmbient(unwritten)))
           elif unwritten.len > 0:
             survivors.add degradeHeapArmForPath(cp2, stmt.dElemTy,
               stmt.dRetName, "__ptrTargetRead",

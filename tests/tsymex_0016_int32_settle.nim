@@ -49,7 +49,7 @@ suite "INT-32 (1): a malformed gaps record is a miss for the whole record":
     let key = symexCacheKeyForFn(int32GapsFn, tLabel("int32_gaps"),
                                  defaultSymexSettings())
     # Two gaps declared; the second's class is missing.
-    var meta = {"soundness": "4:0:0:1:0:0", "gapsv": "1", "gapsn": "2",
+    var meta = {"soundness": "5:0:0:1:0:0", "gapsv": "1", "gapsn": "2",
                 "gapsc0": "0", "gapsk0": "feOpaqueCallUnmodelled",
                 "gapsm0": "first", "gapsk1": "feOpaqueCallUnmodelled",
                 "gapsm1": "second"}.toTable
@@ -76,7 +76,7 @@ suite "INT-32 (1): a malformed gaps record is a miss for the whole record":
     let db = inMemoryDatabase()
     let key = symexCacheKeyForFn(int32GapsFn, tLabel("int32_gaps"),
                                  defaultSymexSettings())
-    db.save(key & cacheKeySat, @[], {"soundness": "4:0:0:1:0:0",
+    db.save(key & cacheKeySat, @[], {"soundness": "5:0:0:1:0:0",
             "gapsv": "1", "gapsn": "x"}.toTable, 64)
     check loadSymexWitnesses(db, int32GapsFn, tLabel("int32_gaps"),
                              defaultSymexSettings()).len == 0
@@ -85,7 +85,7 @@ suite "INT-32 (1): a malformed gaps record is a miss for the whole record":
     let db = inMemoryDatabase()
     let key = symexCacheKeyForFn(int32GapsFn, tLabel("int32_gaps"),
                                  defaultSymexSettings())
-    db.save(key & cacheKeyUnknown, @[], {"soundness": "4:0:0:1:0:0"}.toTable,
+    db.save(key & cacheKeyUnknown, @[], {"soundness": "5:0:0:1:0:0"}.toTable,
             verdictCacheMaxEntries)
     check loadSymexVerdict(db, int32GapsFn, tLabel("int32_gaps"),
                            defaultSymexSettings()).isSome

@@ -60,6 +60,18 @@ type
                   ## path may be spurious. Blocks sxSat for THIS path.
     scIncomplete  ## under-approximating: modelled ⊆ real. A proof over such a
                   ## run may have missed behaviours. Blocks sxUnsat RUN-WIDE.
+    scAmbient     ## RFC-0016 K9d-gN. A PATH-only bit, never a run coordinate
+                  ## (`runTaint` is derived from the recorded errors, which
+                  ## never name it): the path read the ENTRY value of a
+                  ## module-level global that no write on it set (`feGlobalHavoc`
+                  ## from `unwrittenKind`, not from a `{.noinit.}` local, a
+                  ## variant's bytes or an opaque call's effect summary). A
+                  ## replay forked from the host runs with the host's value of
+                  ## that global, which the witness does not carry, so a
+                  ## confirmation is `rsAmbient`, not `rsConfirmed`. Always
+                  ## beside `scSpurious` (the same degrade), so it blocks
+                  ## nothing by itself, and `settleCandidate` strips it: a
+                  ## settled `Soundness.pathTaint` never holds it
 
   Taint* = set[SoundnessChannel]
     ## RFC-0005 §2.1. The powerset lattice on two elements: `⊥ = {}` (clean,
@@ -115,6 +127,19 @@ type
                    ## in its own process, cold or from the cache. Stored when
                    ## the refusal is the build's (the replay mode is keyed);
                    ## not when it was the moment's (`rdReplay`, `cacheable`)
+    rsAmbient      ## RFC-0016 K9d-gN. A replay confirmed the hit, but the
+                   ## replay ran with the host process's globals and the path
+                   ## read the entry value of a module-level global the witness
+                   ## does not set (`scAmbient`): the hit is shown from that
+                   ## ambient state only, so the witness alone is not shown to
+                   ## reach it. The status stands (`sxSat` / `sxRaised`: the
+                   ## program does reach the target for some entry value the
+                   ## process held) but the claim is not `trusted()`, since a
+                   ## trusted claim must be reproducible from its witness (the
+                   ## verdict cache would serve it to a process whose globals
+                   ## differ). Runnable in the host as `rsUnconfirmed` is: a
+                   ## consumer running the witness learns whether it reaches
+                   ## the target in ITS state. Never stored (`cacheable`)
 
   RunDependence* = enum
     ## RFC-0005 0.9.1 (WA-7; review R1-07). Why a verdict is this run's and not
@@ -203,7 +228,7 @@ func trustedSat*(s: Soundness): bool =
   if s.witnessUndefined != {}: return false   # RFC-0016 W1-d3: replay cannot lift it
   case s.replay
   of rsConfirmed: true
-  of rsUnconfirmed, rsRefused, rsUnsettled: false
+  of rsUnconfirmed, rsRefused, rsUnsettled, rsAmbient: false
   of rsNotNeeded: scSpurious notin s.pathTaint
 
 func hostRunnable*(s: Soundness): bool =
@@ -213,6 +238,11 @@ func hostRunnable*(s: Soundness): bool =
   ## Untrusted claims (`rsUnconfirmed`) are runnable otherwise: running one
   ## is how a consumer learns whether it reaches the target. RFC-0016 INT-32:
   ## never a lossy witness no replay child could run (`rsRefused`).
+  ## RFC-0016 K9d-gN: `rsAmbient` is runnable, as `rsUnconfirmed` is: a replay
+  ## child ran the witness to the target (under the host's globals), so
+  ## running it in the host cannot end the process any more than that run did
+  ## (`witnessUnsafe` still says so when it did), and the host running it is
+  ## how a consumer learns whether ITS globals reach the target.
   s.replay notin {rsUnsettled, rsRefused} and not s.witnessUnsafe and
     s.witnessUndefined == {}   # RFC-0016 W1-d3: undefined behaviour is never run in the host
 
@@ -251,8 +281,13 @@ func cacheable*(s: Soundness): bool =
   ## candidate's replay also keeps an unsafe claim out: conservative, never
   ## wrong. An unsafe bit no replay of the run's could have set (`quit`, a
   ## signal, on every run) is the program's and is stored.
-  not ((s.replay in {rsUnconfirmed, rsRefused} or s.witnessUnsafe) and
-       rdReplay in s.runDependence)
+  ## RFC-0016 K9d-gN: nor an `rsAmbient` claim, for any run: the replay that
+  ## confirmed it ran under THIS process's globals, which the key does not
+  ## see, so a stored claim would be served to a process whose globals differ.
+  ## A miss costs one solve and one replay.
+  s.replay != rsAmbient and
+    not ((s.replay in {rsUnconfirmed, rsRefused} or s.witnessUnsafe) and
+         rdReplay in s.runDependence)
 
 func trustedUnsat*(s: Soundness): bool =
   ## RFC-0005 §8.1 `trusted()`'s `sxUnsat` arm: nothing under-approximated.

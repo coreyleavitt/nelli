@@ -4920,6 +4920,25 @@ proc unwrittenKind*(part: string): SymexErrorKind =
   if glPartHavoc.getOrDefault(part, false): feGlobalHavoc
   else: feGlobalReadUnmodelled
 
+func unwrittenAmbient*(part: string): bool =
+  ## RFC-0016 K9d-gN. Whether observing the unwritten part `part` reads the
+  ## ENTRY value of a module-level global that no write on the path set, a
+  ## value a replay forked from the host takes from the host's process and
+  ## the witness does not carry (`scAmbient`). Classified by what the
+  ## replay reproduces from the witness, per `feGlobalHavoc` producer:
+  ##   * a global's part (`registerUnwritten`, `globalEntryVals`): ambient.
+  ##     The compiled replay reads the global as the host holds it.
+  ##   * a `{.noinit.}` local or result (`noinitReadPrefix`), and a variant's
+  ##     union bytes (`variantBytesPart`, under the same prefix): not. The
+  ##     replayed call builds the value itself, and its indeterminacy is
+  ##     `ubIndeterminateRead` (`witnessUndefined`), which no replay lifts.
+  ##   * `opaqueHavoc` (`rebindOpaqueWrites`, which names no part): not. The
+  ##     replay runs the real opaque call, which writes the global itself.
+  ## `feGlobalReadUnmodelled` (a global whose entry value is not modelled)
+  ## declines instead of tainting: not a havoc, so not ambient.
+  unwrittenKind(part) == feGlobalHavoc and
+    not part.startsWith(noinitReadPrefix)
+
 func unwrittenUb*(part: string): set[UbKind] =
   ## RFC-0016 W1-d3. What reading the unwritten part `part` is undefined
   ## through: a `{.noinit.}` local holds an indeterminate value (the walk
@@ -4994,7 +5013,8 @@ proc observeGlobalRead*(e: IRExpr; v: SymVal; simplified = false) =
   ## mentions an unwritten part.
   let part = globalReadPart(e, v, simplified)
   if part.len > 0:
-    queueDegrade(unwrittenKind(part), unwrittenMsg(part), unwrittenUb(part))
+    queueDegrade(unwrittenKind(part), unwrittenMsg(part), unwrittenUb(part),
+                 ambient = unwrittenAmbient(part))
 
 var callGuardedNames* {.threadvar.}: seq[string]
   ## RFC-0005 S8an. The globals and captures that an ACTIVE walked call

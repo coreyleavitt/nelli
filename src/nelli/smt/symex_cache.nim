@@ -160,7 +160,7 @@ func replayedUnkeyed*(prog: SymexProgram; s: Soundness): bool =
   ## foreign body, a proc variable's target), a stored claim would be served
   ## after that body changed: not stored, and the next run replays again.
   prog.implOpen.len > 0 and
-    (s.replay in {rsConfirmed, rsUnconfirmed} or s.witnessUnsafe)
+    (s.replay in {rsConfirmed, rsUnconfirmed, rsAmbient} or s.witnessUnsafe)
 
 func replayedUnknown*(prog: SymexProgram; hints: seq[FindingHint]): bool =
   ## Wiring audit C-7, INT-31's rule for an `sfUnknown`. A run that ends

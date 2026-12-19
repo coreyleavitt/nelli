@@ -103,9 +103,17 @@ suite "S8bm (2): B1-1 under a tight unit ceiling":
     let w = pinFind(opDataStyleSlice, tLabel("opdata_slice_sat"))
     let wStats = walkB11End(true)
     check w.status == sxSat
-    var units = 0
-    for q in wStats: units += q.rlimitDelta
-    checkpoint "units=" & $units
+    # The ceiling below was sourced in raw Z3 units, before RFC-0016 HANG-1
+    # began charging a sequence search `seqSearchUnitWeight` times its units
+    # against the walk budget. HANG-1 keeps the raw count as `rawDelta` for
+    # exactly this reading: the solver's own work. The charged total is a
+    # recorded reading here, not the gate (417,522 at walker 982: step 1's
+    # 24,647 raw units charged 16x).
+    var units, charged = 0
+    for q in wStats:
+      units += q.rawDelta
+      charged += q.rlimitDelta
+    checkpoint "units=" & $units & " charged=" & $charged
     if wStats.len > 0:
       # The target query decides the byte test as a one-character string
       # equality, not as `int2bv(str.to_code(..)) == 42`.

@@ -8,7 +8,7 @@
 ## Split so that each part compiles and runs in under 60 s on the Windows legs
 ## (the whole file took 62 s).
 
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils, sets, tables]
 import nelli/symex
 import nelli/smt/canonicalize
@@ -26,7 +26,7 @@ proc hasKind(errs: seq[SymexErrorInfo], k: SymexErrorKind): bool =
 
 template reached(fn: typed, lbl: string; st: SymexSettings = SymexSettings()) =
   block:
-    let r = symexFind(fn, tLabel(lbl), st)
+    let r = pinFind(fn, tLabel(lbl), st)
     checkpoint lbl & " " & $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(feReplayRefuted)

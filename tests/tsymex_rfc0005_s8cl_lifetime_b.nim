@@ -220,9 +220,9 @@ suite "S8cl (2): wasMoved, and what cannot be read declines":
       check l in h
     # RFC-0016 PRC-18: `create(T)` is `new`'s zeroed cell, not the allocator's
     # body (which differed by toolchain and OS and declined on every one).
-    check symexFind(sutCreate, tLabel("cr")).status == sxSat
+    check pinFind(sutCreate, tLabel("cr")).status == sxSat
     # RFC-0016 PRC-20: GC_ref and its release are their argument's evaluation.
-    check symexFind(sutGcRef, tLabel("gr")).status == sxSat
+    check pinFind(sutGcRef, tLabel("gr")).status == sxSat
     declines(sutWhenMember, "wn", "WhenMember"):
       check r.status == sxUnknown
       check r.errors.named(feUnsupportedExprKind)

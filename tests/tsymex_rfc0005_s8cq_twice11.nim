@@ -6,7 +6,7 @@
 ## evaluates its target apart now declines unless the target is proved free of a
 ## call (`lvalueHasCall`, an allowlist of node kinds). A shape that stays decided
 ## has its native answer pinned beside it.
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils, sets]
 import nelli
 import nelli/symex
@@ -27,7 +27,7 @@ template pin(fn: typed; lbl: static string; nativeHit: bool;
   ## Nim's own answer on the input loop above, then the walker's. Neither may
   ## contradict the other: `sxUnknown` is the decline RFC-0016 inherits.
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     var parts: seq[string]
     for e in r.errors: parts.add $e.kind & ": " & e.msg
     checkpoint lbl & " " & $r.status & " [" & parts.join(", ") & "]"
@@ -193,7 +193,7 @@ suite "tsymex_rfc0005_s8cq_twice11: the replay candidates' tail walks":
     let log = getTempDir() / ("s8cq_q10_units_" & $getCurrentProcessId() & ".log")
     removeFile(log)
     putEnv(walkUnitsLogEnv, log)
-    let r = try: symexFind(q10, tLabel("q10_once"))
+    let r = try: pinFind(q10, tLabel("q10_once"))
             finally: delEnv(walkUnitsLogEnv)
     # RFC-0016 INT-79: `mgetOrPut(key(), 0)` is modelled (the stdlib body
     # it walked declined), so q10 is decided: its one candidate is replayed

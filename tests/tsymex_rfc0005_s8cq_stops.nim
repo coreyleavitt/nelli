@@ -6,7 +6,7 @@
 ## and not on main. A pragma on a formal (`a {.byref.}: int`): the formal is a
 ## `nnkPragmaExpr`, whose `strVal` the walker read, on main too. A `{.byref.}`
 ## formal is the same memory whatever its type, so it declines.
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -43,7 +43,7 @@ suite "S8cq compile stops":
     block:
       # `gAl.x = x; gAl.x == 3` is hit at x = 3: the alias no longer stops
       # the compile and the field write is modelled (sat, no decline).
-      let k9r = symexFind(pAl, tLabel("al"))
+      let k9r = pinFind(pAl, tLabel("al"))
       check k9r.status == sxSat
       check not k9r.errors.named(feUnsupportedExprKind)
       check not k9r.errors.named(feUnsupportedStmtKind)

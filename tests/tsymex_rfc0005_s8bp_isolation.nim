@@ -164,8 +164,13 @@ suite "S8bp (1): no step's search moves with unrelated walk state":
     symexStepStats = @[]
 
   test "the walks reached every step":
+    ## `bvIntForm` and `bvIntFormPinned` are RFC-0016 CRH-10's steps (0b366c72,
+    ## walker 601): a query that multiplies two bit-vector terms is asked
+    ## first over the integers. Every SUT here is a factoring query
+    ## (`x * y == 1022117`), so both walks reach them by design.
     check seen == toHashSet(["plain", "factsFirst", "1", "1b", "1c",
-                             "1c-capped", "1d", "2", "3"])
+                             "1c-capped", "1d", "2", "3", "bvIntForm",
+                             "bvIntFormPinned"])
 
 suite "S8bp (2): a thread's first walk searches as its second does":
 

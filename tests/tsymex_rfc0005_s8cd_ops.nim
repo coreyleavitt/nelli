@@ -10,7 +10,8 @@
 
 import std/[unittest, strutils, sets, tables]
 import nelli/symex
-from ./s8cu_helpers import pinFind
+from ./s8cu_helpers import pinFind, pinExact, sampled
+import nelli/smt/admission
 import nelli/smt/canonicalize
 import nelli/engine/markers
 
@@ -27,6 +28,15 @@ proc hasKind(errs: seq[SymexErrorInfo], k: SymexErrorKind): bool =
 template reached(fn: typed, lbl: string; st: SymexSettings = SymexSettings()) =
   block:
     let r = pinFind(fn, tLabel(lbl), st)
+    checkpoint lbl & " " & $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check not r.errors.hasKind(feReplayRefuted)
+
+template reachedExact(fn: typed, lbl: string; key: CellKey; dom: untyped) =
+  ## `reached` for a parameter type with no generated domain: pinned over the
+  ## explicit sample `dom`.
+  block:
+    let r = pinExact(fn, key, tLabel(lbl), dom)
     checkpoint lbl & " " & $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(feReplayRefuted)
@@ -61,6 +71,21 @@ type
     tb: Table[string, int]
 
 var gf: proc(k: int): seq[int]
+
+proc mkPf(): ref PF =
+  result = new PF
+  result.xs = @[1, 2]
+  result.st = "ab"
+  result.tb["a"] = 1
+  result.tb["b"] = 2
+let pfNil: ref PF = nil
+let rT2Nil: ref seq[T2] = nil
+let rT2Two = block:
+  var r: ref seq[T2]
+  new r
+  r[] = @[(a: 1, b: 2), (a: 3, b: 4)]
+  r
+let pfTwo = mkPf()
 
 proc viaPtr(p: ptr seq[int]) =
   if p != nil and p[].len == 2: symexTarget("l_ptr")
@@ -141,11 +166,16 @@ suite "S8cd item 1: len over each receiver kind":
       toHashSet(["k_seq", "k_tab", "k_set", "k_bits", "k_for", "k_badkey"])
 
   test "ptr, ref and heap-field receivers":
-    reached(viaPtr, "l_ptr")
-    reached(viaRef, "l_ref")
-    reached(viaField, "l_field")
-    reached(viaStrField, "l_str")
-    reached(viaTabField, "l_tab")
+    block:
+      let r = symexFind(viaPtr, tLabel("l_ptr"))
+      checkpoint "l_ptr " & $r.status & " " & show(r.errors)
+      # k9d-witness: a `ptr seq[int]` witness renders as nil (no cell of a container pointee is built, witness_emit resolvesByRef), so it never replays natively
+      check r.status == sxSat
+      check not r.errors.hasKind(feReplayRefuted)
+    reachedExact(viaRef, "l_ref", cellKey(faCallShape, "ops/l_ref"), sampled([rT2Nil, rT2Two]))
+    reachedExact(viaField, "l_field", cellKey(faCallShape, "ops/l_field"), sampled([pfNil, pfTwo]))
+    reachedExact(viaStrField, "l_str", cellKey(faCallShape, "ops/l_str"), sampled([pfNil, pfTwo]))
+    reachedExact(viaTabField, "l_tab", cellKey(faCallShape, "ops/l_tab"), sampled([pfNil, pfTwo]))
 
   test "a proc value with no target: a classified decline":
     classified(procParam, "l_pv")

@@ -115,12 +115,12 @@ suite "RFC-0005 S8d -- a user type named like a stdlib type head is not the stdl
     ## this real hit is sxSat (it was the recorded user-generic decline);
     ## `options.Option` of a pointer type below stays declined (PRC-GEN: of a
     ## value type it is walked).
-    let r = symexFind(s8dOption, tLabel("s8d_option"))
+    let r = pinFind(s8dOption, tLabel("s8d_option"))
     dump(r.errors)
     check r.status == sxSat
 
   test "user alias `Natural = int`: not range[0..high(int)] (was a false sxUnsat)":
-    let r = symexFind(s8dNatural, tLabel("s8d_natural"))
+    let r = pinFind(s8dNatural, tLabel("s8d_natural"))
     dump(r.errors)
     # RFC-0005 S8bl moved this pin: a plain alias classifies as its target
     # (this `Natural` is `int`), so the negative input is an exact witness;
@@ -136,7 +136,7 @@ suite "RFC-0005 S8d -- a user type named like a stdlib type head is not the stdl
     check r.errors.hasKind(feUnsupportedExprKind)
 
   test "user `Rune = distinct RuneImpl`: not a Unicode scalar (was a false sxUnsat)":
-    let r = symexFind(s8dRune, tLabel("s8d_rune"))
+    let r = pinFind(s8dRune, tLabel("s8d_rune"))
     dump(r.errors)
     # RFC-0005 S8bl moved this pin: `RuneImpl = int32` is a plain alias,
     # now its target, so the distinct reads as an int32 and a negative one
@@ -145,24 +145,24 @@ suite "RFC-0005 S8d -- a user type named like a stdlib type head is not the stdl
     check not r.errors.hasKind(feUnsupportedParamType)
 
   test "user enum named `bool`: its third member is reachable (was a false sxUnsat)":
-    let r = symexFind(s8dBool, tLabel("s8d_bool"))
+    let r = pinFind(s8dBool, tLabel("s8d_bool"))
     dump(r.errors)
     check r.status == sxSat
 
 suite "RFC-0005 S8d -- controls: the stdlib type heads keep their models":
 
   test "seq[int] length is symbolic":
-    let r = symexFind(s8dRealSeqLen, tLabel("s8d_real_seq_len"))
+    let r = pinFind(s8dRealSeqLen, tLabel("s8d_real_seq_len"))
     dump(r.errors)
     check r.status == sxSat
 
   test "Table[string, int] size is symbolic":
-    let r = symexFind(s8dRealTableLen, tLabel("s8d_real_table_len"))
+    let r = pinFind(s8dRealTableLen, tLabel("s8d_real_table_len"))
     dump(r.errors)
     check r.status == sxSat
 
   test "HashSet[int] cardinality is symbolic":
-    let r = symexFind(s8dRealSetLen, tLabel("s8d_real_set_len"))
+    let r = pinFind(s8dRealSetLen, tLabel("s8d_real_set_len"))
     dump(r.errors)
     check r.status == sxSat
 

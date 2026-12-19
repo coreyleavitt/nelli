@@ -29,6 +29,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -146,7 +147,7 @@ suite "S8g (1) float -> int: no RangeDefect, exact in range, fresh outside":
     check r.errors.hasKind(ubFloatToIntRange)
 
   test "in range, the conversion is exact and clean":
-    let r = symexFind(f2iExact, tLabel("s8g_f2i_exact"))
+    let r = pinFind(f2iExact, tLabel("s8g_f2i_exact"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(f2iExact(r.witness[0]), "s8g_f2i_exact")
@@ -158,13 +159,13 @@ suite "S8g (1) float -> int: no RangeDefect, exact in range, fresh outside":
     ## Nim converts through int64, so the value wraps, defined: exact again
     ## (K10a-float's precision fix; only NaN, an infinity or a value outside
     ## int64 is undefined).
-    let r = symexFind(f2iI8Wrap, tLabel("s8g_f2i_i8wrap"))
+    let r = pinFind(f2iI8Wrap, tLabel("s8g_f2i_i8wrap"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(f2iI8Wrap(r.witness[0]), "s8g_f2i_i8wrap")
 
   test "int8(f) in range is exact at width 8":
-    let r = symexFind(f2iI8InRange, tLabel("s8g_f2i_i8inrange"))
+    let r = pinFind(f2iI8InRange, tLabel("s8g_f2i_i8inrange"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(f2iI8InRange(r.witness[0]), "s8g_f2i_i8inrange")
@@ -182,7 +183,7 @@ suite "S8g (1) float -> int: no RangeDefect, exact in range, fresh outside":
     check r.raisedTypeId == "RangeDefect"
 
   test "Natural(f) in range converts exactly":
-    let r = symexFind(f2iNaturalOk, tLabel("s8g_f2i_natok"))
+    let r = pinFind(f2iNaturalOk, tLabel("s8g_f2i_natok"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(f2iNaturalOk(r.witness[0]), "s8g_f2i_natok")
@@ -242,7 +243,7 @@ suite "S8g (2) unary minus: -low(T) raises OverflowDefect":
     check r.status == sxUnsat
 
   test "-x is still the negation":
-    let r = symexFind(negValue, tLabel("s8g_neg_value"))
+    let r = pinFind(negValue, tLabel("s8g_neg_value"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -269,13 +270,13 @@ proc splitEmptyTwo(s: string) =
 
 suite "S8g (3) split(s, \"\") is @[s]":
   test "a symbolic receiver splits to itself (was a seZ3StringIncomplete decline)":
-    let r = symexFind(splitEmptySym, tLabel("s8g_split_sym"))
+    let r = pinFind(splitEmptySym, tLabel("s8g_split_sym"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.errors.len == 0
 
   test "a literal receiver splits to itself (was a byte-wise split: false sxUnsat)":
-    let r = symexFind(splitEmptyLit, tLabel("s8g_split_lit"))
+    let r = pinFind(splitEmptyLit, tLabel("s8g_split_lit"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
 
@@ -314,7 +315,7 @@ suite "S8g (4) new(T) zero-initialises a non-object pointee":
     check r.status == sxUnsat
 
   test "a written cell reads the write":
-    let r = symexFind(newIntWritten, tLabel("s8g_new_written"))
+    let r = pinFind(newIntWritten, tLabel("s8g_new_written"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(newIntWritten(r.witness[0]), "s8g_new_written")
@@ -412,7 +413,7 @@ suite "S8g (5) slice and del defect classes":
     check r.raisedTypeId == "RangeDefect"
 
   test "an empty slice past the end does not raise (was a false IndexDefect)":
-    let r = symexFind(sliceEmptyHigh, tLabel("s8g_slice_emptyhigh"))
+    let r = pinFind(sliceEmptyHigh, tLabel("s8g_slice_emptyhigh"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
 
@@ -450,32 +451,32 @@ suite "S8g (5) slice and del defect classes":
     check r.raisedTypeId == "RangeDefect"
 
   test "an in-bounds string slice is exact":
-    let r = symexFind(strSliceOk, tLabel("s8g_strslice_ok"))
+    let r = pinFind(strSliceOk, tLabel("s8g_strslice_ok"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(strSliceOk(r.witness[0]), "s8g_strslice_ok")
 
   test "a ^k string slice bound is len - k (was k itself: false sxUnsat)":
     # Walker 154 read `s[1 .. ^1]` of "abcd" as `s[1 .. 1]` == "b".
-    let r = symexFind(strSliceBack, tLabel("s8g_strslice_back"))
+    let r = pinFind(strSliceBack, tLabel("s8g_strslice_back"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(strSliceBack(r.witness[0]), "s8g_strslice_back")
 
   test "a ^k low seq slice bound is len - k (was k itself)":
-    let r = symexFind(seqSliceBackLo, tLabel("s8g_seqslice_backlo"))
+    let r = pinFind(seqSliceBackLo, tLabel("s8g_seqslice_backlo"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check reproduces(seqSliceBackLo(r.witness[0]), "s8g_seqslice_backlo")
 
   test "substr clamps a negative first (was a false sxUnsat)":
-    let r = symexFind(substrNeg, tLabel("s8g_substr_neg"))
+    let r = pinFind(substrNeg, tLabel("s8g_substr_neg"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
 
   test "substr clamps a last past the end":
-    let r = symexFind(substrHigh, tLabel("s8g_substr_high"))
+    let r = pinFind(substrHigh, tLabel("s8g_substr_high"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
 
@@ -505,7 +506,7 @@ proc elseFromA(box: var S8gBox, t: S8gK) =
 
 suite "S8g (6) a symbolic discriminator reassignment reaches the else: arm":
   test "kC -> kD keeps the else: branch's field (was a false sxUnsat)":
-    let r = symexFind(elseArm, tLabel("s8g_else_arm"))
+    let r = pinFind(elseArm, tLabel("s8g_else_arm"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:

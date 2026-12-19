@@ -19,6 +19,7 @@ import nelli/symex
 import nelli/smt/types
 import nelli/smt/dsl_parser
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -114,7 +115,7 @@ suite "S8j (1) a top-level return lowers and drains its expression":
       check r.raisedWitness[0] == 10
 
   test "a raise in a returned expression reaches its handler (was a false sxUnsat)":
-    let r = symexFind(retCaught, tLabel("s8j_ret_caught"))
+    let r = pinFind(retCaught, tLabel("s8j_ret_caught"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -200,7 +201,7 @@ suite "S8j (2) an inline ref case-object field reached through a ref":
     check "s8j_inline_ref_case" in symexCaptureEnd()
 
   test "h.v.kind == vkB and h.v.b == 5 is reachable (was a false sxUnsat)":
-    let r = symexFind(inlineRefCase, tLabel("s8j_inline_ref_case"))
+    let r = pinFind(inlineRefCase, tLabel("s8j_inline_ref_case"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -208,7 +209,7 @@ suite "S8j (2) an inline ref case-object field reached through a ref":
       check reproduces(inlineRefCase(r.witness[0]), "s8j_inline_ref_case")
 
   test "the field and a ref param at one address are one object":
-    let r = symexFind(inlineRefAlias, tLabel("s8j_inline_ref_alias"))
+    let r = pinFind(inlineRefAlias, tLabel("s8j_inline_ref_alias"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -347,7 +348,7 @@ suite "S8j (3) a narrowing int conversion range-checks into a signed target":
       check r.raisedWitness[0] < -128 or r.raisedWitness[0] > 127
 
   test "an in-range int8(x) is the value (high end)":
-    let r = symexFind(narrow8Ok, tLabel("s8j_narrow8_ok"))
+    let r = pinFind(narrow8Ok, tLabel("s8j_narrow8_ok"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -355,7 +356,7 @@ suite "S8j (3) a narrowing int conversion range-checks into a signed target":
       check reproduces(narrow8Ok(r.witness[0]), "s8j_narrow8_ok")
 
   test "an in-range int8(x) is the value (low end)":
-    let r = symexFind(narrow8Neg, tLabel("s8j_narrow8_neg"))
+    let r = pinFind(narrow8Neg, tLabel("s8j_narrow8_neg"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -377,7 +378,7 @@ suite "S8j (3) a narrowing int conversion range-checks into a signed target":
       check r.raisedWitness[0] < int(low(int32)) or r.raisedWitness[0] > int(high(int32))
 
   test "except RangeDefect around a narrowing conversion is live":
-    let r = symexFind(narrowCaught, tLabel("s8j_narrow_caught"))
+    let r = pinFind(narrowCaught, tLabel("s8j_narrow_caught"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -406,7 +407,7 @@ suite "S8j (3) a narrowing int conversion range-checks into a signed target":
 
 suite "S8j (3b) a narrowing int conversion into an unsigned target truncates":
   test "uint8(x) of a promoted range param is its value modulo 256":
-    let r = symexFind(truncPromoted, tLabel("s8j_trunc_promoted"))
+    let r = pinFind(truncPromoted, tLabel("s8j_trunc_promoted"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -414,7 +415,7 @@ suite "S8j (3b) a narrowing int conversion into an unsigned target truncates":
       check reproduces(truncPromoted(r.witness[0]), "s8j_trunc_promoted")
 
   test "uint8(x) truncates: x > 255 reaches uint8(x) == 44 (was a recorded decline)":
-    let r = symexFind(truncU8, tLabel("s8j_trunc_u8"))
+    let r = pinFind(truncU8, tLabel("s8j_trunc_u8"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -426,7 +427,7 @@ suite "S8j (3b) a narrowing int conversion into an unsigned target truncates":
     check r.status == sxUnsat
 
   test "uint16(-1) == 65535":
-    let r = symexFind(truncU16Neg, tLabel("s8j_trunc_u16"))
+    let r = pinFind(truncU16Neg, tLabel("s8j_trunc_u16"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
 
@@ -449,7 +450,7 @@ suite "S8j (3c) a char target range-checks 0 .. 255":
       check r.raisedWitness[0] < 0 or r.raisedWitness[0] > 255
 
   test "an in-range char(x) is the byte":
-    let r = symexFind(charConvOk, tLabel("s8j_char_ok"))
+    let r = pinFind(charConvOk, tLabel("s8j_char_ok"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -553,7 +554,7 @@ suite "S8j (4) a plain assignment to a range variable checks once":
     check r.status == sxRaised
     if r.status == sxRaised:
       check r.raisedWitness[0] < 0 or r.raisedWitness[0] > 10
-    let s = symexFind(assignRange, tLabel("s8j_assign_range"))
+    let s = pinFind(assignRange, tLabel("s8j_assign_range"))
     check s.status == sxSat
     if s.status == sxSat:
       check reproduces(assignRange(s.witness[0]), "s8j_assign_range")
@@ -576,7 +577,7 @@ suite "S8j (4b) a field or seq element write checks once, verdicts unchanged":
       check r.raisedWitness[1] < 1 or r.raisedWitness[1] > 100
 
   test "a field write in range stores the value":
-    let r = symexFind(fieldWrite, tLabel("s8j_field_write"))
+    let r = pinFind(fieldWrite, tLabel("s8j_field_write"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -590,7 +591,7 @@ suite "S8j (4b) a field or seq element write checks once, verdicts unchanged":
       check r.raisedWitness[1] < 1 or r.raisedWitness[1] > 100
 
   test "a seq element write in range stores the value":
-    let r = symexFind(seqWrite, tLabel("s8j_seq_write"))
+    let r = pinFind(seqWrite, tLabel("s8j_seq_write"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
 

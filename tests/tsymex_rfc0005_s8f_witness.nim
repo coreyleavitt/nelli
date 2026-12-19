@@ -39,6 +39,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -104,7 +105,7 @@ proc tField(b: Box) =
 
 suite "S8f (a)/(b) Table[string, int]: len is tied to the key set":
   test "len == 2: the witness has two entries and reproduces":
-    let r = symexFind(tLen2, tLabel("s8f_t_len2"))
+    let r = pinFind(tLen2, tLabel("s8f_t_len2"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0].len == 2
@@ -126,7 +127,7 @@ suite "S8f (a)/(b) Table[string, int]: len is tied to the key set":
     check r.status == sxUnsat
 
   test "a symbolic key renders, and len fills":
-    let r = symexFind(tSymKey, tLabel("s8f_t_symkey"))
+    let r = pinFind(tSymKey, tLabel("s8f_t_symkey"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0].len == 2
@@ -134,7 +135,7 @@ suite "S8f (a)/(b) Table[string, int]: len is tied to the key set":
     check reproduces(tSymKey(r.witness[0], r.witness[1]), "s8f_t_symkey")
 
   test "del: the witness holds exactly the deleted key":
-    let r = symexFind(tDel, tLabel("s8f_t_del"))
+    let r = pinFind(tDel, tLabel("s8f_t_del"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0].len == 1 and r.witness[0].hasKey("a")
@@ -146,7 +147,7 @@ suite "S8f (a)/(b) Table[string, int]: len is tied to the key set":
     check r.status == sxUnsat
 
   test "a table inside an object field renders its keys and len":
-    let r = symexFind(tField, tLabel("s8f_t_field"))
+    let r = pinFind(tField, tLabel("s8f_t_field"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0].t.len == 3 and r.witness[0].t.getOrDefault("a") == 3
@@ -175,7 +176,7 @@ proc sSymMem(s: HashSet[int]; x: int) =
 
 suite "S8f (a)/(b) HashSet[int]: len is tied to the member set":
   test "len == 3: the witness has three members and reproduces":
-    let r = symexFind(sLen3, tLabel("s8f_s_len3"))
+    let r = pinFind(sLen3, tLabel("s8f_s_len3"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0].len == 3
@@ -192,7 +193,7 @@ suite "S8f (a)/(b) HashSet[int]: len is tied to the member set":
     check r.status == sxUnsat
 
   test "a symbolic member renders, and card fills":
-    let r = symexFind(sSymMem, tLabel("s8f_s_symmem"))
+    let r = pinFind(sSymMem, tLabel("s8f_s_symmem"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0].len == 2 and r.witness[1] in r.witness[0]
@@ -225,33 +226,33 @@ proc aRef(a: array[2, Node]) =
 
 suite "S8f (b) seq: the witness is not cut at 64 elements":
   test "seq[int] of len 100":
-    let r = symexFind(qLen100, tLabel("s8f_q_len100"))
+    let r = pinFind(qLen100, tLabel("s8f_q_len100"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0].len == 100 and r.witness[0][99] == 7
     check reproduces(qLen100(r.witness[0]), "s8f_q_len100")
 
   test "seq[ref T] of len 70: the 70th cell renders":
-    let r = symexFind(qRefLen70, tLabel("s8f_q_reflen70"))
+    let r = pinFind(qRefLen70, tLabel("s8f_q_reflen70"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0].len == 70
     check reproduces(qRefLen70(r.witness[0]), "s8f_q_reflen70")
 
   test "seq[ref T]: a nil element renders nil, a live one its fields":
-    let r = symexFind(qRefNil, tLabel("s8f_q_refnil"))
+    let r = pinFind(qRefNil, tLabel("s8f_q_refnil"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(qRefNil(r.witness[0]), "s8f_q_refnil")
 
   test "seq[ref T]: two elements at one address render as one ref":
-    let r = symexFind(qRefAlias, tLabel("s8f_q_refalias"))
+    let r = pinFind(qRefAlias, tLabel("s8f_q_refalias"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(qRefAlias(r.witness[0]), "s8f_q_refalias")
 
   test "array[N, ref T]: nil and a live cell's fields render":
-    let r = symexFind(aRef, tLabel("s8f_a_ref"))
+    let r = pinFind(aRef, tLabel("s8f_a_ref"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(aRef(r.witness[0]), "s8f_a_ref")
@@ -272,20 +273,20 @@ proc cLen2(t: CountTable[string]) =
 
 suite "S8f (c) the other container models":
   test "string: len is Z3's own str.len, and the witness reproduces":
-    let r = symexFind(strLen100, tLabel("s8f_str_len100"))
+    let r = pinFind(strLen100, tLabel("s8f_str_len100"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0].len == 100
     check reproduces(strLen100(r.witness[0]), "s8f_str_len100")
 
   test "an OrderedTable parameter is decided (PRC-42d) and its witness reproduces":
-    let r = symexFind(oLen2, tLabel("s8f_o_len2"))
+    let r = pinFind(oLen2, tLabel("s8f_o_len2"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(oLen2(r.witness[0]), "s8f_o_len2")
 
   test "a CountTable parameter is decided (PRC-42e) and its witness reproduces":
-    let r = symexFind(cLen2, tLabel("s8f_c_len2"))
+    let r = pinFind(cLen2, tLabel("s8f_c_len2"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(cLen2(r.witness[0]), "s8f_c_len2")
@@ -369,14 +370,14 @@ proc eLitUnset(n: int) =
 
 suite "S8f (e) variant witnesses reproduce":
   test "a range discriminator's else arm renders its tag and fields":
-    let r = symexFind(eRangeElse, tLabel("s8f_e_rangeelse"))
+    let r = pinFind(eRangeElse, tLabel("s8f_e_rangeelse"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0].kind == 5 and r.witness[0].e == 42
     check reproduces(eRangeElse(r.witness[0]), "s8f_e_rangeelse")
 
   test "a discriminator reassignment's witness starts on the new branch":
-    let r = symexFind(ePlainSurvives, tLabel("s8f_e_plain"))
+    let r = pinFind(ePlainSurvives, tLabel("s8f_e_plain"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     var w = r.witness[0]
@@ -384,7 +385,7 @@ suite "S8f (e) variant witnesses reproduce":
     check reproduces(ePlainSurvives(w), "s8f_e_plain")
 
   test "an unconditional reassignment still reaches, from the new branch":
-    let r = symexFind(eUncond, tLabel("s8f_e_uncond"))
+    let r = pinFind(eUncond, tLabel("s8f_e_uncond"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     var w = r.witness[0]
@@ -405,7 +406,7 @@ suite "S8f (e) variant witnesses reproduce":
     check r.status == sxUnsat
 
   test "a symbolic reassignment's witness starts on the chosen branch":
-    let r = symexFind(eSym, tLabel("s8f_e_sym"))
+    let r = pinFind(eSym, tLabel("s8f_e_sym"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     var w = r.witness[0]
@@ -416,7 +417,7 @@ suite "S8f (e) variant witnesses reproduce":
     let r = symexFind(eCtorFresh, tLabel("s8f_e_ctor777"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxUnsat
-    let z = symexFind(eCtorZero, tLabel("s8f_e_ctorzero"))
+    let z = pinFind(eCtorZero, tLabel("s8f_e_ctorzero"))
     checkpoint($z.status & " " & show(z.errors))
     check z.status == sxSat
     check reproduces(eCtorZero(z.witness[0]), "s8f_e_ctorzero")

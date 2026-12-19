@@ -92,7 +92,7 @@ suite "S8cu: a global's initialiser under a push":
 
   test "is not evaluated: the global is havoc":
     check native(readWrapped(4)) == "hit"
-    let r = symexFind(readWrapped, tLabel("hit"))
+    let r = pinFind(readWrapped, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status in {sxSat, sxUnknown}
     check r.errors.named(feGlobalHavoc)

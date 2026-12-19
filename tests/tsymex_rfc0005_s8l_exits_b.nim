@@ -23,6 +23,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -191,7 +192,7 @@ suite "S8l (3) a named ref object case variant":
   test "a bool discriminator: construction and a branch-changing write":
     expect FieldDefect:
       boolDiscChange(BoolV(on: true))
-    let r = symexFind(boolCtor, tLabel("s8l_bool_ctor"))
+    let r = pinFind(boolCtor, tLabel("s8l_bool_ctor"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -202,7 +203,7 @@ suite "S8l (3) a named ref object case variant":
     check d.status == sxRaised
 
   test "p != nil and an arm read (was weInternalWalkerFault)":
-    let r = symexFind(vbNil, tLabel("s8l_vb_nil"))
+    let r = pinFind(vbNil, tLabel("s8l_vb_nil"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -210,7 +211,7 @@ suite "S8l (3) a named ref object case variant":
       check reproduces(vbNil(r.witness[0]), "s8l_vb_nil")
 
   test "an arm field write through the ref":
-    let r = symexFind(vbWrite, tLabel("s8l_vb_write"))
+    let r = pinFind(vbWrite, tLabel("s8l_vb_write"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -227,7 +228,7 @@ suite "S8l (3) a named ref object case variant":
     check "FieldDefect" in r.raisedTypeId
 
   test "construction (was a recorded decline)":
-    let r = symexFind(vbCtor, tLabel("s8l_vb_ctor"))
+    let r = pinFind(vbCtor, tLabel("s8l_vb_ctor"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -241,12 +242,12 @@ suite "S8l (3) a named ref object case variant":
     check c.status == sxUnsat
 
   test "new(VB) is zero-initialised":
-    let r = symexFind(vbNewZero, tLabel("s8l_vb_newzero"))
+    let r = pinFind(vbNewZero, tLabel("s8l_vb_newzero"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
 
   test "aliasing: a write through one ref is read through the other":
-    let r = symexFind(vbAlias, tLabel("s8l_vb_alias"))
+    let r = pinFind(vbAlias, tLabel("s8l_vb_alias"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -263,7 +264,7 @@ suite "S8l (3) a named ref object case variant":
     check n.status == sxRaised
 
   test "a same-branch discriminator write does not raise":
-    let r = symexFind(vbDiscSame, tLabel("s8l_vb_discsame"))
+    let r = pinFind(vbDiscSame, tLabel("s8l_vb_discsame"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -273,7 +274,7 @@ suite "S8l (3) a named ref object case variant":
     check d.status == sxUnsat
 
   test "a same-branch discriminator move keeps the branch's fields":
-    let r = symexFind(vcCarry, tLabel("s8l_vc_carry"))
+    let r = pinFind(vcCarry, tLabel("s8l_vc_carry"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -281,7 +282,7 @@ suite "S8l (3) a named ref object case variant":
     let u = symexFind(vcCarryNot, tLabel("s8l_vc_carry_not"))
     checkpoint($u.status & " " & show(u.errors))
     check u.status == sxUnsat
-    let c = symexFind(vcCarryCtor, tLabel("s8l_vc_carry_ctor"))
+    let c = pinFind(vcCarryCtor, tLabel("s8l_vc_carry_ctor"))
     checkpoint($c.status & " " & show(c.errors))
     check c.status == sxSat
     if c.status == sxSat:
@@ -341,7 +342,7 @@ suite "S8l (4) variant reads through a named ref alias":
       vrInlineDiscChange(VRef(kind: bkA))
 
   test "an arm read through the alias is variant-aware":
-    let r = symexFind(vrRead, tLabel("s8l_vr_read"))
+    let r = pinFind(vrRead, tLabel("s8l_vr_read"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -352,7 +353,7 @@ suite "S8l (4) variant reads through a named ref alias":
     check d.status == sxRaised
 
   test "construction through the alias":
-    let r = symexFind(vrNew, tLabel("s8l_vr_new"))
+    let r = pinFind(vrNew, tLabel("s8l_vr_new"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -365,12 +366,12 @@ suite "S8l (4) variant reads through a named ref alias":
     # The plain-object case (`PRef = ref PObj`) was the same sort error
     # before S8l (probed at 3500d0d); the variant case was masked by the
     # value model until S8l made it a heap variant.
-    let r = symexFind(vrField, tLabel("s8l_vr_field"))
+    let r = pinFind(vrField, tLabel("s8l_vr_field"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check reproduces(vrField(r.witness[0]), "s8l_vr_field")
-    let p = symexFind(prField, tLabel("s8l_pr_field"))
+    let p = pinFind(prField, tLabel("s8l_pr_field"))
     checkpoint($p.status & " " & show(p.errors))
     check p.status == sxSat
     if p.status == sxSat:
@@ -471,7 +472,7 @@ suite "S8l (5) an inline ref to a multi-variant object":
     check z.a == akX and z.b == bkP and z.x == 0 and z.pp == 0
 
   test "reads on both axes (was heRefVariantUnsupported)":
-    let r = symexFind(mvRead, tLabel("s8l_mv_read"))
+    let r = pinFind(mvRead, tLabel("s8l_mv_read"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -490,7 +491,7 @@ suite "S8l (5) an inline ref to a multi-variant object":
     check ok.status == sxUnsat
 
   test "an arm write, and a branch-changing discriminator write":
-    let r = symexFind(mvWrite, tLabel("s8l_mv_write"))
+    let r = pinFind(mvWrite, tLabel("s8l_mv_write"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -500,26 +501,26 @@ suite "S8l (5) an inline ref to a multi-variant object":
     check d.status == sxRaised
 
   test "an inline ref MV object field (was a Z3 sort error)":
-    let r = symexFind(mvField, tLabel("s8l_mv_field"))
+    let r = pinFind(mvField, tLabel("s8l_mv_field"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check reproduces(mvField(r.witness[0]), "s8l_mv_field")
 
   test "a named ref alias to a multi-variant":
-    let r = symexFind(mvNamed, tLabel("s8l_mv_named"))
+    let r = pinFind(mvNamed, tLabel("s8l_mv_named"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check reproduces(mvNamed(r.witness[0]), "s8l_mv_named")
 
   test "new(MV) and construction through the alias":
-    let n = symexFind(mvNew, tLabel("s8l_mv_new"))
+    let n = pinFind(mvNew, tLabel("s8l_mv_new"))
     checkpoint($n.status & " " & show(n.errors))
     check n.status == sxSat
     if n.status == sxSat:
       check n.witness[0] == 6
-    let c = symexFind(mvCtor, tLabel("s8l_mv_ctor"))
+    let c = pinFind(mvCtor, tLabel("s8l_mv_ctor"))
     checkpoint($c.status & " " & show(c.errors))
     check c.status == sxSat
     if c.status == sxSat:
@@ -527,7 +528,7 @@ suite "S8l (5) an inline ref to a multi-variant object":
       check reproduces(mvCtor(c.witness[0]), "s8l_mv_ctor")
 
   test "aliasing through two ref MV params":
-    let r = symexFind(mvAlias, tLabel("s8l_mv_alias"))
+    let r = pinFind(mvAlias, tLabel("s8l_mv_alias"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:

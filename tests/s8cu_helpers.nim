@@ -253,14 +253,20 @@ func showArg*[T](v: T): string =
         id = heapIdOf(cast[pointer](v))
       let tag = if id >= 0: "#" & $id else: "#w"
       when T is pointer: tag
-      elif typeof(v[]) is object: tag
+      elif typeof(v[]) is object or typeof(v[]) is UncheckedArray: tag
       else: tag & ":" & showArg(v[])
   elif (T is object or T is tuple) and holdsHeap(T):
     # `$` of an object reaches its ref fields, which have no `$`
     var parts: seq[string]
     for n, f in fieldPairs(v): domPut(parts, n & ": " & showArg(f))
     "(" & parts.join(", ") & ")"
-  else: $v
+  else:
+    # `$` of a value object that recurs through a seq of itself (VRec) pulls
+    # in `addQuoted`, whose side-effect inference fails for the recursive
+    # instantiation. `$` of a value is pure: it only reads `v` and builds a
+    # fresh string, so the effect is a false positive of the inference.
+    {.cast(noSideEffect).}:
+      $v
 
 func describe*[T](d: Domain[T]): string =
   var vs: seq[string]
@@ -872,6 +878,17 @@ proc pinJudge*[T, D](res: SymexResult[T]; key: CellKey; tgt: SymexTarget;
   writePinRecord(rec)
   res
 
+template ptrAs*(T: typedesc; x: untyped): untyped =
+  ## K9d-ucw: a pointer witness as the formal's own pointer type when the two
+  ## differ and are one size (the walker types a `ptr UncheckedArray[int]`
+  ## witness as `ptr int`); every other argument is passed as it came
+  when (T is ptr or T is pointer) and (typeof(x) is ptr or typeof(x) is pointer) and
+      not (typeof(x) is T) and sizeof(T) == sizeof(typeof(x)):
+    cast[T](x)
+  else: x
+
+proc fnParamTypes(fn: NimNode): seq[NimNode]
+
 proc paramCount(fn: NimNode): int =
   let ty = fn.getTypeInst
   doAssert ty.kind in {nnkProcTy, nnkLambda} or ty.len > 0,
@@ -889,7 +906,12 @@ macro pinExactImpl*(fn: typed; claim, key, target, domain, file,
   # runW: the SUT applied to a witness tuple.
   let w = genSym(nskParam, "w")
   let wcall = newCall(fn)
-  for i in 0 ..< n: wcall.add nnkBracketExpr.newTree(w, newLit(i))
+  let ftys = fnParamTypes(fn)
+  for i in 0 ..< n:
+    let ts = genSym(nskType, "F" & $i)
+    wcall.add newStmtList(
+      nnkTypeSection.newTree(nnkTypeDef.newTree(ts, newEmptyNode(), ftys[i])),
+      newCall(bindSym("ptrAs", brOpen), ts, nnkBracketExpr.newTree(w, newLit(i))))
   # runD: the SUT applied to every combination of domain values over its
   # parameters, reporting the first input that hits.
   let hit = genSym(nskParam, "hit")
@@ -1873,9 +1895,20 @@ proc valueShapes*(l, vc: int): seq[seq[int]] =
     put idx.mapIt(if it == 0: vc - 1 else: 0)
     put idx.mapIt(if it == l - 1: vc - 1 else: 0)
 
+var seqDomainActive: HashSet[string]
+  ## the element types whose `seqDomain` is being built: a value object that
+  ## recurs through a seq of itself (`VRec`) would otherwise recurse forever
+
 proc seqDomain[E](t: typedesc[seq[E]]): Domain[seq[E]] =
   var spread = 0
-  let cv = coreOf(boundaryOf(E), collCoreMax, spread)
+  # a recurrence: the inner seq of this element type has no elements (the
+  # walker unrolls such a type to a bounded depth too)
+  let rec = $E in seqDomainActive
+  var cv: seq[E]
+  if not rec:
+    seqDomainActive.incl $E
+    cv = coreOf(boundaryOf(E), collCoreMax, spread)
+    seqDomainActive.excl $E
   for row in seqShapes(domLen(cv), stringHintsCur.ints, spread):
     var s = newSeq[E](row.len)
     for i, ix in row: s[i] = cv[ix]
@@ -1908,9 +1941,11 @@ proc setDomain[E](t: typedesc[set[E]]): Domain[set[E]] =
   # Every value of `E`: for an enum its declared values (`low .. high` of a
   # holey enum spans its holes, which are no members; RFC-0016 INT-84).
   var full: set[E]
-  when E is enum:
+  when E is enum and E isnot Ordinal:
     for v in declaredValues(E): full.incl v
   else:
+    # a hole-free enum, or an enum subrange whose type node is the range and
+    # not the declared values
     full = {low(E) .. high(E)}
   var seen = initHashSet[set[E]]()
   template put(v: set[E]) =
@@ -2355,6 +2390,12 @@ proc convWitness*[T, W](t: typedesc[T]; x: W): T =
   ## replaced by a default, which could hit or miss by accident.
   when compiles(T(x)):
     T(x)
+  elif (T is ptr or T is pointer) and (W is ptr or W is pointer) and
+       sizeof(T) == sizeof(W):
+    # K9d-ucw: the walker types a `ptr UncheckedArray[int]` witness as `ptr int`;
+    # two pointer types of one size share a representation, so the witness
+    # address is handed over as the formal's own type
+    cast[T](x)
   elif T is seq and W is seq:
     type E = typeof(default(T)[0])
     for i in 0 ..< system.len(x): domPut(result, convWitness(E, x[i]))

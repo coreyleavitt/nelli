@@ -14,6 +14,7 @@
 import std/[unittest, strutils, tables]
 import nelli/symex
 import nelli/smt/types
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -56,7 +57,7 @@ proc plainField(h: Holder, y: int) =
 suite "S8bx (2): a placeholder seq of an element no reader reads":
 
   test "a case-object arm renders (was a compile crash)":
-    let r = symexFind(variantArm, tLabel("variant_arm"))
+    let r = pinFind(variantArm, tLabel("variant_arm"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -64,7 +65,7 @@ suite "S8bx (2): a placeholder seq of an element no reader reads":
       check reproduces(variantArm(r.witness[0], r.witness[1]), "variant_arm")
 
   test "a plain object field renders (was a compile crash)":
-    let r = symexFind(plainField, tLabel("plain_field"))
+    let r = pinFind(plainField, tLabel("plain_field"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:

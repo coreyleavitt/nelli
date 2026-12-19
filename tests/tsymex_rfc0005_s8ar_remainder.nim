@@ -79,18 +79,15 @@ suite "S8ar (1): a seq of the object's own ref type":
     # decline at the first recurrence); S8bc unrolls the value object to a
     # bounded depth, the seq at each level a leaf-split seq of the next, so
     # the length read is exact.
-    let r = symexFind(rVRec, tLabel("vrec_v"))
+    let r = pinFind(rVRec, tLabel("vrec_v"))
     checkpoint $r.status & " " & show(r.errors)
-    # k9d-witness: the parameter type is a recursive value object (seq of itself); pinFind's showArg ($) cannot compile for it
     check r.status == sxSat
-    let r2 = symexFind(rVRec, tLabel("vrec_kids"))
+    let r2 = pinFind(rVRec, tLabel("vrec_kids"))
     checkpoint $r2.status & " " & show(r2.errors)
     check r2.status == sxSat
     check not r2.errors.hasKind(weInternalWalkerFault)
     if r2.status == sxSat:
-      symexCaptureBegin()
-      rVRec(r2.witness[0])
-      check "vrec_kids" in symexCaptureEnd()
+      check reproduces(rVRec(r2.witness[0]), "vrec_kids")
 
 proc sAdd(v: string) =
   var s: seq[string]

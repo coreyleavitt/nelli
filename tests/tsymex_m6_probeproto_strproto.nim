@@ -99,12 +99,12 @@ proc allFour(s: string, t: string, x: uint8, r: Rune) =
 suite "symex RFC M6 — probeProto svString proto for toLower/toUpper/radixFmt/runeToStr":
 
   test "toLowerAscii(s) == \"abc\" -> sxSat, witness folds to \"abc\" (A9 healed; regression)":
-    let r = symexFind(lowerEqAbc, tLabel("lower_eq"))
+    let r = pinFind(lowerEqAbc, tLabel("lower_eq"))
     check r.status == sxSat
     check r.witness[0].toLowerAscii == "abc"
 
   test "toUpperAscii(s) == \"ABC\" -> sxSat, witness folds to \"ABC\" (A9 healed; regression)":
-    let r = symexFind(upperEqAbc, tLabel("upper_eq"))
+    let r = pinFind(upperEqAbc, tLabel("upper_eq"))
     check r.status == sxSat
     check r.witness[0].toUpperAscii == "ABC"
 
@@ -119,7 +119,7 @@ suite "symex RFC M6 — probeProto svString proto for toLower/toUpper/radixFmt/r
     check r.witness[0] == 0x41
 
   test "toLowerAscii(s) != \"xyz\" -> sxSat (bNe shares probeProto's call site)":
-    let r = symexFind(lowerNeXyz, tLabel("lower_ne"))
+    let r = pinFind(lowerNeXyz, tLabel("lower_ne"))
     check r.status == sxSat
     check r.witness[0].toLowerAscii != "xyz"
 
@@ -132,17 +132,17 @@ suite "symex RFC M6 — probeProto svString proto for toLower/toUpper/radixFmt/r
     ## Both operands are freshly-added StrOpKinds; neither side is a bare
     ## literal/env-var. Witness-validated against real Nim semantics, not
     ## against any assumed concrete value.
-    let r = symexFind(lowerEqUpper, tLabel("cross_op"))
+    let r = pinFind(lowerEqUpper, tLabel("cross_op"))
     check r.status == sxSat
     check r.witness[0].toLowerAscii == r.witness[1].toUpperAscii
 
   test "COMPOUND: toHex(x) == toLowerAscii(s) -> sxSat (e.g. x=0, s folds to \"00\")":
-    let r = symexFind(hexEqLower, tLabel("hex_vs_lower"))
+    let r = pinFind(hexEqLower, tLabel("hex_vs_lower"))
     check r.status == sxSat
     check toHex(r.witness[0]) == r.witness[1].toLowerAscii
 
   test "COMPOUND: all four ops conjoined -> sxSat, all four witnesses correct":
-    let r = symexFind(allFour, tLabel("all_four"))
+    let r = pinFind(allFour, tLabel("all_four"))
     check r.status == sxSat
     check r.witness[0].toLowerAscii == "abc"
     check r.witness[1].toUpperAscii == "XYZ"

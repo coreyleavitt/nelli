@@ -1,5 +1,6 @@
 import std/unittest
 import nelli/symex
+import ./s8cu_helpers
 
 # Phase 15 — F5-probeproto regression: `probeProto` stale svInt proto for
 # `iekConvFloatToInt` reopens the F5 hang and causes a doAssert crash.
@@ -79,7 +80,7 @@ proc f64ArithLitConstr(f: float, k: int) =
 suite "symex Phase 15 — F5-probeproto regression: int(f) vs literal":
 
   test "F5-pp-1: int(f) > 5 ordering vs literal — no hang (S8g: clean sxSat)":
-    let r = symexFind(f64GtLit, tLabel("f64GtLit"))
+    let r = pinFind(f64GtLit, tLabel("f64GtLit"))
     checkpoint($r.status)
     check r.status == sxSat
     if r.status == sxSat:
@@ -88,7 +89,7 @@ suite "symex Phase 15 — F5-probeproto regression: int(f) vs literal":
       check "f64GtLit" in symexCaptureEnd()
 
   test "F5-pp-2: int(f) == 42 equality vs literal — no hang (S8g: clean sxSat)":
-    let r = symexFind(f64EqLit, tLabel("f64EqLit"))
+    let r = pinFind(f64EqLit, tLabel("f64EqLit"))
     checkpoint($r.status)
     check r.status == sxSat
     if r.status == sxSat:
@@ -97,7 +98,7 @@ suite "symex Phase 15 — F5-probeproto regression: int(f) vs literal":
       check "f64EqLit" in symexCaptureEnd()
 
   test "F5-pp-3: int(f) + 5 == k arithmetic vs literal — no crash (S8g: clean sxSat)":
-    let r = symexFind(f64ArithLit, tLabel("f64ArithLit"))
+    let r = pinFind(f64ArithLit, tLabel("f64ArithLit"))
     checkpoint($r.status)
     check r.status == sxSat
     if r.status == sxSat:
@@ -106,7 +107,7 @@ suite "symex Phase 15 — F5-probeproto regression: int(f) vs literal":
       check "f64ArithLit" in symexCaptureEnd()
 
   test "F5-pp-4: int32(f) + 5 == k arithmetic vs literal — no crash (S8g: clean sxSat)":
-    let r = symexFind(f32ArithLit, tLabel("f32ArithLit"))
+    let r = pinFind(f32ArithLit, tLabel("f32ArithLit"))
     checkpoint($r.status)
     check r.status == sxSat
     if r.status == sxSat:
@@ -115,7 +116,7 @@ suite "symex Phase 15 — F5-probeproto regression: int(f) vs literal":
       check "f32ArithLit" in symexCaptureEnd()
 
   test "F5-pp-5: int32(f) == 10 equality vs literal (svBV32 branch) — no hang (S8g: clean sxSat)":
-    let r = symexFind(f32EqLit, tLabel("f32EqLit"))
+    let r = pinFind(f32EqLit, tLabel("f32EqLit"))
     checkpoint($r.status)
     check r.status == sxSat
     if r.status == sxSat:
@@ -126,14 +127,14 @@ suite "symex Phase 15 — F5-probeproto regression: int(f) vs literal":
   test "F5-pp-6: constrained int(f) > 5 witness round-trip (pre-bound → sxSat)":
     ## With f pre-constrained to (5.0, 1e15), the conversion is exact → sxSat.
     ## Verifies the in-range sat path AND the witness validity.
-    let r = symexFind(f64GtLitConstr, tLabel("f64GtLitConstr"))
+    let r = pinFind(f64GtLitConstr, tLabel("f64GtLitConstr"))
     check r.status == sxSat
     let f = r.witness[0]
     check int(f) > 5
 
   test "F5-pp-7: constrained int(f) + 5 == k arithmetic witness round-trip":
     ## With f pre-constrained to [0, 1e15), the conversion is exact → sxSat.
-    let r = symexFind(f64ArithLitConstr, tLabel("f64ArithLitConstr"))
+    let r = pinFind(f64ArithLitConstr, tLabel("f64ArithLitConstr"))
     check r.status == sxSat
     let f = r.witness[0]
     let k = r.witness[1]

@@ -206,7 +206,7 @@ suite "A3 Slice 1 — closure/inline iterator inlining (ADR-0014)":
 
   # ---- T1: positive — iterator expanded; label reached; witness pinned ----
   test "T1: countUpIter(n) summed in for — sxSat, witness n==4 (sum 0+1+2+3==6)":
-    let r = symexFind(sutA3IterSum, tLabel("sum6"))
+    let r = pinFind(sutA3IterSum, tLabel("sum6"))
     check r.status == sxSat
     check r.witness[0] == 4   ## n == 4: sum of 0+1+2+3 = 6
 
@@ -294,7 +294,7 @@ suite "A3 Slice 1 — closure/inline iterator inlining (ADR-0014)":
     ## A3-S2a: `yield (i, i*2)` is nnkTupleConstr (after peeling nnkHiddenSubConv).
     ## Each loop var binds to the corresponding element: `let i = elem0; let v = elem1`.
     ## pairsIter(3) yields (0,0),(1,2),(2,4) → val-sum = 0+2+4 = 6 → witness n=3.
-    let r = symexFind(sutA3TupleYieldSum, tLabel("pairSum6"))
+    let r = pinFind(sutA3TupleYieldSum, tLabel("pairSum6"))
     check r.status == sxSat
     check r.witness[0] == 3   ## n == 3: pairSum(3) = 0+2+4 = 6
 
@@ -314,7 +314,7 @@ suite "A3 Slice 1 — closure/inline iterator inlining (ADR-0014)":
   test "T10: tripleIter 3-var tuple-yield — sxSat, witness n==3 (sum z 0+3+6==9)":
     ## Verifies A3-S2a generalises to N=3 loop vars, not just N=2.
     ## tripleIter(3): (0,0,0),(1,2,3),(2,4,6) → z-sum = 0+3+6 = 9 → witness n=3.
-    let r = symexFind(sutA3TripleYield, tLabel("tripleSum9"))
+    let r = pinFind(sutA3TripleYield, tLabel("tripleSum9"))
     check r.status == sxSat
     check r.witness[0] == 3   ## n == 3: tripleSum(3) z-vals = 0+3+6 = 9
 

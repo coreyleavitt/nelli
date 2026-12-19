@@ -93,7 +93,7 @@
 import std/[unittest, strutils]
 import nelli/smt/canonicalize
 import nelli/symex
-from ./s8cu_helpers import nativeRun, hitsTarget
+from ./s8cu_helpers import nativeRun, hitsTarget, pinFind
 
 # =============================================================================
 # Item 1 -- module-level global read classification
@@ -120,7 +120,7 @@ suite "#161/#163 handoff -- module-level global read names itself, not weInterna
     ## RFC-0005 S8as: a replay-confirmed sxSat (the witness clears the REAL
     ## limit) or, when the model's entry value does not replay, sxUnknown;
     ## never sxUnsat (the label is reachable, `x = 11`).
-    let r = symexFind(readsGlobal163, tLabel("overLimit"))
+    let r = pinFind(readsGlobal163, tLabel("overLimit"))
     for e in r.errors:
       checkpoint($e.kind & ": " & e.msg)
     check r.status in {sxSat, sxUnknown}
@@ -136,7 +136,7 @@ suite "#161/#163 handoff -- module-level global read names itself, not weInterna
 
   test "the global read is classified feGlobalHavoc, names the global, and is never weInternalWalkerFault":
     ## RFC-0005 S8as: was `feGlobalReadUnmodelled` (a decline).
-    let r = symexFind(readsGlobal163, tLabel("overLimit"))
+    let r = pinFind(readsGlobal163, tLabel("overLimit"))
     var classified = false
     var internalFault = false
     for e in r.errors:

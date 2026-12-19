@@ -6,6 +6,7 @@ import std/[unittest, macros, strutils]
 import nelli
 import nelli/symex
 import nelli/smt/types
+import ./s8cu_helpers
 import nelli/smt/dsl_parser
 
 proc show(errs: seq[SymexErrorInfo]): string =
@@ -61,7 +62,7 @@ suite "S8bl (4): a borrow with fewer formals than its base":
 
 suite "S8bl (4): a borrowed routine's argument at its base type":
   test "find(n, c) on a distinct string":
-    let r = symexFind(bvFind, tLabel("bv_find"))
+    let r = pinFind(bvFind, tLabel("bv_find"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(bvFind(r.witness[0]), "bv_find")
@@ -70,13 +71,13 @@ suite "S8bl (4): a borrowed routine's argument at its base type":
     check d.status == sxUnsat
 
   test "contains(n, c) on a distinct string":
-    let r = symexFind(bvContains, tLabel("bv_contains"))
+    let r = pinFind(bvContains, tLabel("bv_contains"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(bvContains(r.witness[0]), "bv_contains")
 
   test "startsWith(n, p) on a distinct string":
-    let r = symexFind(bvStarts, tLabel("bv_starts"))
+    let r = pinFind(bvStarts, tLabel("bv_starts"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(bvStarts(r.witness[0]), "bv_starts")

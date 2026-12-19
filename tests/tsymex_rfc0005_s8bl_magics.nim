@@ -9,6 +9,7 @@ import std/[unittest, strutils, tables]
 import nelli
 import nelli/symex
 import nelli/smt/types
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -92,7 +93,7 @@ suite "S8bl (1): swap":
     let d = symexFind(swArr, tLabel("sw_arr_dead"))
     checkpoint $d.status & " " & show(d.errors)
     check d.status == sxUnsat
-    let r = symexFind(swArr, tLabel("sw_arr"))
+    let r = pinFind(swArr, tLabel("sw_arr"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(swArr(r.witness[0]), "sw_arr")
@@ -101,7 +102,7 @@ suite "S8bl (1): swap":
     let d = symexFind(swVars, tLabel("sw_vars_dead"))
     checkpoint $d.status & " " & show(d.errors)
     check d.status == sxUnsat
-    let r = symexFind(swVars, tLabel("sw_vars"))
+    let r = pinFind(swVars, tLabel("sw_vars"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -112,7 +113,7 @@ suite "S8bl (1): swap":
     checkpoint $d.status & " " & show(d.errors)
     check d.status in {sxUnsat, sxRaised}
     check not d.errors.hasKind(weInternalWalkerFault)
-    let r = symexFind(swSeq, tLabel("sw_seq"))
+    let r = pinFind(swSeq, tLabel("sw_seq"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(swSeq(r.witness[0]), "sw_seq")
@@ -121,7 +122,7 @@ suite "S8bl (1): swap":
     let d = symexFind(swField, tLabel("sw_field_dead"))
     checkpoint $d.status & " " & show(d.errors)
     check d.status == sxUnsat
-    let r = symexFind(swField, tLabel("sw_field"))
+    let r = pinFind(swField, tLabel("sw_field"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(swField(r.witness[0]), "sw_field")
@@ -137,14 +138,14 @@ suite "S8bl (1): wasMoved, move, reset":
     let d = symexFind(wmInt, tLabel("wm_dead"))
     checkpoint $d.status & " " & show(d.errors)
     check d.status == sxUnsat
-    let r = symexFind(wmInt, tLabel("wm"))
+    let r = pinFind(wmInt, tLabel("wm"))
     check r.status == sxSat
 
   test "move returns the value and zeroes its argument (was a compile crash)":
     let d = symexFind(mvSeq, tLabel("mv_dead"))
     checkpoint $d.status & " " & show(d.errors)
     check d.status == sxUnsat
-    let r = symexFind(mvSeq, tLabel("mv"))
+    let r = pinFind(mvSeq, tLabel("mv"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(mvSeq(r.witness[0]), "mv")
@@ -156,5 +157,5 @@ suite "S8bl (1): wasMoved, move, reset":
     let d = symexFind(rsStr, tLabel("rs_dead"))
     checkpoint $d.status & " " & show(d.errors)
     check d.status == sxUnsat
-    let r = symexFind(rsStr, tLabel("rs"))
+    let r = pinFind(rsStr, tLabel("rs"))
     check r.status == sxSat

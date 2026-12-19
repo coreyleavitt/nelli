@@ -62,6 +62,7 @@
 import std/[unittest, strutils]
 import nelli/symex
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 suite "symex iteSV mergedegrade -- composite-merge degrade, single path":
   test "symbolic index over array[3, string] local literal -- exact (RFC-0005 S8bb), never a fabricated sxSat":
@@ -70,7 +71,7 @@ suite "symex iteSV mergedegrade -- composite-merge degrade, single path":
       if i >= 0 and i < 3:
         if arr[i] == "two":
           symexTarget("item1_pick_string_hit")
-    let r = symexFind(pickString, tLabel("item1_pick_string_hit"))
+    let r = pinFind(pickString, tLabel("item1_pick_string_hit"))
     # RFC-0005 S8bb re-pin: a string merge is Z3's `ite` (it was the
     # fresh-symbol havoc, sxUnknown), so the target is found and the
     # witness is the one index that selects "two".
@@ -106,7 +107,7 @@ suite "symex iteSV mergedegrade -- two sibling paths merged before a shared isIn
       let v = arr[i]
       if v == "two":
         symexTarget("item1_probe_else_in_hit")
-    let r = symexFind(probeElseIn, tLabel("item1_probe_else_in_hit"))
+    let r = pinFind(probeElseIn, tLabel("item1_probe_else_in_hit"))
     # RFC-0005 S8bb re-pin: the string merge is exact (was the havoc's
     # sxUnknown): the target needs the else branch and index 2.
     check r.status == sxSat
@@ -124,7 +125,7 @@ suite "symex iteSV mergedegrade -- two sibling paths merged before a shared isIn
       let v = arr[i]
       if v == "two":
         symexTarget("item1_probe_then_in_hit")
-    let r = symexFind(probeThenIn, tLabel("item1_probe_then_in_hit"))
+    let r = pinFind(probeThenIn, tLabel("item1_probe_then_in_hit"))
     # RFC-0005 S8bb re-pin: as above, the then branch and index 2.
     check r.status == sxSat
     if r.status == sxSat:
@@ -141,7 +142,7 @@ suite "symex iteSV mergedegrade -- two sibling paths merged before a shared isIn
       if i >= 0 and i < 3:
         if v == "two":
           symexTarget("item1_probe_else_hit")
-    let r = symexFind(probeElse, tLabel("item1_probe_else_hit"))
+    let r = pinFind(probeElse, tLabel("item1_probe_else_hit"))
     # RFC-0005 S8z re-pin (confirmed by S8aj with the same mechanism):
     # `var arr: array[3, string]` is now Nim's zero value (was a decline
     # that tainted every path), so `arr[i]` read BEFORE the bounds guard
@@ -165,7 +166,7 @@ suite "symex iteSV mergedegrade -- two sibling paths merged before a shared isIn
       if i >= 0 and i < 3:
         if v == "two":
           symexTarget("item1_probe_then_hit")
-    let r = symexFind(probeThen, tLabel("item1_probe_then_hit"))
+    let r = pinFind(probeThen, tLabel("item1_probe_then_hit"))
     # RFC-0005 S8z re-pin (confirmed by S8aj with the same mechanism):
     # `var arr: array[3, string]` is now Nim's zero value (was a decline
     # that tainted every path), so `arr[i]` read BEFORE the bounds guard
@@ -184,7 +185,7 @@ suite "symex iteSV mergedegrade -- ordinary (non-composite) symbolic array index
       if i >= 0 and i < 5:
         if arr[i] == 42:
           symexTarget("item1_control_found")
-    let r = symexFind(symbolicIdx, tLabel("item1_control_found"))
+    let r = pinFind(symbolicIdx, tLabel("item1_control_found"))
     check r.status == sxSat
     let i = r.witness[1]
     check i >= 0 and i < 5
@@ -208,7 +209,7 @@ suite "symex iteSV mergedegrade -- svSeq genuine (non-placeholder) merge, walker
         let v = arr[i]
         if v.len == 7:
           symexTarget("seqmerge_pick_hit")
-    let r = symexFind(pickSeqElem, tLabel("seqmerge_pick_hit"))
+    let r = pinFind(pickSeqElem, tLabel("seqmerge_pick_hit"))
     check r.status == sxSat
     check r.errors.len == 0
     if r.status == sxSat:
@@ -227,7 +228,7 @@ suite "symex iteSV mergedegrade -- svSeq genuine (non-placeholder) merge, walker
         let v = arr[i]
         if v.len == 7:
           symexTarget("seqmerge_sibling_first_hit")
-    let r = symexFind(probeSeqFirst, tLabel("seqmerge_sibling_first_hit"))
+    let r = pinFind(probeSeqFirst, tLabel("seqmerge_sibling_first_hit"))
     check r.status == sxSat
     check r.errors.len == 0
     if r.status == sxSat:
@@ -246,7 +247,7 @@ suite "symex iteSV mergedegrade -- svSeq genuine (non-placeholder) merge, walker
         let v = arr[i]
         if v.len == 7:
           symexTarget("seqmerge_sibling_second_hit")
-    let r = symexFind(probeSeqSecond, tLabel("seqmerge_sibling_second_hit"))
+    let r = pinFind(probeSeqSecond, tLabel("seqmerge_sibling_second_hit"))
     check r.status == sxSat
     check r.errors.len == 0
     if r.status == sxSat:

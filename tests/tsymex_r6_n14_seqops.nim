@@ -93,7 +93,7 @@
 ##    arrays (`seqEqMasked`: a lambda over the in-range indexes, still no
 ##    quantifier), so two free parameters decide. The pin below is that
 ##    verdict, beside the compiled program's.
-from ./s8cu_helpers import named, nativeHits
+from ./s8cu_helpers import named, nativeHits, pinFind
 import std/[unittest, strutils, sequtils, sets, tables]
 import nelli/symex
 import nelli/smt/canonicalize
@@ -134,7 +134,7 @@ proc assignOob(xs: seq[int], i: int, v: int) =
 
 suite "N14 — seq element assign `xs[i] = v`":
   test "SAT: a freshly-written slot reads back the written value":
-    let r = symexFind(assignThenReadBack, tLabel("assign_readback"))
+    let r = pinFind(assignThenReadBack, tLabel("assign_readback"))
     check r.status == sxSat
     let xs = r.witness[0]
     let i = r.witness[1]
@@ -210,7 +210,7 @@ proc popEmpty(xs: seq[int]) =
 
 suite "N14 — seq `.pop()`":
   test "SAT: pop shrinks .len by exactly one":
-    let r = symexFind(popShrinksLen, tLabel("pop_len_ok"))
+    let r = pinFind(popShrinksLen, tLabel("pop_len_ok"))
     check r.status == sxSat
     let xs = r.witness[0]
     check xs.len > 0
@@ -223,7 +223,7 @@ suite "N14 — seq `.pop()`":
     check r.status == sxUnsat
 
   test "SAT: pop returns the pre-pop last element":
-    let r = symexFind(popReturnsLastElem, tLabel("pop_val_ok"))
+    let r = pinFind(popReturnsLastElem, tLabel("pop_val_ok"))
     check r.status == sxSat
     let xs = r.witness[0]
     check xs.len > 0
@@ -300,7 +300,7 @@ proc delOobNatural(xs: seq[int], i: int) =
 
 suite "N14 — seq `.del(i)` (swap-with-last)":
   test "SAT: del shrinks .len by exactly one":
-    let r = symexFind(delShrinksLen, tLabel("del_len_ok"))
+    let r = pinFind(delShrinksLen, tLabel("del_len_ok"))
     check r.status == sxSat
     let xs = r.witness[0]
     let i = r.witness[1]
@@ -314,7 +314,7 @@ suite "N14 — seq `.del(i)` (swap-with-last)":
     check r.status == sxUnsat
 
   test "SAT: del(i) swaps the last element into slot i (i before the end)":
-    let r = symexFind(delSwapsLastIn, tLabel("del_swap_ok"))
+    let r = pinFind(delSwapsLastIn, tLabel("del_swap_ok"))
     check r.status == sxSat
     let xs = r.witness[0]
     let i = r.witness[1]
@@ -363,7 +363,7 @@ proc insertUnbounded(xs: seq[int], v: int, i: int) =
 
 suite "N14 — seq `.insert(v, i)` (modelled since RFC-0005 S8ar)":
   test "a symbolic-index insert reaches the target, never a crash":
-    let r = symexFind(insertUnbounded, tLabel("insert_reached"))
+    let r = pinFind(insertUnbounded, tLabel("insert_reached"))
     check r.status == sxSat
     for e in r.errors: check e.kind != weInternalWalkerFault
 
@@ -407,7 +407,7 @@ suite "N14 — seq `==` (RFC-0016 PRC-34: unbounded lengths decide)":
     ## native run above the verdict reaches the target on equal seqs.
     check "eq_reached" in nativeHits(seqEquality(@[1, 2], @[1, 2]))
     check "eq_reached" notin nativeHits(seqEquality(@[1, 2], @[1]))
-    let r = symexFind(seqEquality, tLabel("eq_reached"))
+    let r = pinFind(seqEquality, tLabel("eq_reached"))
     checkpoint $r.errors
     check r.status == sxSat
     check r.trusted
@@ -547,7 +547,7 @@ const nestedKs = [-2, 0, 1, 3, 5]
 
 template exactNested(fn: typed; lbl: string; want: SymexStatusKind) =
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & " " & $r.errors.mapIt($it.kind & ": " & it.msg)
     check r.status == want
     check r.trusted

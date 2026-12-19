@@ -33,7 +33,15 @@ var freshGlobal = false
   ## A module-level `var` nothing writes: a fresh symbol at its read
   ## (`feGlobalHavoc`, `dcFreshSymbol`) that really holds false.
 
-proc freshFalse(a: bool): bool {.inline.} = freshGlobal and (a or not a)
+proc setFresh() {.symexOpaque.} =
+  ## RFC-0016 K9d-gN7: a plain `bool` global's entry value is carried by the
+  ## witness, so a bare read is no candidate. The opaque write makes the read
+  ## the havoc of a call the replay reproduces (the global is false there).
+  freshGlobal = false
+
+proc freshFalse(a: bool): bool {.inline.} =
+  setFresh()
+  freshGlobal and (a or not a)
 
 proc allRefuted(a: bool; x: int64): int64 =
   ## Two candidates with distinct pins (`x = 1`, `x = 2`), both on the arm

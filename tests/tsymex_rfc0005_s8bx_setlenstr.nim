@@ -18,6 +18,7 @@
 import std/[unittest, strutils, os]
 import nelli
 import nelli/symex
+import ./s8cu_helpers
 import nelli/smt/runtime
 
 proc tailUnitLines(log: string): seq[int] =
@@ -76,7 +77,7 @@ suite "S8bx (5): setLen over a symbolic string decides":
     let log = getTempDir() / "s8bx_grow_pad_live_units.log"
     removeFile(log)
     putEnv(walkUnitsLogEnv, log)
-    let r = try: symexFind(growPad, tLabel("grow_pad_live"))
+    let r = try: pinFind(growPad, tLabel("grow_pad_live"))
             finally: delEnv(walkUnitsLogEnv)
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
@@ -98,7 +99,7 @@ suite "S8bx (5): setLen over a symbolic string decides":
     let d = symexFind(growKeep, tLabel("grow_keep_dead"))
     checkpoint $d.status & " " & show(d.errors)
     check d.status == sxUnsat
-    let r = symexFind(growKeep, tLabel("grow_keep_live"))
+    let r = pinFind(growKeep, tLabel("grow_keep_live"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -108,7 +109,7 @@ suite "S8bx (5): setLen over a symbolic string decides":
     let d = symexFind(shrinkKeep, tLabel("shrink_keep_dead"))
     checkpoint $d.status & " " & show(d.errors)
     check d.status == sxUnsat
-    let r = symexFind(shrinkKeep, tLabel("shrink_keep_live"))
+    let r = pinFind(shrinkKeep, tLabel("shrink_keep_live"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:

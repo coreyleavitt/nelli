@@ -12,6 +12,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -81,7 +82,7 @@ proc tBad(p: BadTab) =
 suite "S8ar (5, 9): every backed Table key and value type, rendered":
   template run(fn: typed, lbl: string, want: SymexStatusKind): untyped =
     block:
-      let r = symexFind(fn, tLabel(lbl))
+      let r = pinFind(fn, tLabel(lbl))
       checkpoint lbl & " " & $r.status & " " & show(r.errors)
       check r.status == want
       check not r.errors.hasKind(weInternalWalkerFault)

@@ -13,6 +13,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -89,13 +90,13 @@ proc declChar(t: Table[char, string]) =
 
 suite "S8ar: the declines that remained (closed by RFC-0005 S8at)":
   test "a by-value case object field: the field, not the parameter":
-    let r = symexFind(declBV, tLabel("decl_bv"))
+    let r = pinFind(declBV, tLabel("decl_bv"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(declBV(r.witness[0]), "decl_bv")
     # A scoped decline (`heUnsupportedPointeeRead`) until RFC-0005 S8at made
     # a by-value case object a tree-valued heap cell; the read is exact.
-    let r2 = symexFind(declBVRead, tLabel("decl_bv_read"))
+    let r2 = pinFind(declBVRead, tLabel("decl_bv_read"))
     checkpoint $r2.status & " " & show(r2.errors)
     check r2.status == sxSat
     check r2.errors.len == 0
@@ -103,21 +104,21 @@ suite "S8ar: the declines that remained (closed by RFC-0005 S8at)":
       check reproduces(declBVRead(r2.witness[0]), "decl_bv_read")
 
   test "a distinct over a composite base: the field, not the parameter":
-    let r = symexFind(declDS, tLabel("decl_ds"))
+    let r = pinFind(declDS, tLabel("decl_ds"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(declDS(r.witness[0]), "decl_ds")
     # A scoped decline (`heUnsupportedPointeeRead`) until RFC-0005 S8at held
     # a distinct over a composite base as its base's leaves; the read and the
     # store are exact.
-    let r2 = symexFind(declDSRead, tLabel("decl_ds_read"))
+    let r2 = pinFind(declDSRead, tLabel("decl_ds_read"))
     checkpoint $r2.status & " " & show(r2.errors)
     check r2.status == sxSat
     # Only `geDistinctBijectivitySkipped`, a `sevHint`, remains.
     check not r2.errors.anyIt(it.severity == sevError)
     if r2.status == sxSat:
       check reproduces(declDSRead(r2.witness[0]), "decl_ds_read")
-    let r3 = symexFind(declDSWrite, tLabel("decl_ds_write"))
+    let r3 = pinFind(declDSWrite, tLabel("decl_ds_write"))
     checkpoint $r3.status & " " & show(r3.errors)
     check r3.status == sxSat
     check not r3.errors.anyIt(it.severity == sevError)   # an ill-sorted store before S8ar
@@ -125,13 +126,13 @@ suite "S8ar: the declines that remained (closed by RFC-0005 S8at)":
       check reproduces(declDSWrite(r3.witness[0]), "decl_ds_write")
 
   test "a tuple holding a by-value case object: the field, not the parameter":
-    let r = symexFind(declTC, tLabel("decl_tc"))
+    let r = pinFind(declTC, tLabel("decl_tc"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(declTC(r.witness[0]), "decl_tc")
     # The read was a havoc (`heUnsupportedPointeeRead`, replay-gated) until
     # RFC-0005 S8at made the case object a heap cell part; it is exact.
-    let r2 = symexFind(declTCRead, tLabel("decl_tc_read"))
+    let r2 = pinFind(declTCRead, tLabel("decl_tc_read"))
     checkpoint $r2.status & " " & show(r2.errors)
     check r2.status == sxSat
     check r2.errors.len == 0
@@ -139,11 +140,11 @@ suite "S8ar: the declines that remained (closed by RFC-0005 S8at)":
       check reproduces(declTCRead(r2.witness[0]), "decl_tc_read")
 
   test "uint8- and char-keyed Table parameters render (S8am's isChar tells them apart)":
-    let r = symexFind(declU8, tLabel("decl_u8"))
+    let r = pinFind(declU8, tLabel("decl_u8"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(declU8(r.witness[0]), "decl_u8")
-    let r2 = symexFind(declChar, tLabel("decl_char"))
+    let r2 = pinFind(declChar, tLabel("decl_char"))
     checkpoint $r2.status & " " & show(r2.errors)
     check r2.status == sxSat
     if r2.status == sxSat: check reproduces(declChar(r2.witness[0]), "decl_char")

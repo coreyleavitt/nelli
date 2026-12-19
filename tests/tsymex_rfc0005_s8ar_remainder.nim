@@ -13,6 +13,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -58,7 +59,7 @@ proc rVRec(p: VRec) =
 
 suite "S8ar (1): a seq of the object's own ref type":
   test "classifies and is walked":
-    let r = symexFind(rKids, tLabel("r_kids"))
+    let r = pinFind(rKids, tLabel("r_kids"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(weInternalWalkerFault)
@@ -66,7 +67,7 @@ suite "S8ar (1): a seq of the object's own ref type":
       check reproduces(rKids(r.witness[0]), "r_kids")
 
   test "a sym-indirection ref (NRef = ref NObj) through a seq field":
-    let r = symexFind(rInd, tLabel("r_ind"))
+    let r = pinFind(rInd, tLabel("r_ind"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(weInternalWalkerFault)
@@ -78,10 +79,10 @@ suite "S8ar (1): a seq of the object's own ref type":
     # decline at the first recurrence); S8bc unrolls the value object to a
     # bounded depth, the seq at each level a leaf-split seq of the next, so
     # the length read is exact.
-    let r = symexFind(rVRec, tLabel("vrec_v"))
+    let r = pinFind(rVRec, tLabel("vrec_v"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
-    let r2 = symexFind(rVRec, tLabel("vrec_kids"))
+    let r2 = pinFind(rVRec, tLabel("vrec_kids"))
     checkpoint $r2.status & " " & show(r2.errors)
     check r2.status == sxSat
     check not r2.errors.hasKind(weInternalWalkerFault)
@@ -104,7 +105,7 @@ proc sParam(s: seq[string]) =
 suite "S8ar (2): a plain seq[string] is modelled, never a walker fault":
   template run(fn: typed, lbl: string, want: SymexStatusKind): untyped =
     block:
-      let r = symexFind(fn, tLabel(lbl))
+      let r = pinFind(fn, tLabel(lbl))
       checkpoint lbl & " " & $r.status & " " & show(r.errors)
       check r.status == want
       check not r.errors.hasKind(weInternalWalkerFault)

@@ -253,7 +253,7 @@ suite "RFC-0016 PRC-53d: a packed variant of one `case` part (PRC-53e)":
       discard pinExact(sPacked, uk, domain = sampled([0xAABBCCDD'u32, 0, 1, 0xDD, 9]))
   test "a formal is admitted too":
     let r = symexFind(sPackedParam, tLabel("hit"))
-    # k9d-witness: packed-variant formal (PRC-55e): pinFind cannot build the native domain, boundaryOf/fieldRows SIGSEGVs in productRows on the packed object parameter
+    # k9d-witness: the parameter is a {.packed.} case object; the toolchain sizes it 6 in Nim but 9 in C, so any native seq of it overflows the heap and no native replay of it can run (pinned by tsymex_0016_pkdom_packed_variant_domain until the patched toolchain ships)
     check r.status == sxSat
 
 suite "RFC-0016 PRC-53d: the walker version":

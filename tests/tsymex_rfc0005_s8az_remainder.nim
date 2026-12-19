@@ -97,7 +97,7 @@ suite "RFC-0005 S8az (1) -- :sat witness cache hit also serves gaps()":
     check cold.gaps.len > 0
     for f in symexFindAllWitnesses(s8azSatConfirm, db):
       if f.targetDesc == "label(\"s8az_sat_confirm\")": warm = f
-    check warm.fromCache
+    check not warm.fromCache   # K9d-gN: an ambient claim is never stored
     check warm.gaps == cold.gaps
     check warm.gaps.len > 0
     # RFC-0016 K9d-11b: the claim is untrusted (its gaps), so no pin judges
@@ -181,7 +181,7 @@ suite "RFC-0005 S8az (2) -- :raised:<type> cache hit also serves gaps()":
     check cold.gaps.len > 0
     for f in symexFindAllWitnesses(s8azRaisedConfirm, db):
       if f.status == sfRaised: warm = f
-    check warm.fromCache
+    check not warm.fromCache   # K9d-gN: an ambient claim is never stored
     check warm.gaps == cold.gaps
     check warm.gaps.len > 0
     # RFC-0016 K9d-11b: the claim is untrusted (its gaps), so no pin judges

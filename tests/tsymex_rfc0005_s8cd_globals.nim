@@ -123,7 +123,7 @@ proc ownedThenRead(v: int) =
   # carries the whole state from the witness.
   gOwn = 0
   opSetOwn(v)
-  if gOwn == 5: symexTarget("k9gn_own")
+  if v == 5 and gOwn == 5: symexTarget("k9gn_own")
 
 proc popMayDangle(p: ptr int) =
   # A resize may move the buffer: still declines, on this path.

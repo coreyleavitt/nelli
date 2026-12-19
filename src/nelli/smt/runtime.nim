@@ -17993,7 +17993,12 @@ proc fillCell[T: ref | ptr](c: RefWitness; cell, leaves: string; x: var T) =
     # of the process: nothing frees what a SUT is handed as a raw pointer.
     # RFC-0016 INT-88: one allocation per address, sized for the largest
     # pointee any position holding it has (`cellAlloc`).
-    x = cast[T](cellAlloc(c, cell, sizeof(x[])))
+    when x[] is UncheckedArray:
+      # RFC-0016 K9d-wit1: no size; a zeroed buffer the model holds nothing
+      # of (a path that read it declined), so any address of it is faithful.
+      x = cast[T](cellAlloc(c, cell, 64 * sizeof(x[][0])))
+    else:
+      x = cast[T](cellAlloc(c, cell, sizeof(x[])))
     ptrAimRecord(cell, cast[pointer](x))
   cellRecord(c, cell, cast[pointer](x))
   when x[] is object:
@@ -18175,7 +18180,11 @@ proc readCellField[F](c: RefWitness; path: string; f: var F) =
     when typeof(f[]) is object or typeof(f[]) is SomeNumber or
          typeof(f[]) is bool or typeof(f[]) is enum or typeof(f[]) is char or
          typeof(f[]) is ref or typeof(f[]) is ptr or
-         typeof(f[]) is string:   ## RFC-0005 S8bn
+         typeof(f[]) is string or   ## RFC-0005 S8bn
+         typeof(f[]) is seq or typeof(f[]) is array or
+         typeof(f[]) is Table or typeof(f[]) is OrderedTable or
+         typeof(f[]) is CountTable or typeof(f[]) is HashSet or
+         typeof(f[]) is UncheckedArray:   ## RFC-0016 K9d-wit1
       f = resolveRef[F](c, path)
   elif F is bool:
     var b: bool

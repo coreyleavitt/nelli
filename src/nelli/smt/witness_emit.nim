@@ -210,6 +210,16 @@ proc emitRefElemsReader(elemTy: NimNode; path: string; witId, n,
 proc refPointeeOf*(ty: IRType): IRType =
   if ty.kind == itRef: ty.refPointeeTy else: ty.ptrPointeeTy
 
+proc uncheckedArrayPointee*(pointee: IRType): bool =
+  ## RFC-0016 K9d-wit1. `pointee` is an `UncheckedArray[T]` (the walker
+  ## declines it as an unsupported placeholder spelled by its type).
+  pointee != nil and pointee.kind == itUninterp and
+    pointee.uninterpName.startsWith("__unsupported:UncheckedArray[") and
+    pointee.uninterpName.endsWith("]")
+
+proc uncheckedArrayTypeNode(pointee: IRType): NimNode =
+  parseExpr(pointee.uninterpName.substr(len("__unsupported:")))
+
 proc resolvesByRef*(ty: IRType): bool =
   ## RFC-0005 S8h. Whether the `ref`/`ptr` position `ty` renders through
   ## `resolveRef`: always, for a `ref`, unless it is a recursive field whose
@@ -221,9 +231,16 @@ proc resolvesByRef*(ty: IRType): bool =
     return false
   # RFC-0005 S8bn: a `ptr string` too (S8bh retargets one like a scalar);
   # `alloc0` holds an empty string.
-  ty.kind == itRef or
+  # RFC-0016 K9d-wit1: a `ptr` to a container too (`ptr seq[int]`,
+  # `ptr array`, a `Table`, a `HashSet`, a `distinct`): `alloc0` holds the
+  # empty one and `readCellField` fills it from the model's heap exactly as
+  # it does the same container held by a `ref`. A `ptr UncheckedArray[T]`
+  # is a zeroed buffer (`uncheckedArrayPointee`): the model holds no content
+  # for it, so a path that read it declined and only its address is claimed.
+  ty.kind == itRef or uncheckedArrayPointee(pointee) or
     pointee.kind in {itTuple, itVariant, itMultiVariant, itInt, itBool,
-                     itFloat32, itFloat64, itString}
+                     itFloat32, itFloat64, itString, itSeq, itArray,
+                     itTable, itSet, itDistinct}
 
 proc refWitnessTypeNode(ty: IRType; path: string; witId: NimNode): NimNode =
   ## RFC-0005 S8h. The Nim type of the `ref`/`ptr` position `ty`. A named ref
@@ -275,7 +292,9 @@ proc refWitnessTypeNode(ty: IRType; path: string; witId: NimNode): NimNode =
   # reached `emitTyAndReader`'s unrenderable-container arms, which is why
   # `isRenderableWitnessTy` demoted a param whose pointee held one.
   let innerTy =
-    if pointee.kind == itTuple and pointee.objectName.len > 0:
+    if uncheckedArrayPointee(pointee):
+      uncheckedArrayTypeNode(pointee)
+    elif pointee.kind == itTuple and pointee.objectName.len > 0:
       userTypeName(pointee, pointee.objectName)
     elif pointee.kind == itVariant:
       userTypeName(pointee, pointee.vObjectName)

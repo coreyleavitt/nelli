@@ -2577,6 +2577,8 @@ task test, "Run the test suite":
             # RFC-0016 K9d: no verdict suite without a native pin (the census of tsymex_* files asserting sxSat/sxUnsat/sxRaised with no native idiom), ratcheted at its ceiling; pinFind, the generator that pins a suite's own symexFind call.
             "tsymex_0016_k9d_census",
             "tsymex_0016_k9d_pinfind",
+            # RFC-0016 K9d-wit1: a `ptr` witness to a container or an UncheckedArray holds a real pointee.
+            "tsymex_0016_k9d_wit1",
             "tsymex_0016_k9d_helpers2",
             # RFC-0016 K9e: the pin-strength figure (scripts/pin-strength.sh, a mutation run over runtime.nim's arithmetic and raise arms) is at or above tests/0016-pinstrength.floor.
             "tsymex_0016_k9e_pinstrength",

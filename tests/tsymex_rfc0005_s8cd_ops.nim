@@ -87,6 +87,8 @@ let rT2Two = block:
   r
 let pfTwo = mkPf()
 
+var gPtrSeq0: seq[int]
+var gPtrSeq2: seq[int] = @[1, 2]
 proc viaPtr(p: ptr seq[int]) =
   if p != nil and p[].len == 2: symexTarget("l_ptr")
 proc viaRef(p: ref seq[T2]) =
@@ -167,11 +169,8 @@ suite "S8cd item 1: len over each receiver kind":
 
   test "ptr, ref and heap-field receivers":
     block:
-      let r = symexFind(viaPtr, tLabel("l_ptr"))
-      checkpoint "l_ptr " & $r.status & " " & show(r.errors)
-      # k9d-witness: a `ptr seq[int]` witness renders as nil (no cell of a container pointee is built, witness_emit resolvesByRef), so it never replays natively
-      check r.status == sxSat
-      check not r.errors.hasKind(feReplayRefuted)
+      reachedExact(viaPtr, "l_ptr", cellKey(faCallShape, "ops/l_ptr"),
+                   sampled([cast[ptr seq[int]](nil), addr gPtrSeq0, addr gPtrSeq2]))
     reachedExact(viaRef, "l_ref", cellKey(faCallShape, "ops/l_ref"), sampled([rT2Nil, rT2Two]))
     reachedExact(viaField, "l_field", cellKey(faCallShape, "ops/l_field"), sampled([pfNil, pfTwo]))
     reachedExact(viaStrField, "l_str", cellKey(faCallShape, "ops/l_str"), sampled([pfNil, pfTwo]))

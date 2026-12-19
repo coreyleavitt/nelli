@@ -2429,6 +2429,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc53c_overlay",
             "tsymex_0016_prc53d_overlay",
             "tsymex_0016_prc53e_overlay",
+            # RFC-0016 PKDOM: tripwire on the packed case object whose Nim sizeof (6) and C sizeof (9) disagree; the prc53c/d/e packed formals decline until PRC-55e patches the toolchain.
+            "tsymex_0016_pkdom_packed_variant_domain",
             # RFC-0016 PRC-53f: a multi-variant's member last written (cpp) and byte image (c) in a ref cell and a callee's result.
             "tsymex_0016_prc53f_overlay",
             # RFC-0016 HRV-21: raise of a var local and of a handler binding; HRV-74 and HRV-87 pinned exact.
@@ -2579,6 +2581,12 @@ task test, "Run the test suite":
             "tsymex_0016_k9d_pinfind",
             # RFC-0016 K9d-wit1: a `ptr` witness to a container or an UncheckedArray holds a real pointee.
             "tsymex_0016_k9d_wit1",
+            # RFC-0016 K9d-gN8: a carried routine {.global.} links on both backends (its owner is named before the entry assignment).
+            "tsymex_0016_gn8_routineglobal_link",
+            # RFC-0016 K9d-int1: a case-object module global is carried (trusted, both arms natively pinned); a non-carriable one stays rsAmbient.
+            "tsymex_0016_k9d_variant_global",
+            # RFC-0016 K9d-int1: SymexResult.entryApply owns its witness copy (applied after the result is moved into a closure).
+            "tsymex_0016_k9d_entryapply_lifetime",
             "tsymex_0016_k9d_helpers2",
             # RFC-0016 K9e: the pin-strength figure (scripts/pin-strength.sh, a mutation run over runtime.nim's arithmetic and raise arms) is at or above tests/0016-pinstrength.floor.
             "tsymex_0016_k9e_pinstrength",

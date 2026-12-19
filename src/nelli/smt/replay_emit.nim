@@ -120,7 +120,7 @@ proc routineGlobalOwnerForceable*(g: NimNode): bool =
     owner(o).kind == nnkSym and symKind(owner(o)) == nskModule
 
 proc forceRoutineGlobalOwners*(globals: openArray[NimNode]): NimNode =
-  ## RFC-0016 K9d-gN8. A `discard` of each distinct routine that declares a
+  ## RFC-0016 K9d-gN8. A reference to each distinct routine that declares a
   ## routine-level `{.global.}` among `globals`, emitted BEFORE any code that
   ## names the global, so the backend generates the owner's body (and with it
   ## the global's definition) first. See `routineGlobalOwnerForceable`.
@@ -134,7 +134,12 @@ proc forceRoutineGlobalOwners*(globals: openArray[NimNode]): NimNode =
       if x == o: dup = true
     if dup: continue
     seen.add o
-    result.add nnkDiscardStmt.newTree(o)
+    # `discard proc` is illegal; a used-pragma `let` names it as a value, which
+    # is what makes the backend generate the routine.
+    let forced = genSym(nskLet, "nelliForceOwner")
+    result.add quote do:
+      block:
+        let `forced` {.used.} = `o`
 
 proc entryGlobals*(fn: NimNode):
     seq[tuple[g: NimNode; p: IRParam; fixed: bool]] =

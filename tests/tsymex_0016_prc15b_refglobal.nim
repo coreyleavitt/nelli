@@ -90,7 +90,7 @@ suite "PRC-15b: the entry value of a ref/ptr global":
     let r1 = symexFind(al1, tLabel("hit"), pinSettingsConst)
     checkpoint show(r1.errors)
     check r1.status == sxUnsat
-    let r2 = symexFind(al2, tLabel("hit"), pinSettingsConst)
+    let r2 = pinFind(al2, tLabel("hit"), pinSettingsConst)
     checkpoint show(r2.errors)
     check r2.status == sxSat    # PRC-15c: the witness sets the global
     check r2.trusted

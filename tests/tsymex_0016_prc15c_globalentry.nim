@@ -149,6 +149,6 @@ suite "PRC-15c: a witness sets the entry value of a ref/ptr global":
     check pinFind(s2, tLabel("hit"), pinSettingsConst).status != sxSat
   test "a witness the replay cannot set stays untrusted":
     ## a cyclic cell: the witness renders the cell twice, not as one
-    let r = symexFind(r3, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(r3, tLabel("hit"), pinSettingsConst)
     checkpoint $r.status & " " & show(r.errors)
     if r.status == sxSat: check r.trusted

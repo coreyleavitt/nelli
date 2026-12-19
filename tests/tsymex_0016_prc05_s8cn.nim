@@ -368,7 +368,7 @@ suite "PRC-05: S8cn's declines":
     check pinFind(varVal, tLabel("hit")).status == sxSat
 
   test "a seq of refs: the witness carries its elements and replays (HRV-75)":
-    let r = symexFind(seqNodeWit, tLabel("hit"))
+    let r = pinFind(seqNodeWit, tLabel("hit"))
     check r.status == sxSat
     check r.trusted
     let w = r.witness[0]

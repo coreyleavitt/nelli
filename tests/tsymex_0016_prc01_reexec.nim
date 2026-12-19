@@ -77,7 +77,7 @@ suite "PRC-01: case objects cross to the re-executed child":
     if hostAdmission().isSome:
       skipUnadmitted()
     else:
-      let r = symexFind(caseGlobal, tLabel("t"))
+      let r = pinFind(caseGlobal, tLabel("t"))
       checkpoint show(r.errors)
       check r.status == sxSat
       check r.soundness.replay == rsConfirmed
@@ -89,7 +89,7 @@ suite "PRC-01: case objects cross to the re-executed child":
     if hostAdmission().isSome:
       skipUnadmitted()
     else:
-      let r = symexFind(caseGlobalA, tLabel("t"))
+      let r = pinFind(caseGlobalA, tLabel("t"))
       checkpoint show(r.errors)
       check r.status == sxSat
       check r.soundness.replay == rsConfirmed
@@ -120,7 +120,7 @@ suite "PRC-01: case objects cross to the re-executed child":
     if hostAdmission().isSome:
       skipUnadmitted()
     else:
-      let r = symexFind(typeSyms, tLabel("t"))
+      let r = pinFind(typeSyms, tLabel("t"))
       checkpoint show(r.errors)
       check r.status == sxSat
       check r.soundness.replay == rsConfirmed

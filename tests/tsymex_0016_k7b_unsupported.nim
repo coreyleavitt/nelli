@@ -74,6 +74,7 @@ suite "RFC-0016 K7b (a) -- feUnadmitted is dcOmitted and drops the path":
   test "a sibling path that does not reach the cell still answers":
     let raw = runSymex(unadmittedProg(),
                        SymexTarget(kind: stkLabel, label: "other"))
+    # k9d-witness: a hand-built SymexProgram (unadmittedProg) with no Nim source, so there is no native program to run
     check raw.status == sxSat
 
   test "an unreachable target is not a trusted sxUnsat across the cell":

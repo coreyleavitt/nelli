@@ -164,6 +164,7 @@ template ubOnly(fn: untyped) =
   check r.status != sxSat
   check not (r.status == sxUnsat and r.trusted)
   check not r.errors.named(feUncheckedDiscBytes)
+  # k9d-witness: a tUndefined witness is undefined behaviour, which no native run can confirm (K10 pins UB cells with pinUndefined, never by replay)
   check symexFind(fn, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
 
 const dom = sampled([0xAABBCCDD'u32, 0, 1, 0xDD, 0x1DD, 0xAABBCC00'u32])
@@ -207,7 +208,7 @@ suite "RFC-0016 PRC-53b: the shapes still declined by name":
     # (natively never a hit) is the declined one
     # (c: exact since PRC-53c, `tsymex_0016_prc53c_overlay`; cpp: below)
     when not defined(cpp):
-      check symexFind(sTwoK, tLabel("hit")).status == sxSat
+      check pinFind(sTwoK, tLabel("hit")).status == sxSat
     # (cpp: PRC-53d, the active member of each part: the read through the new
     # arm is `ubInactiveVariantField`)
     when defined(cpp):

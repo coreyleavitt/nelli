@@ -98,15 +98,15 @@ suite "RFC-0016 K3a: let-cursor x type":
   # (native orc and arc agree), and with `x == 9` ruled out it is unsat.
   test "a variant holding a seq arm is a copy like its plain-object twin":
     check parseInt(symexWalkerVersion) >= 738
-    for r in [symexFind(vcPlainSeq, tLabel("shared"), pinSettingsConst),
-              symexFind(vcVariantSeq, tLabel("shared"), pinSettingsConst)]:
+    for r in [pinFind(vcPlainSeq, tLabel("shared"), pinSettingsConst),
+              pinFind(vcVariantSeq, tLabel("shared"), pinSettingsConst)]:
       check r.status == sxSat
       check r.witness[0] == 9
     check symexFind(vgPlainSeq, tLabel("shared"), pinSettingsConst).status == sxUnsat
     check symexFind(vgVariantSeq, tLabel("shared"), pinSettingsConst).status == sxUnsat
 
   test "a seq and a string are a copy":
-    let r = symexFind(vcSeq, tLabel("shared"), pinSettingsConst)
+    let r = pinFind(vcSeq, tLabel("shared"), pinSettingsConst)
     check r.status == sxSat
     check r.witness[0] == 9
     check symexFind(vgSeq, tLabel("shared"), pinSettingsConst).status == sxUnsat

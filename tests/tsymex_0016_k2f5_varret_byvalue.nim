@@ -15,6 +15,7 @@
 ## Walker version: 314 (from 313).
 import std/[unittest, strutils, tables]
 import nelli/symex
+import ./s8cu_helpers
 import nelli/smt/canonicalize
 
 proc show(errs: seq[SymexErrorInfo]): string =
@@ -138,7 +139,7 @@ template pin(fn: typed; lbl: static string; nativeHit: bool;
     var nat = false
     for n in ns:
       if lbl in hits(fn(n)): nat = true
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & "\n" & show(r.errors)
     check nat == nativeHit
     check r.status == want

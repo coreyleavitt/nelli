@@ -27,6 +27,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -230,7 +231,7 @@ suite "S8s (4) variant arm field writes and positional tuple writes":
     check "s8s_tpn" in hits
 
   test "an in-arm field write (was feUnsupportedStmtKind)":
-    let r = symexFind(armWrite, tLabel("s8s_aw"))
+    let r = pinFind(armWrite, tLabel("s8s_aw"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -240,7 +241,7 @@ suite "S8s (4) variant arm field writes and positional tuple writes":
     check d.status == sxUnsat
 
   test "an augmented in-arm field write":
-    let r = symexFind(armAug, tLabel("s8s_aa"))
+    let r = pinFind(armAug, tLabel("s8s_aa"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -250,13 +251,13 @@ suite "S8s (4) variant arm field writes and positional tuple writes":
     check d.status == sxUnsat
 
   test "an out-of-arm field write raises FieldDefect":
-    let r = symexFind(armWrongArm, tLabel("s8s_ww_raised"))
+    let r = pinFind(armWrongArm, tLabel("s8s_ww_raised"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0] > 0
       check reproduces(armWrongArm(r.witness[0]), "s8s_ww_raised")
-    let o = symexFind(armWrongArm, tLabel("s8s_ww_ok"))
+    let o = pinFind(armWrongArm, tLabel("s8s_ww_ok"))
     checkpoint($o.status & " " & show(o.errors))
     check o.status == sxSat
     if o.status == sxSat:

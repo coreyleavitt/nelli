@@ -27,6 +27,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -35,6 +36,7 @@ proc show(errs: seq[SymexErrorInfo]): string =
 
 template expectSat(r: untyped) =
   checkpoint($r.status & " " & show(r.errors))
+  # k9d-witness: every call site binds the result with pinFind, so the native run is pinned there
   check r.status == sxSat
 
 template expectUnsat(r: untyped) =
@@ -63,7 +65,7 @@ suite "S8u (1) a constructor naming an else-covered tag":
     check "s8u_ec" in hits
 
   test "an else-covered tag's constructor (was feUnsupportedExprKind)":
-    let r = symexFind(elseCtor, tLabel("s8u_ec"))
+    let r = pinFind(elseCtor, tLabel("s8u_ec"))
     expectSat(r)
     if r.status == sxSat: check r.witness[0] == 4
     expectUnsat(symexFind(elseCtor, tLabel("s8u_ec_dead")))
@@ -113,19 +115,19 @@ suite "S8u (2) a callee building a local Table / HashSet":
     check "s8u_itbl" in hits
 
   test "a local Table (was weInternalWalkerFault)":
-    let r = symexFind(callTable, tLabel("s8u_tbl"))
+    let r = pinFind(callTable, tLabel("s8u_tbl"))
     expectSat(r)
     if r.status == sxSat: check r.witness[0] == 5
     expectUnsat(symexFind(callTable, tLabel("s8u_tbl_dead")))
 
   test "a local HashSet (was weInternalWalkerFault)":
-    let r = symexFind(callSet, tLabel("s8u_set"))
+    let r = pinFind(callSet, tLabel("s8u_set"))
     expectSat(r)
     if r.status == sxSat: check r.witness[0] == 3
     expectUnsat(symexFind(callSet, tLabel("s8u_set_dead")))
 
   test "an unbacked Table[(int, int), int] declines in-band, never a walker fault":
-    let r = symexFind(callIntTable, tLabel("s8u_itbl"))
+    let r = pinFind(callIntTable, tLabel("s8u_itbl"))
     checkpoint($r.status & " " & show(r.errors))
     for e in r.errors: check e.kind != weInternalWalkerFault
     check r.status != sxUnsat

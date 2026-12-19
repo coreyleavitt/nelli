@@ -26,6 +26,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -89,13 +90,13 @@ suite "S8s (2) a multi-variant whose ordinal 0 is in an else arm":
     ## `allocateSym` constrained each axis's discriminator to its explicit
     ## tags plus the else arm's sentinel ordinal (-1), never to an ordinal
     ## the `else` arm covers: both labels were `sxUnsat`.
-    let r = symexFind(mveParam, tLabel("s8s_mvpe"))
+    let r = pinFind(mveParam, tLabel("s8s_mvpe"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0].k == s3A
       check reproduces(mveParam(r.witness[0]), "s8s_mvpe")
-    let f = symexFind(mveParam, tLabel("s8s_mvpf"))
+    let f = pinFind(mveParam, tLabel("s8s_mvpf"))
     checkpoint($f.status & " " & show(f.errors))
     check f.status == sxSat
     if f.status == sxSat:
@@ -105,7 +106,7 @@ suite "S8s (2) a multi-variant whose ordinal 0 is in an else arm":
     ## The else arm's values (1..5) became reachable with the domain fix;
     ## the multi-variant witness emitter rendered no branch for them (the
     ## `default` fallback: `r: 0`), so the witness would not reach the label.
-    let r = symexFind(mvrParam, tLabel("s8s_mvr"))
+    let r = pinFind(mvrParam, tLabel("s8s_mvr"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:

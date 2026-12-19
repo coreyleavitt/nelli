@@ -13,6 +13,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -32,6 +33,7 @@ template expectUnsat(r: untyped) =
 
 template expectExactSat(r: untyped) =
   checkpoint($r.status & " " & show(r.errors))
+  # k9d-witness: every call site binds the result with pinFind, so the native run is pinned there
   check r.status == sxSat
   check r.errors.len == 0
 
@@ -89,7 +91,7 @@ suite "S8z (5) an array write at a symbolic index":
     check "s8z_lw" in hits
 
   test "a[i] = v (was feUnsupportedStmtKind)":
-    let r = symexFind(symWrite, tLabel("s8z_sw"))
+    let r = pinFind(symWrite, tLabel("s8z_sw"))
     expectExactSat(r)
     if r.status == sxSat:
       check r.witness[0] == 1
@@ -97,7 +99,7 @@ suite "S8z (5) an array write at a symbolic index":
     expectUnsat(symexFind(symWrite, tLabel("s8z_sw_dead")))
 
   test "a[i] += v":
-    let r = symexFind(symAug, tLabel("s8z_sa"))
+    let r = pinFind(symAug, tLabel("s8z_sa"))
     expectExactSat(r)
     if r.status == sxSat: check r.witness[0] == 2
 
@@ -116,7 +118,7 @@ suite "S8z (5) an array write at a symbolic index":
         check r.raisedTypeId.endsWith("IndexDefect")
 
   test "a write through a nonzero low bound lands at the right element":
-    let r = symexFind(lowWrite, tLabel("s8z_lw"))
+    let r = pinFind(lowWrite, tLabel("s8z_lw"))
     expectExactSat(r)
     if r.status == sxSat:
       check r.witness[0] == 3
@@ -157,7 +159,7 @@ suite "S8z (6) a closure-returning callee":
     check "s8z_nc" in hits
 
   test "the returned closure is modelled (was weInternalWalkerFault)":
-    let r = symexFind(callF, tLabel("s8z_cf"))
+    let r = pinFind(callF, tLabel("s8z_cf"))
     expectExactSat(r)
     if r.status == sxSat:
       check r.witness[0] == 4

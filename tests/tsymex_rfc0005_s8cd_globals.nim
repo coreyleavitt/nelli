@@ -192,7 +192,7 @@ suite "S8cd item 2: a ptr of unknown origin over a global's entry cell":
     # needs: the witness carries `gN` (`entryGlobals`) and the replay child
     # assigns it, so the claim is the witness's own, in a fresh process too.
     gN = @[1]
-    let r = symexFind(entryAfterElemWrite, tLabel("p_ini"))
+    let r = pinFind(entryAfterElemWrite, tLabel("p_ini"))
     checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
     check r.status == sxSat
     check r.soundness.replay == rsConfirmed
@@ -202,7 +202,7 @@ suite "S8cd item 2: a ptr of unknown origin over a global's entry cell":
 
   test "K9d-gN5b: a scalar global's entry value is carried, trusted":
     gScalar = 0   # the host's value is not the one the hit needs
-    let r = symexFind(scalarEntryRead, tLabel("k9gn5b_scalar"))
+    let r = pinFind(scalarEntryRead, tLabel("k9gn5b_scalar"))
     checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
     check r.status == sxSat
     check r.soundness.replay == rsConfirmed
@@ -220,7 +220,7 @@ suite "S8cd item 2: a ptr of unknown origin over a global's entry cell":
     # carry: the replay child, forked from this process, runs with the host's
     # value and confirms a witness that does not set it.
     gDist = GDist(41)
-    let r = symexFind(distinctEntryRead, tLabel("k9gn5b_distinct"))
+    let r = pinFind(distinctEntryRead, tLabel("k9gn5b_distinct"))
     checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
     check r.status == sxSat
     check r.soundness.replay == rsAmbient
@@ -229,7 +229,7 @@ suite "S8cd item 2: a ptr of unknown origin over a global's entry cell":
     gDist = GDist(0)
 
   test "K9d-gN: a global the walk owns stays a trusted replay-confirmed hit":
-    let r = symexFind(ownedThenRead, tLabel("k9gn_own"))
+    let r = pinFind(ownedThenRead, tLabel("k9gn_own"))
     checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
     check r.status == sxSat
     check r.soundness.replay == rsConfirmed
@@ -237,7 +237,7 @@ suite "S8cd item 2: a ptr of unknown origin over a global's entry cell":
     check r.errors.hasKind(feGlobalHavoc)   # the opaque call's havoc
 
   test "K9d-gN5a: a carried ref global's entry value stays a trusted hit":
-    let r = symexFind(carriedEntryRead, tLabel("k9gn5a_carried"))
+    let r = pinFind(carriedEntryRead, tLabel("k9gn5a_carried"))
     checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
     check r.status == sxSat
     check r.soundness.replay == rsConfirmed

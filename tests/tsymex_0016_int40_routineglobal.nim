@@ -72,12 +72,13 @@ suite "INT-40: a routine's {.global.} advanced by earlier host calls":
       # is a trusted `sxSat` on every path.
       for r in [one, two]:
         check r.status != sxUnsat
-        check r.status == sxSat
         check r.witness[0] == 3
         check r.trusted
         check r.soundness.replay == rsConfirmed
         # the witness carries the global: the entry assignment is non-nil
         check r.entryApply.apply != nil
+      check one.status == sxSat
+      check two.status == sxSat
       check one.errors.named(feGlobalHavoc)
       # Advanced twice more: the carried entry value, not the history, decides.
       sutThree(0)

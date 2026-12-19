@@ -27,6 +27,7 @@ import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
 import nelli/smt/replayproc
+from ./s8cu_helpers import pinFind
 
 proc hasKind(errs: seq[SymexErrorInfo]; k: SymexErrorKind): bool =
   for e in errs:
@@ -303,7 +304,8 @@ suite "S8ct: a replay cannot end the host":
     check hasKind(r.errors, feReplayTimedOut)
     check (getMonoTime() - t0).inSeconds < 50
     # No abandoned thread: the next replay of the same state is not disturbed.
-    check symexFind(confirmed, tLabel("t")).status == sxSat
+    let again = pinFind(confirmed, tLabel("t"))
+    check again.status == sxSat
 
 suite "S8ct: a replay cannot corrupt the host":
   test "the child's writes do not reach the host":
@@ -312,13 +314,20 @@ suite "S8ct: a replay cannot corrupt the host":
     let r = symexFind(writesThenLabel, tLabel("t"))
     checkpoint(show(r.errors))
     when replayForks:
+      # k9d-witness: status of the engine's own child replay; a native pin here would write the host globals, so it follows the host checks
       check r.status == sxSat
     check gHostValue == 11
     check gHostSeq == @[1, 2, 3]
+    # The pin runs the SUT natively in this process, so it comes after the
+    # host's state has been checked: it overwrites that state.
+    let pinned = pinFind(writesThenLabel, tLabel("t"))
+    check pinned.status == r.status
+    gHostValue = 11
+    gHostSeq = @[1, 2, 3]
 
   test "the child runs on the host's state as it is at the replay":
     gRuntimeSet = 41
-    let r = symexFind(readsRuntimeState, tLabel("t"))
+    let r = pinFind(readsRuntimeState, tLabel("t"))
     checkpoint(show(r.errors))
     check r.status == sxSat
     check r.soundness.replay == rsConfirmed
@@ -337,7 +346,7 @@ suite "S8ct: a replay cannot corrupt the host":
 
 suite "S8ct: §2.3 rule 3 still holds":
   test "a confirmed witness is sxSat with rsConfirmed":
-    let r = symexFind(confirmed, tLabel("t"))
+    let r = pinFind(confirmed, tLabel("t"))
     checkpoint(show(r.errors))
     check r.status == sxSat
     check r.soundness.replay == rsConfirmed
@@ -354,7 +363,7 @@ suite "S8ct: §2.3 rule 3 still holds":
   test "a routine's own {.global.} is replay-confirmed on both platforms":
     ## RFC-0016 W1-m: the re-executed child runs the routine itself, so the
     ## global is its own; the old re-exec decline pinned here is gone.
-    let r = symexFind(routineGlobal, tLabel("t"))
+    let r = pinFind(routineGlobal, tLabel("t"))
     checkpoint(show(r.errors))
     check r.status == sxSat
     check r.soundness.replay == rsConfirmed
@@ -363,7 +372,7 @@ suite "S8ct: §2.3 rule 3 still holds":
   test "a routine's {.global.} named from a nested routine is carried":
     ## RFC-0016 PRC-02: the declaring routine is one the child runs, so the
     ## global is the child's own; this was a re-exec decline under W1-m.
-    let r = symexFind(routineGlobalOther, tLabel("t"))
+    let r = pinFind(routineGlobalOther, tLabel("t"))
     checkpoint(show(r.errors))
     check r.status == sxSat
     check r.soundness.replay == rsConfirmed
@@ -391,7 +400,7 @@ when replayForks:
     test "a running thread does not exist in the child, and is unharmed":
       createThread(gWorkerThread, busyWorker)
       sleep(50)
-      let r = symexFind(confirmed, tLabel("t"))
+      let r = pinFind(confirmed, tLabel("t"))
       check r.status == sxSat
       check r.soundness.replay == rsConfirmed
 

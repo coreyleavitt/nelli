@@ -127,7 +127,7 @@ suite "S8ct: S8bl's alias step":
   # step came back to where it began, and the VM's call depth stopped the build.
   test "a chain of 40 aliases to a builtin is followed to its end":
     when compilerCheckOptions:
-      let r = symexFind(sutChain, tLabel("t"))
+      let r = pinFind(sutChain, tLabel("t"))
       check r.status == sxSat
       if r.status == sxSat:
         check r.witness[0] == 7
@@ -142,7 +142,7 @@ suite "S8ct: S8bl's alias step":
     # this and the sibling positions is `tsymex_0016_int05_alias`'s: here,
     # without `macros.getCheckOptions`, the routine follows `aliasChain(40)`
     # and declines by the scan (SND-13), as `sutChain` does.
-    let r = symexFind(sutTwoAliases, tLabel("t"))
+    let r = pinFind(sutTwoAliases, tLabel("t"))
     for e in r.errors:
       checkpoint $e.kind & ": " & e.msg
       check e.kind != feUnsupportedParamType
@@ -157,7 +157,7 @@ suite "S8ct: S8bl's alias step":
 
   test "an opaque routine naming a `Lock` global builds":
     when compilerCheckOptions:
-      let r = symexFind(sutLock, tLabel("t"))
+      let r = pinFind(sutLock, tLabel("t"))
       # On Windows the child cannot be handed a `Lock`, so replay declines.
       check r.status == (when defined(windows): sxUnknown else: sxSat)
     else:
@@ -168,27 +168,27 @@ suite "S8ct: S8bl's alias step":
 suite "S8ct: an array access wider than a term walk":
   # RFC-0016 INT-06b: exact now, with no term as deep as the array.
   test "a read past the limit is a flat definition, exact":
-    let r = symexFind(wideRead, tLabel("t"))
+    let r = pinFind(wideRead, tLabel("t"))
     for e in r.errors: check "termWalkMaxDepth" notin e.msg
     check r.status == sxSat
     if r.status == sxSat:
       check reproduces(wideRead(r.witness[0]), "t")
-    let no = symexFind(wideReadNo, tLabel("t"))
+    let no = pinFind(wideReadNo, tLabel("t"))
     for e in no.errors: check "termWalkMaxDepth" notin e.msg
     check no.status == sxUnsat
 
   test "a write past the limit is the per-position ite, exact":
-    let r = symexFind(wideWrite, tLabel("t"))
+    let r = pinFind(wideWrite, tLabel("t"))
     for e in r.errors: check "termWalkMaxDepth" notin e.msg
     check r.status == sxSat
     if r.status == sxSat:
       check reproduces(wideWrite(r.witness[0]), "t")
-    let no = symexFind(wideWriteNo, tLabel("t"))
+    let no = pinFind(wideWriteNo, tLabel("t"))
     for e in no.errors: check "termWalkMaxDepth" notin e.msg
     check no.status == sxUnsat
 
   test "an array at the limit is still modelled":
-    let r = symexFind(narrowRead, tLabel("t"))
+    let r = pinFind(narrowRead, tLabel("t"))
     check r.status == sxSat
     for e in r.errors: check "termWalkMaxDepth" notin e.msg
     if r.status == sxSat:

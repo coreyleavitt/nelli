@@ -40,6 +40,10 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status in {sxSat, sxRaised}: $r.witness else: "-")
   r
 
+template shown(r: untyped; label: string) =
+  checkpoint label & ": " & $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status in {sxSat, sxRaised}: $r.witness else: "-")
+
 # ---- a symbolic `len(by)` ----------------------------------------------------
 
 proc lenByNonEmpty(s, by: string) =
@@ -112,7 +116,8 @@ suite "S8bt (7): a symbolic len(by)":
     check verdict(lenByEmpty, "bt_len_by_empty").status == sxUnsat
 
   test "the reachable lengths stay reachable: sxSat, std/re's witness":
-    let r = verdict(lenBySat, "bt_len_by_sat")
+    let r = pinFind(lenBySat, tLabel("bt_len_by_sat"))
+    shown(r, "bt_len_by_sat")
     check r.status == sxSat
     if r.status == sxSat:
       let (s, by) = (r.witness[0], r.witness[1])
@@ -142,7 +147,8 @@ suite "S8bt (7): patterns past S8aw's shapes":
     check verdict(emptyMatches, "bt_empty_matches").status == sxUnsat
 
   test "the reachable values stay reachable: sxSat, std/re's witness":
-    let r = verdict(altSetsSat, "bt_alt_sets_sat")
+    let r = pinFind(altSetsSat, tLabel("bt_alt_sets_sat"))
+    shown(r, "bt_alt_sets_sat")
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0].len == 3 and
@@ -157,7 +163,8 @@ suite "S8bt (7): a symbolic by":
     check verdict(byAlt, "bt_by_alt").status == sxUnsat
 
   test "reachable: sxSat, std/re's witness":
-    let r = verdict(byNoQSat, "bt_by_no_q_sat")
+    let r = pinFind(byNoQSat, tLabel("bt_by_no_q_sat"))
+    shown(r, "bt_by_no_q_sat")
     check r.status == sxSat
     if r.status == sxSat:
       let (s, by) = (r.witness[0], r.witness[1])

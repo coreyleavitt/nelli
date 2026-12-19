@@ -52,6 +52,10 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status == sxSat: $r.witness else: "-")
   r
 
+template shown(r: untyped; label: string) =
+  checkpoint label & ": " & $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status in {sxSat, sxRaised}: $r.witness else: "-")
+
 # ---- item 1: a huge length is not an allocation that succeeds ---------------
 
 proc hugeNewSeq(n: int) =
@@ -244,7 +248,9 @@ suite "S8bq (1): a length above 2^20 is declined, not modelled as allocated":
     check r.errors.hasMsg(feUnsupportedOp,
       "`newSeq` with a length above 1048576 is not modelled")
   test "control: a length of exactly 2^20 is modelled":
-    check verdict(hugeNewSeqEdge, "bq_huge_newseq_edge").status == sxSat
+    let k9s1 = pinFind(hugeNewSeqEdge, tLabel("bq_huge_newseq_edge"))
+    shown(k9s1, "bq_huge_newseq_edge")
+    check k9s1.status == sxSat
   test "a literal length above 2^20 declines":
     let r = verdict(hugeNewSeqLit, "bq_huge_newseq_lit")
     check r.status == sxUnknown
@@ -267,23 +273,33 @@ suite "S8bq (1): a length above 2^20 is declined, not modelled as allocated":
   test "a bounded length never reaches the decline (the arm is dropped)":
     check verdict(hugeBoundedDead, "bq_huge_bounded_dead").status == sxUnsat
   test "a negative length still raises RangeDefect":
-    check verdict(hugeNegStill, "bq_huge_neg_still").status == sxSat
+    let k9s2 = pinFind(hugeNegStill, tLabel("bq_huge_neg_still"))
+    shown(k9s2, "bq_huge_neg_still")
+    check k9s2.status == sxSat
   test "the decline is scoped to its path":
-    check verdict(hugeOtherPath, "bq_huge_other_path").status == sxSat
+    let k9s3 = pinFind(hugeOtherPath, tLabel("bq_huge_other_path"))
+    shown(k9s3, "bq_huge_other_path")
+    check k9s3.status == sxSat
 
 suite "S8bq (3): a Regex value is a constructor call":
   test "a rejected literal bound by let raises RegexError":
-    let r = verdict(reLetRejected, "bq_re_let_rejected")
+    let r = pinFind(reLetRejected, tLabel("bq_re_let_rejected"))
+    shown(r, "bq_re_let_rejected")
     check r.status == sxSat
     check r.errors.len == 0
   test "nothing after a rejected constructor runs":
     check verdict(reLetRejectedAfter, "bq_re_let_rejected_after").status == sxUnsat
   test "the call form re(\"(ab\") raises":
-    check verdict(reCallRejected, "bq_re_call_rejected").status == sxSat
+    let k9s4 = pinFind(reCallRejected, tLabel("bq_re_call_rejected"))
+    shown(k9s4, "bq_re_call_rejected")
+    check k9s4.status == sxSat
   test "rex with a rejected pattern raises":
-    check verdict(reRexRejected, "bq_re_rex_rejected").status == sxSat
+    let k9s5 = pinFind(reRexRejected, tLabel("bq_re_rex_rejected"))
+    shown(k9s5, "bq_re_rex_rejected")
+    check k9s5.status == sxSat
   test "a valid literal bound by let is the literal at a regex call":
-    let r = verdict(reLetValid, "bq_re_let_valid")
+    let r = pinFind(reLetValid, tLabel("bq_re_let_valid"))
+    shown(r, "bq_re_let_valid")
     check r.status == sxSat
     check r.errors.len == 0
     check verdict(reLetValidNo, "bq_re_let_valid_no").status == sxUnsat
@@ -298,7 +314,8 @@ suite "S8bq (3): a Regex value is a constructor call":
 
 suite "S8bq (2): builtin set values":
   test "a set[char] parameter's members":
-    let r = verdict(bsParamMember, "bq_bs_param_member")
+    let r = pinFind(bsParamMember, tLabel("bq_bs_param_member"))
+    shown(r, "bq_bs_param_member")
     check r.status == sxSat
     check r.errors.len == 0
     check $r.witness == "({'q'}, 'q')"
@@ -314,16 +331,22 @@ suite "S8bq (2): builtin set values":
     check verdict(bsDiff, "bq_bs_diff").status == sxUnsat
   test "* is the intersection":
     check verdict(bsInter, "bq_bs_inter").status == sxUnsat
-    check verdict(bsInterSat, "bq_bs_inter_sat").status == sxSat
+    let k9s6 = pinFind(bsInterSat, tLabel("bq_bs_inter_sat"))
+    shown(k9s6, "bq_bs_inter_sat")
+    check k9s6.status == sxSat
   test "<= is the subset":
     check verdict(bsSubset, "bq_bs_subset").status == sxUnsat
   test "< is a proper subset; >= and != too":
     check verdict(bsProper, "bq_bs_proper").status == sxUnsat
-    check verdict(bsProperSat, "bq_bs_proper_sat").status == sxSat
+    let k9s7 = pinFind(bsProperSat, tLabel("bq_bs_proper_sat"))
+    shown(k9s7, "bq_bs_proper_sat")
+    check k9s7.status == sxSat
   test "a query counting a set's members runs under seqQueryRLimit":
     let r = pinFind(bsCardBounded, tLabel("bq_bs_card_bounded"),
                       tinySeqBudget)
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxUnknown
     check r.errors.hasMsg(beSolverUndef, "counts a builtin set's members")
-    check verdict(bsCardBounded, "bq_bs_card_bounded").status == sxSat
+    let k9s8 = pinFind(bsCardBounded, tLabel("bq_bs_card_bounded"))
+    shown(k9s8, "bq_bs_card_bounded")
+    check k9s8.status == sxSat

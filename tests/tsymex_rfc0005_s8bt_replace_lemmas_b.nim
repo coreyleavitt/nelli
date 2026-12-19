@@ -39,6 +39,10 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status in {sxSat, sxRaised}: $r.witness else: "-")
   r
 
+template shown(r: untyped; label: string) =
+  checkpoint label & ": " & $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status in {sxSat, sxRaised}: $r.witness else: "-")
+
 # ---- containment past 16 bytes, non-ASCII and escaped bytes ---------------------
 
 proc manyBytes(s: string) =
@@ -109,7 +113,8 @@ suite "S8bt (7): containment past 16 bytes and non-ASCII":
     check verdict(spaceNl, "bt_space_nl").status == sxUnsat
 
   test "reachable: sxSat, std/re's witness":
-    let r = verdict(manyBytesSat, "bt_many_bytes_sat")
+    let r = pinFind(manyBytesSat, tLabel("bt_many_bytes_sat"))
+    shown(r, "bt_many_bytes_sat")
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0].len > 18 and r.witness[0].replace(re"[a-z]", "") == "M"
@@ -123,7 +128,8 @@ suite "S8bt (7): no match leaves the receiver":
     check verdict(identityAlt, "bt_identity_alt").status == sxUnsat
 
   test "reachable: sxSat, std/re's witness":
-    let r = verdict(identitySat, "bt_identity_sat")
+    let r = pinFind(identitySat, tLabel("bt_identity_sat"))
+    shown(r, "bt_identity_sat")
     check r.status == sxSat
     if r.status == sxSat:
       let w = r.witness[0]
@@ -135,17 +141,20 @@ suite "S8bt (7): no fact where none holds":
     # "ac": the attempt at 0 backtracks into COMMIT, the search ends. No
     # fact may refute it; finding the model is Z3's (sxSat with std/re's
     # witness locally, undecided under Z3 4.13.4 on the Windows leg).
-    let r = verdict(commitKeeps, "bt_commit_keeps")
+    let r = pinFind(commitKeeps, tLabel("bt_commit_keeps"))
+    shown(r, "bt_commit_keeps")
     check r.status in {sxSat, sxUnknown}
     if r.status == sxSat:
       check r.witness[0].replace(re"a(*COMMIT)b|a", "").contains("a")
 
   test "^a and ab keep some a: sxSat, std/re's witness":
-    let a = verdict(anchoredSat, "bt_anchored_sat")
+    let a = pinFind(anchoredSat, tLabel("bt_anchored_sat"))
+    shown(a, "bt_anchored_sat")
     check a.status == sxSat
     if a.status == sxSat:
       check a.witness[0].replace(re"^a", "").contains("a")
-    let b = verdict(pairSat, "bt_pair_sat")
+    let b = pinFind(pairSat, tLabel("bt_pair_sat"))
+    shown(b, "bt_pair_sat")
     check b.status == sxSat
     if b.status == sxSat:
       check b.witness[0].replace(re"ab", "").contains("a")

@@ -52,6 +52,10 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status == sxSat: $r.witness else: "-")
   r
 
+template shown(r: untyped; label: string) =
+  checkpoint label & ": " & $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status in {sxSat, sxRaised}: $r.witness else: "-")
+
 # ---- item 2: builtin set values ----------------------------------------------
 
 type E4 = enum e0, e1, e2, e3
@@ -217,25 +221,35 @@ suite "S8bq (5): set literals with non-constant elements":
     check verdict(nlMember, "bq_nl_member").status == sxUnsat
   test "membership in a range with variable bounds":
     check verdict(nlRange, "bq_nl_range").status == sxUnsat
-    check verdict(nlRangeSat, "bq_nl_range_sat").status == sxSat
+    let k9s1 = pinFind(nlRangeSat, tLabel("bq_nl_range_sat"))
+    shown(k9s1, "bq_nl_range_sat")
+    check k9s1.status == sxSat
   test "every element is converted, after a match too":
-    check verdict(nlElemCheck, "bq_nl_elem_check").status == sxSat
+    let k9s2 = pinFind(nlElemCheck, tLabel("bq_nl_elem_check"))
+    shown(k9s2, "bq_nl_elem_check")
+    check k9s2.status == sxSat
   test "the key is not range-checked":
     check verdict(nlKeyUnchecked, "bq_nl_key_unchecked").status == sxUnsat
   test "a literal with variable elements as a value":
     check verdict(nlValue, "bq_nl_value").status == sxUnsat
-    check verdict(nlValueEmpty, "bq_nl_value_empty").status == sxSat
+    let k9s3 = pinFind(nlValueEmpty, tLabel("bq_nl_value_empty"))
+    shown(k9s3, "bq_nl_value_empty")
+    check k9s3.status == sxSat
   test "in a while guard":
-    check verdict(nlWhile, "bq_nl_while").status == sxSat
+    let k9s4 = pinFind(nlWhile, tLabel("bq_nl_while"))
+    shown(k9s4, "bq_nl_while")
+    check k9s4.status == sxSat
 
 suite "S8bq (4): newSeqUninit taints only a read of an unwritten element":
   test "no element read: clean":
-    let r = verdict(unNoRead, "bq_un_no_read")
+    let r = pinFind(unNoRead, tLabel("bq_un_no_read"))
+    shown(r, "bq_un_no_read")
     check r.status == sxSat
     # (item 1's decline of a length above 2^20 is on its own path)
     check not r.errors.hasKind(feUnsupportedOpHavoc)
   test "a written element reads exactly":
-    let r = verdict(unWrittenRead, "bq_un_written_read")
+    let r = pinFind(unWrittenRead, tLabel("bq_un_written_read"))
+    shown(r, "bq_un_written_read")
     check r.status == sxSat
     check r.errors.len == 0
   test "an unwritten element's read is tainted":
@@ -265,7 +279,8 @@ suite "S8bq (4): newSeqUninit taints only a read of an unwritten element":
   test "del of fully written elements":
     check verdict(unDelWritten, "bq_un_del_written").status == sxUnsat
   test "an added element is written":
-    let r = verdict(unAdd, "bq_un_add")
+    let r = pinFind(unAdd, tLabel("bq_un_add"))
+    shown(r, "bq_un_add")
     check r.status == sxSat
     check r.errors.len == 0
   test "pop of a written element":
@@ -276,7 +291,8 @@ suite "S8bq (4): newSeqUninit taints only a read of an unwritten element":
       check k9r.status == sxUnknown
       check k9r.errors.named(feUnsupportedOpHavoc)
   test "a seq returned by a call keeps its unwritten elements":
-    let r = verdict(unReturnWritten, "bq_un_return_written")
+    let r = pinFind(unReturnWritten, tLabel("bq_un_return_written"))
+    shown(r, "bq_un_return_written")
     check r.status == sxSat
     check r.errors.len == 0
     block:
@@ -286,7 +302,8 @@ suite "S8bq (4): newSeqUninit taints only a read of an unwritten element":
   test "a loop writes every element":
     check verdict(unLoopFill, "bq_un_loop_fill").status == sxUnsat
   test "an element assignment's index check is not a read":
-    let r = verdict(unField, "bq_un_field")
+    let r = pinFind(unField, tLabel("bq_un_field"))
+    shown(r, "bq_un_field")
     check r.status == sxSat
     check r.errors.len == 0
   test "an augmented assignment reads the element":
@@ -294,6 +311,7 @@ suite "S8bq (4): newSeqUninit taints only a read of an unwritten element":
       let k9r = verdict(unAugUnwritten, "bq_un_aug_unwritten")
       check k9r.status == sxUnknown
       check k9r.errors.named(feUnsupportedOpHavoc)
-    let r = verdict(unAugWritten, "bq_un_aug_written")
+    let r = pinFind(unAugWritten, tLabel("bq_un_aug_written"))
+    shown(r, "bq_un_aug_written")
     check r.status == sxSat
     check r.errors.len == 0

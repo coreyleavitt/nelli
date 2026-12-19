@@ -48,6 +48,11 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status == sxSat: $r.witness else: "-")
   r
 
+template verdictNote(r: untyped; label: string) =
+  ## The log line `verdict` writes, for a result bound at the call site.
+  checkpoint label & ": " & $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status == sxSat: $r.witness else: "-")
+
 # ---- item 1: raise sites behind a while guard's short circuit ---------------
 
 type M = distinct int
@@ -283,42 +288,59 @@ suite "batch 5: a size argument is evaluated once":
     # Before: f applied three times per test, so cnt > 2 was sxSat and the
     # count Nim makes (2, at x = 5) sxUnsat.
     check verdict(nsGuardOnce, "bi_ns_guard_once").status == sxUnsat
-    check verdict(nsGuardTwo, "bi_ns_guard_two").status == sxSat
+    let rk1 = pinFind(nsGuardTwo, tLabel("bi_ns_guard_two"))
+    verdictNote(rk1, "bi_ns_guard_two")
+    check rk1.status == sxSat
   test "initTable's size":
     check verdict(initSizeOnce, "bi_init_size_once").status == sxUnsat
 
 suite "S8bi (4): set literals in `in` / `notin`":
   test "notin over a char range and a char":
     check verdict(setNotin, "bi_set_notin").status == sxUnsat
-    let r = verdict(setNotinSat, "bi_set_notin_sat")
+    let r = pinFind(setNotinSat, tLabel("bi_set_notin_sat"))
+    verdictNote(r, "bi_set_notin_sat")
     check r.status == sxSat
     check $r.witness == "('{',)"
   test "notin over every char":
     check verdict(setNotinNone, "bi_set_notin_none").status == sxUnsat
   test "in over ints and an int range":
-    let r = verdict(setInInt, "bi_set_in_int")
+    let r = pinFind(setInInt, tLabel("bi_set_in_int"))
+    verdictNote(r, "bi_set_in_int")
     check r.status == sxSat
     check r.errors.len == 0
   test "a key outside the set's base range is not a member and does not raise":
     check verdict(setInIntOut, "bi_set_in_int_out").status == sxUnsat
   test "in over enum fields and an enum range":
-    check verdict(setInEnum, "bi_set_in_enum").status == sxSat
+    let rk2 = pinFind(setInEnum, tLabel("bi_set_in_enum"))
+    verdictNote(rk2, "bi_set_in_enum")
+    check rk2.status == sxSat
     check verdict(setInEnumNo, "bi_set_in_enum_no").status == sxUnsat
   test "a const set":
-    check verdict(setConst, "bi_set_const").status == sxSat
+    let rk3 = pinFind(setConst, tLabel("bi_set_const"))
+    verdictNote(rk3, "bi_set_const")
+    check rk3.status == sxSat
   test "unsigned elements":
-    check verdict(setU8, "bi_set_u8").status == sxSat
+    let rk4 = pinFind(setU8, tLabel("bi_set_u8"))
+    verdictNote(rk4, "bi_set_u8")
+    check rk4.status == sxSat
   test "bool elements":
-    check verdict(setBool, "bi_set_bool").status == sxSat
+    let rk5 = pinFind(setBool, tLabel("bi_set_bool"))
+    verdictNote(rk5, "bi_set_bool")
+    check rk5.status == sxSat
   test "the empty set":
     check verdict(setEmpty, "bi_set_empty").status == sxUnsat
   test "a raising key":
-    check verdict(setKeyIdx, "bi_set_key_idx").status == sxSat
+    let rk6 = pinFind(setKeyIdx, tLabel("bi_set_key_idx"))
+    verdictNote(rk6, "bi_set_key_idx")
+    check rk6.status == sxSat
   test "notin in a while guard":
-    check verdict(setWhile, "bi_set_while").status == sxSat
+    let rk7 = pinFind(setWhile, tLabel("bi_set_while"))
+    verdictNote(rk7, "bi_set_while")
+    check rk7.status == sxSat
   test "a set-typed value (RFC-0005 S8bq: modelled)":
     # S8bi declined it, classified; S8bq models builtin `set[T]` values.
-    let r = verdict(setValue, "bi_set_value")
+    let r = pinFind(setValue, tLabel("bi_set_value"))
+    verdictNote(r, "bi_set_value")
     check r.status == sxSat
     check r.errors.len == 0
 

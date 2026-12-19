@@ -63,6 +63,11 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status == sxSat: $r.witness else: "-")
   r
 
+template verdictNote(r: untyped; label: string) =
+  ## The log line `verdict` writes, for a result bound at the call site.
+  checkpoint label & ": " & $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status == sxSat: $r.witness else: "-")
+
 # ---- item 1: raise sites behind a while guard's short circuit ---------------
 
 type M = distinct int
@@ -177,7 +182,8 @@ proc nsOfCapLenB(n: int) =
 
 suite "S8bi (3): newSeq, newSeqOfCap, newSeqUninit":
   test "newSeq has length n and zero elements":
-    let r = verdict(nsLen, "bi_ns_len")
+    let r = pinFind(nsLen, tLabel("bi_ns_len"))
+    verdictNote(r, "bi_ns_len")
     check r.status == sxSat
     check onlyLengthDecline(r.errors)   # batch 5: the n > 2^20 path only
   test "a newSeq element is never nonzero":
@@ -187,7 +193,9 @@ suite "S8bi (3): newSeq, newSeqOfCap, newSeqUninit":
     check onlyLengthDecline(r.errors)
     check verdict(nsNonZeroB, "bi_ns_nonzero_b").status == sxUnsat
   test "a negative length raises RangeDefect":
-    check verdict(nsNeg, "bi_ns_neg").status == sxSat
+    let rk1 = pinFind(nsNeg, tLabel("bi_ns_neg"))
+    verdictNote(rk1, "bi_ns_neg")
+    check rk1.status == sxSat
   test "a non-negative length does not raise":
     let r = verdict(nsNonNegRaise, "bi_ns_nonneg_raise")
     check r.status == sxUnknown   # batch 5: the n > 2^20 path declines
@@ -195,26 +203,39 @@ suite "S8bi (3): newSeq, newSeqOfCap, newSeqUninit":
     check onlyLengthDecline(r.errors)
     check verdict(nsNonNegRaiseB, "bi_ns_nonneg_raise_b").status == sxUnsat
   test "index n of a newSeq of length n raises IndexDefect":
-    check verdict(nsIndex, "bi_ns_index").status == sxSat
+    let rk2 = pinFind(nsIndex, tLabel("bi_ns_index"))
+    verdictNote(rk2, "bi_ns_index")
+    check rk2.status == sxSat
   test "newSeq[string] elements are empty":
-    check verdict(nsStr, "bi_ns_str").status == sxSat
+    let rk3 = pinFind(nsStr, tLabel("bi_ns_str"))
+    verdictNote(rk3, "bi_ns_str")
+    check rk3.status == sxSat
   test "the statement newSeq(s, n)":
-    check verdict(nsVar, "bi_ns_var").status == sxSat
+    let rk4 = pinFind(nsVar, tLabel("bi_ns_var"))
+    verdictNote(rk4, "bi_ns_var")
+    check rk4.status == sxSat
   test "newSeq(s, n) raises before assigning":
-    check verdict(nsVarNeg, "bi_ns_var_neg").status == sxSat
+    let rk5 = pinFind(nsVarNeg, tLabel("bi_ns_var_neg"))
+    verdictNote(rk5, "bi_ns_var_neg")
+    check rk5.status == sxSat
   test "newSeqOfCap is empty":
-    check verdict(nsOfCap, "bi_ns_ofcap").status == sxSat
+    let rk6 = pinFind(nsOfCap, tLabel("bi_ns_ofcap"))
+    verdictNote(rk6, "bi_ns_ofcap")
+    check rk6.status == sxSat
     let r = verdict(nsOfCapLen, "bi_ns_ofcap_len")
     check r.status == sxUnknown   # batch 5: the n > 2^20 path declines
     check r.errors.named(feUnsupportedOp)
     check onlyLengthDecline(r.errors)
     check verdict(nsOfCapLenB, "bi_ns_ofcap_len_b").status == sxUnsat
   test "newSeqOfCap range-checks its capacity":
-    check verdict(nsOfCapNeg, "bi_ns_ofcap_neg").status == sxSat
+    let rk7 = pinFind(nsOfCapNeg, tLabel("bi_ns_ofcap_neg"))
+    verdictNote(rk7, "bi_ns_ofcap_neg")
+    check rk7.status == sxSat
   test "newSeqUninit has length n (RFC-0005 S8bq: no element read, no taint)":
     # S8bi tainted the whole path at the call (`feUnsupportedOpHavoc`);
     # S8bq taints only a read of an unwritten element, and this reads none.
-    let r = verdict(nsUninit, "bi_ns_uninit")
+    let r = pinFind(nsUninit, tLabel("bi_ns_uninit"))
+    verdictNote(r, "bi_ns_uninit")
     check r.status == sxSat
     check not r.errors.hasKind(feUnsupportedOpHavoc)
   test "a tuple element is backed (batch 5: S8bc's leaf split)":
@@ -222,8 +243,11 @@ suite "S8bi (3): newSeq, newSeqOfCap, newSeqUninit":
     # builds one constant array per leaf (S8bc). Native: a newSeq of tuples
     # holds `(0, 0)` at every index.
     check newSeq[(int, int)](2) == @[(0, 0), (0, 0)]
-    let r = verdict(nsTuple, "bi_ns_tuple")
+    let r = pinFind(nsTuple, tLabel("bi_ns_tuple"))
+    verdictNote(r, "bi_ns_tuple")
     check r.status == sxSat
     check not r.errors.hasKind(seNestedSeqUnsupported)
-    check verdict(nsTupleZero, "bi_ns_tuple_zero").status == sxSat
+    let rk8 = pinFind(nsTupleZero, tLabel("bi_ns_tuple_zero"))
+    verdictNote(rk8, "bi_ns_tuple_zero")
+    check rk8.status == sxSat
     check verdict(nsTupleNonZero, "bi_ns_tuple_nonzero").status == sxUnsat

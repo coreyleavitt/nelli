@@ -13,6 +13,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -77,7 +78,7 @@ proc tiValues(a: int) =
 
 suite "S8bc (6): Table iteration":
   test "for k, v in t: an order-independent fold":
-    let r = symexFind(tiSum, tLabel("ti_sum"))
+    let r = pinFind(tiSum, tLabel("ti_sum"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -87,7 +88,7 @@ suite "S8bc (6): Table iteration":
     check d.status == sxUnsat
 
   test "an order Nim produces is found; another declines":
-    let r = symexFind(tiOrder, tLabel("ti_order_real"))
+    let r = pinFind(tiOrder, tLabel("ti_order_real"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -99,7 +100,7 @@ suite "S8bc (6): Table iteration":
     check o.errors.hasKind(feTableIterOrder)
 
   test "values, over a string-keyed table":
-    let r = symexFind(tiValues, tLabel("ti_values"))
+    let r = pinFind(tiValues, tLabel("ti_values"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:

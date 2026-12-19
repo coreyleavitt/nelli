@@ -35,6 +35,11 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status in {sxSat, sxRaised}: $r.witness else: "-")
   r
 
+template verdictNote(r: untyped; label: string) =
+  ## The log line `verdict` writes, for a result bound at the call site.
+  checkpoint $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status in {sxSat, sxRaised}: $r.witness else: "-")
+
 proc q2(s: string) =
   # Removing digits never grows the receiver.
   if s.replace(re"[0-9]", "").len > s.len:
@@ -82,16 +87,19 @@ suite "S8bj (5): Q2, Q7 and Q8 are decided":
     check verdict(growsBy, "bj_grows_by").status == sxUnsat
 
   test "the reachable values stay reachable: sxSat, std/re's witness":
-    let a = verdict(q2sat, "bj_q2_sat")
+    let a = pinFind(q2sat, tLabel("bj_q2_sat"))
+    verdictNote(a, "bj_q2_sat")
     check a.status == sxSat
     if a.status == sxSat:
       let w = a.witness[0]
       check w.len > 3 and w.replace(re"[0-9]", "").len == w.len - 2
-    let b = verdict(q7sat, "bj_q7_sat")
+    let b = pinFind(q7sat, tLabel("bj_q7_sat"))
+    verdictNote(b, "bj_q7_sat")
     check b.status == sxSat
     if b.status == sxSat:
       check b.witness[0].replace(re"f+", "x") == "xax"
-    let c = verdict(q8sat, "bj_q8_sat")
+    let c = pinFind(q8sat, tLabel("bj_q8_sat"))
+    verdictNote(c, "bj_q8_sat")
     check c.status == sxSat
     if c.status == sxSat:
       let w = c.witness[0]

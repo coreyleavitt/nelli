@@ -13,6 +13,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -146,13 +147,13 @@ suite "S8bc (3): a seq of a tuple or object":
 
 
   test "an element holding a seq":
-    let r = symexFind(lsNest, tLabel("ls_nest"))
+    let r = pinFind(lsNest, tLabel("ls_nest"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(lsNest(r.witness[0]), "ls_nest")
 
   test "del, insert and pop":
-    let r = symexFind(lsOps, tLabel("ls_ops"))
+    let r = pinFind(lsOps, tLabel("ls_ops"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -163,12 +164,12 @@ suite "S8bc (3): a seq of a tuple or object":
     check d.status == sxUnsat
 
   test "a merge of two branches":
-    let r = symexFind(lsBranch, tLabel("ls_branch"))
+    let r = pinFind(lsBranch, tLabel("ls_branch"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
       check reproduces(lsBranch(r.witness[0], r.witness[1]), "ls_branch")
-    let r2 = symexFind(lsBranch, tLabel("ls_branch2"))
+    let r2 = pinFind(lsBranch, tLabel("ls_branch2"))
     checkpoint $r2.status & " " & show(r2.errors)
     check r2.status == sxSat
     if r2.status == sxSat:
@@ -178,13 +179,13 @@ suite "S8bc (3): a seq of a tuple or object":
     check d.status == sxUnsat
 
   test "a slice":
-    let r = symexFind(lsSlice, tLabel("ls_slice"))
+    let r = pinFind(lsSlice, tLabel("ls_slice"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(lsSlice(r.witness[0]), "ls_slice")
 
   test "an element holding a seq longer than an input seq may be":
-    let r = symexFind(lsLong, tLabel("ls_long"))
+    let r = pinFind(lsLong, tLabel("ls_long"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -192,7 +193,7 @@ suite "S8bc (3): a seq of a tuple or object":
       check reproduces(lsLong(r.witness[0]), "ls_long")
 
   test "map over a seq of tuples":
-    let r = symexFind(lsMap, tLabel("ls_map"))
+    let r = pinFind(lsMap, tLabel("ls_map"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -200,32 +201,32 @@ suite "S8bc (3): a seq of a tuple or object":
       check reproduces(lsMap(r.witness[0]), "ls_map")
 
   test "a seq of a case object":
-    let r = symexFind(lsVariant, tLabel("ls_variant"))
+    let r = pinFind(lsVariant, tLabel("ls_variant"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(lsVariant(r.witness[0]), "ls_variant")
 
   test "a Table whose value is a seq of tuples":
-    let r = symexFind(lsTab, tLabel("ls_tab"))
+    let r = pinFind(lsTab, tLabel("ls_tab"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(lsTab(r.witness[0]), "ls_tab")
 
   test "a heap cell holding a seq of tuples":
-    let r = symexFind(lsHeap, tLabel("ls_heap"))
+    let r = pinFind(lsHeap, tLabel("ls_heap"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(weInternalWalkerFault)
 
 suite "S8bc (3): a recursive value object, to a bounded depth":
   test "a child's field":
-    let r = symexFind(rtOne, tLabel("rt_one"))
+    let r = pinFind(rtOne, tLabel("rt_one"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(rtOne(r.witness[0]), "rt_one")
 
   test "a grandchild's field":
-    let r = symexFind(rtTwo, tLabel("rt_two"))
+    let r = pinFind(rtTwo, tLabel("rt_two"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(rtTwo(r.witness[0]), "rt_two")
@@ -238,7 +239,7 @@ suite "S8bc (3): a recursive value object, to a bounded depth":
     check not r.errors.hasKind(weInternalWalkerFault)
 
   test "a tree built in the body":
-    let r = symexFind(rtBuild, tLabel("rt_build"))
+    let r = pinFind(rtBuild, tLabel("rt_build"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -249,7 +250,7 @@ suite "S8bc (3): a recursive value object, to a bounded depth":
     check d.status == sxUnsat
 
   test "a value stored one level deeper than its depth declines":
-    let r = symexFind(rtSelf, tLabel("rt_self"))
+    let r = pinFind(rtSelf, tLabel("rt_self"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status in {sxSat, sxUnknown}
     check not r.errors.hasKind(weInternalWalkerFault)

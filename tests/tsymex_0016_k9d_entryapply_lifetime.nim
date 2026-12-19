@@ -17,6 +17,7 @@ import std/[unittest, strutils]
 import nelli/symex
 import nelli/smt/canonicalize
 import nelli/smt/types
+from ./s8cu_helpers import pinFind
 
 type
   LK = enum lkA, lkB
@@ -52,7 +53,10 @@ proc applyLater[T](r: SymexResult[T]): proc (): LS =
 suite "K9d-int1: entryApply owns the carried entry values":
   test "a plain-field-free variant global applies from a closure after the result is copied":
     gL = LS(kind: lkA, a: 0)   # the host holds the other arm
-    let r = symexFind(lifetimeSut, tLabel("k9l"))
+    # `pinFind` returns the walker's result as `symexFind` does, and runs
+    # the same SUT natively under the witness's entry values (the census's
+    # native pin); the copied-closure shape below is unchanged.
+    let r = pinFind(lifetimeSut, tLabel("k9l"))
     checkpoint $r.status & " " & $r.soundness.replay
     check r.status == sxSat
     check r.entryApply.apply != nil

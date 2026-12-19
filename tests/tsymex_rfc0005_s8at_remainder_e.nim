@@ -12,6 +12,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -120,26 +121,26 @@ suite "S8at (7): Table float keys and container values":
     check d.status == sxUnsat
 
   test "a float-keyed parameter":
-    let r = symexFind(tfParam, tLabel("tf_param"))
+    let r = pinFind(tfParam, tLabel("tf_param"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(tfParam(r.witness[0]), "tf_param")
 
   test "a float32-keyed parameter, negative key":
-    let r = symexFind(tfF32, tLabel("tf_f32"))
+    let r = pinFind(tfF32, tLabel("tf_f32"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
       replays(tfF32(r.witness[0], r.witness[1]), "tf_f32")
 
   test "a seq-valued parameter":
-    let r = symexFind(tcVal, tLabel("tc_val"))
+    let r = pinFind(tcVal, tLabel("tc_val"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(tcVal(r.witness[0]), "tc_val")
 
   test "a seq-valued local":
-    let r = symexFind(tcLocal, tLabel("tc_local"))
+    let r = pinFind(tcLocal, tLabel("tc_local"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     let d = symexFind(tcLocal, tLabel("tc_local_dead"))
@@ -147,31 +148,31 @@ suite "S8at (7): Table float keys and container values":
     check d.status == sxUnsat
 
   test "a seq-valued field":
-    let r = symexFind(tcHeap, tLabel("tc_heap"))
+    let r = pinFind(tcHeap, tLabel("tc_heap"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(tcHeap(r.witness[0]), "tc_heap")
 
   test "a set-valued parameter":
-    let r = symexFind(tcSet, tLabel("tc_set"))
+    let r = pinFind(tcSet, tLabel("tc_set"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(tcSet(r.witness[0]), "tc_set")
 
   test "a table-valued parameter":
-    let r = symexFind(tcNested, tLabel("tc_nested"))
+    let r = pinFind(tcNested, tLabel("tc_nested"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(tcNested(r.witness[0]), "tc_nested")
 
   test "a seq[string]-valued parameter":
-    let r = symexFind(tcStrs, tLabel("tc_strs"))
+    let r = pinFind(tcStrs, tLabel("tc_strs"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(tcStrs(r.witness[0]), "tc_strs")
 
   test "an overwrite leaves the copied-from table alone":
-    let r = symexFind(tcOverwrite, tLabel("tc_over"))
+    let r = pinFind(tcOverwrite, tLabel("tc_over"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(tcOverwrite(r.witness[0]), "tc_over")
@@ -180,7 +181,7 @@ suite "S8at (7): Table float keys and container values":
     check d.status == sxUnsat
 
   test "a seq value is added to in place":
-    let r = symexFind(tcAdd, tLabel("tc_add"))
+    let r = pinFind(tcAdd, tLabel("tc_add"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     let d = symexFind(tcAdd, tLabel("tc_add_dead"))
@@ -188,7 +189,7 @@ suite "S8at (7): Table float keys and container values":
     check d.status == sxUnsat
 
   test "a parameter's seq value is added to in place":
-    let r = symexFind(tcAddParam, tLabel("tc_addp"))
+    let r = pinFind(tcAddParam, tLabel("tc_addp"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(tcAddParam(r.witness[0]), "tc_addp")
@@ -197,7 +198,7 @@ suite "S8at (7): Table float keys and container values":
     check d.status == sxUnsat
 
   test "adding to an absent key's value raises KeyError":
-    let r = symexFind(tcAddAbsent, tLabel("tc_absent"))
+    let r = pinFind(tcAddAbsent, tLabel("tc_absent"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     let d = symexFind(tcAddAbsent, tLabel("tc_absent_dead"))

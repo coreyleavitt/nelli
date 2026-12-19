@@ -124,19 +124,19 @@ suite "S8ay (1): contains / match / startsWith / endsWith / find":
   test "find is the leftmost match":
     check verdict(findLeftmost, "ay_find_leftmost").status == sxUnsat
     check verdict(findSym, "ay_find_sym").status == sxUnsat
-    let h = verdict(findSymHit, "ay_find_sym_hit")
+    let h = pinFind(findSymHit, tLabel("ay_find_sym_hit"))
     check h.status == sxSat
     if h.status == sxSat: check h.witness[0].find(re"ab") == 2
 
   test "find past the end is PCRE_ERROR_BADOFFSET":
-    check verdict(findBadStart, "ay_find_bad_start").status == sxSat
+    check pinFind(findBadStart, tLabel("ay_find_bad_start")).status == sxSat
 
   test "matchLen (a compile crash at 04e3a97)":
-    check verdict(matchLenHit, "ay_matchlen_hit").status == sxSat
+    check pinFind(matchLenHit, tLabel("ay_matchlen_hit")).status == sxSat
     check verdict(matchLenGreedy, "ay_matchlen_greedy").status == sxUnsat
 
   test "findBounds (a compile crash at 04e3a97)":
-    check verdict(findBoundsHit, "ay_findbounds_hit").status == sxSat
+    check pinFind(findBoundsHit, tLabel("ay_findbounds_hit")).status == sxSat
     check verdict(findBoundsMiss, "ay_findbounds_miss").status == sxUnsat
 
   test "findAll / split / replacef decline, never claim":
@@ -150,5 +150,5 @@ suite "S8ay (1): contains / match / startsWith / endsWith / find":
     # RFC-0005 S8bb re-pin: the write is modelled (std/re's rule, see
     # `regex_parser.lowerCapture`), so both reach their target (was the
     # sxUnknown decline).
-    check verdict(capturesMatch, "ay_captures").status == sxSat
-    check verdict(tildeCaptures, "ay_tilde").status == sxSat
+    check pinFind(capturesMatch, tLabel("ay_captures")).status == sxSat
+    check pinFind(tildeCaptures, tLabel("ay_tilde")).status == sxSat

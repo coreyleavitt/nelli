@@ -12,6 +12,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -77,7 +78,7 @@ proc tkKeyErrDead(t: Table[string, int]) =
 
 suite "S8at (7): Table float keys and container values":
   test "a set value is included into in place":
-    let r = symexFind(tcIncl, tLabel("tc_incl"))
+    let r = pinFind(tcIncl, tLabel("tc_incl"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(tcIncl(r.witness[0]), "tc_incl")
@@ -86,7 +87,7 @@ suite "S8at (7): Table float keys and container values":
     check d.status == sxUnsat
 
   test "an absent key raises KeyError":
-    let r = symexFind(tkKeyErr, tLabel("tk_keyerr"))
+    let r = pinFind(tkKeyErr, tLabel("tk_keyerr"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(tkKeyErr(r.witness[0]), "tk_keyerr")
@@ -95,7 +96,7 @@ suite "S8at (7): Table float keys and container values":
     check d.status == sxUnsat
 
   test "a container value merges across a branch":
-    let r = symexFind(tcBranch, tLabel("tc_branch"))
+    let r = pinFind(tcBranch, tLabel("tc_branch"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     let d = symexFind(tcBranch, tLabel("tc_branch_dead"))
@@ -125,37 +126,37 @@ proc u32Tab(t: Table[uint32, int]) =
 
 suite "S8at (8): uint8 and char containers are told apart":
   test "Table[uint8, int]":
-    let r = symexFind(u8Tab, tLabel("u8_tab"))
+    let r = pinFind(u8Tab, tLabel("u8_tab"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(u8Tab(r.witness[0]), "u8_tab")
 
   test "Table[char, int]":
-    let r = symexFind(chTab, tLabel("ch_tab"))
+    let r = pinFind(chTab, tLabel("ch_tab"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(chTab(r.witness[0]), "ch_tab")
 
   test "seq[uint8]":
-    let r = symexFind(u8Seq, tLabel("u8_seq"))
+    let r = pinFind(u8Seq, tLabel("u8_seq"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(u8Seq(r.witness[0]), "u8_seq")
 
   test "HashSet[char]":
-    let r = symexFind(chSet, tLabel("ch_set"))
+    let r = pinFind(chSet, tLabel("ch_set"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(chSet(r.witness[0]), "ch_set")
 
   test "HashSet[uint32] (a 2^32-cell domain)":
-    let r = symexFind(u32Set, tLabel("u32_set"))
+    let r = pinFind(u32Set, tLabel("u32_set"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(u32Set(r.witness[0]), "u32_set")
 
   test "Table[uint32, int] (a 2^32-cell domain)":
-    let r = symexFind(u32Tab, tLabel("u32_tab"))
+    let r = pinFind(u32Tab, tLabel("u32_tab"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(u32Tab(r.witness[0]), "u32_tab")

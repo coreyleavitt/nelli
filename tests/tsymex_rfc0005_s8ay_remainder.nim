@@ -131,7 +131,7 @@ suite "S8ay (1): contains / match / startsWith / endsWith / find":
     check verdict(containsMid, "ay_contains_mid").status == sxUnsat
 
   test "contains over a symbolic receiver is solved":
-    let r = verdict(containsSym, "ay_contains_sym")
+    let r = pinFind(containsSym, tLabel("ay_contains_sym"))
     check r.status == sxSat
     if r.status == sxSat: check r.witness[0].contains(re"[0-9]")
 
@@ -139,10 +139,10 @@ suite "S8ay (1): contains / match / startsWith / endsWith / find":
     check verdict(matchEmpty, "ay_match_empty").status == sxUnsat
 
   test "S6b's 'match contradiction' is reachable (its sxUnsat was false)":
-    check verdict(matchContradiction, "ay_match_contradiction").status == sxSat
+    check pinFind(matchContradiction, tLabel("ay_match_contradiction")).status == sxSat
 
   test "a prefix match leaves the rest free":
-    let r = verdict(matchPrefix, "ay_match_prefix")
+    let r = pinFind(matchPrefix, tLabel("ay_match_prefix"))
     check r.status == sxSat
     if r.status == sxSat: check r.witness[0] == "az"
 
@@ -150,20 +150,20 @@ suite "S8ay (1): contains / match / startsWith / endsWith / find":
     check verdict(matchStart, "ay_match_start").status == sxUnsat
 
   test "match past the end is true (PCRE_ERROR_BADOFFSET is not -1)":
-    check verdict(matchBadStart, "ay_match_bad_start").status == sxSat
+    check pinFind(matchBadStart, tLabel("ay_match_bad_start")).status == sxSat
 
   test "contains honours start":
-    check verdict(containsStart, "ay_contains_start").status == sxSat
+    check pinFind(containsStart, tLabel("ay_contains_start")).status == sxSat
 
   test "contains past the end is false":
     check verdict(containsBadStart, "ay_contains_bad_start").status == sxUnsat
 
   test "startsWith is anchored at 0":
     check verdict(startsWithMid, "ay_starts_mid").status == sxUnsat
-    check verdict(startsWithHit, "ay_starts_hit").status == sxSat
+    check pinFind(startsWithHit, tLabel("ay_starts_hit")).status == sxSat
 
   test "endsWith on a fixed-length pattern":
-    check verdict(endsWithHit, "ay_ends_hit").status == sxSat
+    check pinFind(endsWithHit, tLabel("ay_ends_hit")).status == sxSat
 
   test "endsWith on a greedy run at the end":
     check verdict(endsWithRun, "ay_ends_run").status == sxUnsat

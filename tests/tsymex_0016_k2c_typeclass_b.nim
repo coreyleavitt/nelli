@@ -106,8 +106,9 @@ suite "RFC-0016 K2c: the pointer and view kinds":
     pinDecline(punchecked, cellKey(axTypeClass, "uncheckedArray"), feUnsupportedParamType)
 
   test "a ptr to an UncheckedArray is still a modelled ptr (the demotion is for a value)":
-    let r = symexFind(pptruc, tLabel("hit"), pinSettingsConst)
-    # k9d-witness: the walker's witness for a ptr UncheckedArray[int] parameter is typed ptr int, and the native replay passes a witness back to the proc uncast, so it does not compile; the program itself is replayable (follow-up K9d-ucw: a representation-preserving cast in the replay)
+    let r = pinExact(pptruc, cellKey(axTypeClass, "ptrUncheckedArray"),
+                     domain = sampled([cast[ptr UncheckedArray[int]](nil),
+                                        cast[ptr UncheckedArray[int]](addr gInt)]))
     check r.status == sxSat
     check r.trusted
 

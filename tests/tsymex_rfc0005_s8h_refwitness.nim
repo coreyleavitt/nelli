@@ -23,6 +23,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -70,28 +71,28 @@ proc nilOneOfTwo(p, q: Node) =
 
 suite "S8h (1) a nil top-level ref renders nil":
   test "named ref object":
-    let r = symexFind(nilTop, tLabel("s8h_niltop"))
+    let r = pinFind(nilTop, tLabel("s8h_niltop"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0] == nil
     check reproduces(nilTop(r.witness[0]), "s8h_niltop")
 
   test "inline ref to an object":
-    let r = symexFind(nilRefObj, tLabel("s8h_nilrefobj"))
+    let r = pinFind(nilRefObj, tLabel("s8h_nilrefobj"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0] == nil
     check reproduces(nilRefObj(r.witness[0]), "s8h_nilrefobj")
 
   test "ref int":
-    let r = symexFind(nilRefInt, tLabel("s8h_nilrefint"))
+    let r = pinFind(nilRefInt, tLabel("s8h_nilrefint"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0] == nil
     check reproduces(nilRefInt(r.witness[0]), "s8h_nilrefint")
 
   test "one nil and one live param":
-    let r = symexFind(nilOneOfTwo, tLabel("s8h_niloneoftwo"))
+    let r = pinFind(nilOneOfTwo, tLabel("s8h_niloneoftwo"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0] != nil and r.witness[1] == nil
@@ -124,7 +125,7 @@ proc aliasThree(p, q, r: Node) =
 
 suite "S8h (2) params at one address render as one ref":
   test "p == q":
-    let r = symexFind(aliasEq, tLabel("s8h_aliaseq"))
+    let r = pinFind(aliasEq, tLabel("s8h_aliaseq"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0] != nil
@@ -132,21 +133,21 @@ suite "S8h (2) params at one address render as one ref":
     check reproduces(aliasEq(r.witness[0], r.witness[1]), "s8h_aliaseq")
 
   test "a write through one alias is read through the other":
-    let r = symexFind(aliasWrite, tLabel("s8h_aliaswrite"))
+    let r = pinFind(aliasWrite, tLabel("s8h_aliaswrite"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0] == r.witness[1]
     check reproduces(aliasWrite(r.witness[0], r.witness[1]), "s8h_aliaswrite")
 
   test "ref int aliasing":
-    let r = symexFind(aliasRefInt, tLabel("s8h_aliasrefint"))
+    let r = pinFind(aliasRefInt, tLabel("s8h_aliasrefint"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0] == r.witness[1]
     check reproduces(aliasRefInt(r.witness[0], r.witness[1]), "s8h_aliasrefint")
 
   test "three params, two aliased":
-    let r = symexFind(aliasThree, tLabel("s8h_aliasthree"))
+    let r = pinFind(aliasThree, tLabel("s8h_aliasthree"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0] == r.witness[2] and r.witness[0] != r.witness[1]
@@ -175,20 +176,20 @@ proc liveNextNil(n: Node) =
 
 suite "S8h (3) a live recursive ref field renders its cell":
   test "n.next != nil and n.next.v == 7":
-    let r = symexFind(liveNext, tLabel("s8h_livenext"))
+    let r = pinFind(liveNext, tLabel("s8h_livenext"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0] != nil and r.witness[0].next != nil
     check reproduces(liveNext(r.witness[0]), "s8h_livenext")
 
   test "a three-cell chain ending in nil":
-    let r = symexFind(liveChain3, tLabel("s8h_livechain3"))
+    let r = pinFind(liveChain3, tLabel("s8h_livechain3"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(liveChain3(r.witness[0]), "s8h_livechain3")
 
   test "a nil recursive field stays nil":
-    let r = symexFind(liveNextNil, tLabel("s8h_livenextnil"))
+    let r = pinFind(liveNextNil, tLabel("s8h_livenextnil"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(liveNextNil(r.witness[0]), "s8h_livenextnil")
@@ -213,27 +214,27 @@ proc tupleRef(t: tuple[a: int, n: Node]) =
 
 suite "S8h (4) a ref inside a by-value field renders":
   test "object field":
-    let r = symexFind(holderRef, tLabel("s8h_holderref"))
+    let r = pinFind(holderRef, tLabel("s8h_holderref"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0].n != nil
     check reproduces(holderRef(r.witness[0]), "s8h_holderref")
 
   test "a nil object field stays nil":
-    let r = symexFind(holderNil, tLabel("s8h_holdernil"))
+    let r = pinFind(holderNil, tLabel("s8h_holdernil"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(holderNil(r.witness[0]), "s8h_holdernil")
 
   test "an object field aliasing a param":
-    let r = symexFind(holderAlias, tLabel("s8h_holderalias"))
+    let r = pinFind(holderAlias, tLabel("s8h_holderalias"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0].n == r.witness[1]
     check reproduces(holderAlias(r.witness[0], r.witness[1]), "s8h_holderalias")
 
   test "a tuple field, followed one hop":
-    let r = symexFind(tupleRef, tLabel("s8h_tupleref"))
+    let r = pinFind(tupleRef, tLabel("s8h_tupleref"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(tupleRef(r.witness[0]), "s8h_tupleref")
@@ -267,34 +268,34 @@ proc aliasFieldWrite(p, q: Node) =
 
 suite "S8h cycles and aliasing through a field":
   test "a self-loop":
-    let r = symexFind(selfLoop, tLabel("s8h_selfloop"))
+    let r = pinFind(selfLoop, tLabel("s8h_selfloop"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0] != nil and r.witness[0].next == r.witness[0]
     check reproduces(selfLoop(r.witness[0]), "s8h_selfloop")
 
   test "a two-cell ring from one param":
-    let r = symexFind(ringOne, tLabel("s8h_ringone"))
+    let r = pinFind(ringOne, tLabel("s8h_ringone"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(ringOne(r.witness[0]), "s8h_ringone")
 
   test "a two-cell ring across two params":
-    let r = symexFind(ringTwo, tLabel("s8h_ringtwo"))
+    let r = pinFind(ringTwo, tLabel("s8h_ringtwo"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0].next == r.witness[1] and r.witness[1].next == r.witness[0]
     check reproduces(ringTwo(r.witness[0], r.witness[1]), "s8h_ringtwo")
 
   test "a field aliasing another param":
-    let r = symexFind(aliasField, tLabel("s8h_aliasfield"))
+    let r = pinFind(aliasField, tLabel("s8h_aliasfield"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0].next == r.witness[1]
     check reproduces(aliasField(r.witness[0], r.witness[1]), "s8h_aliasfield")
 
   test "a write through a param read through a field alias":
-    let r = symexFind(aliasFieldWrite, tLabel("s8h_aliasfieldwrite"))
+    let r = pinFind(aliasFieldWrite, tLabel("s8h_aliasfieldwrite"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(aliasFieldWrite(r.witness[0], r.witness[1]),
@@ -322,19 +323,19 @@ proc postNext(p: Node) =
 
 suite "S8h (5) a ref cell renders the input heap":
   test "a field written after it was read":
-    let r = symexFind(postField, tLabel("s8h_postfield"))
+    let r = pinFind(postField, tLabel("s8h_postfield"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(postField(r.witness[0]), "s8h_postfield")
 
   test "a ref int written after it was read":
-    let r = symexFind(postRefInt, tLabel("s8h_postrefint"))
+    let r = pinFind(postRefInt, tLabel("s8h_postrefint"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(postRefInt(r.witness[0]), "s8h_postrefint")
 
   test "a ref field written after it was read":
-    let r = symexFind(postNext, tLabel("s8h_postnext"))
+    let r = pinFind(postNext, tLabel("s8h_postnext"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check reproduces(postNext(r.witness[0]), "s8h_postnext")
@@ -367,21 +368,21 @@ proc seqAlias(s: seq[Node]; p: Node) =
 
 suite "S8h the same mechanism at other positions":
   test "a ptr to an object renders its cell":
-    let r = symexFind(ptrCell, tLabel("s8h_ptrcell"))
+    let r = pinFind(ptrCell, tLabel("s8h_ptrcell"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0] != nil
     check reproduces(ptrCell(r.witness[0]), "s8h_ptrcell")
 
   test "a case object reached through a field renders its branch":
-    let r = symexFind(variantField, tLabel("s8h_variantfield"))
+    let r = pinFind(variantField, tLabel("s8h_variantfield"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0] != nil and r.witness[0].v != nil
     check reproduces(variantField(r.witness[0]), "s8h_variantfield")
 
   test "a seq element aliasing a param":
-    let r = symexFind(seqAlias, tLabel("s8h_seqalias"))
+    let r = pinFind(seqAlias, tLabel("s8h_seqalias"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.witness[0].len == 2 and r.witness[0][1] == r.witness[1]

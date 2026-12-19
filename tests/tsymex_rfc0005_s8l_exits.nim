@@ -18,7 +18,7 @@
 ## RFC-0005 S8cm: part 1 of 2 of this suite, with `tsymex_rfc0005_s8l_exits_b`.
 ## Split so that each part compiles and runs in under 60 s on the Windows legs
 ## (the whole file took 60 s).
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils, sequtils, sets]
 import nelli
 import nelli/symex
@@ -287,14 +287,14 @@ suite "S8l (1) finally runs on a return exit":
       discard topFinRaise(3)
 
   test "a callee's finally runs on its return (was a false sxUnsat)":
-    let r = symexFind(callsFin, tLabel("s8l_cfin"))
+    let r = pinFind(callsFin, tLabel("s8l_cfin"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check reproduces(callsFin(r.witness[0]), "s8l_cfin")
 
   test "the callee's finally sees the returned result":
-    let r = symexFind(callsFinSees, tLabel("s8l_cfin_sees"))
+    let r = pinFind(callsFinSees, tLabel("s8l_cfin_sees"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -302,7 +302,7 @@ suite "S8l (1) finally runs on a return exit":
       check reproduces(callsFinSees(r.witness[0]), "s8l_cfin_sees")
 
   test "a finally's write to result is the returned value":
-    let r = symexFind(callsFinMod, tLabel("s8l_finmod"))
+    let r = pinFind(callsFinMod, tLabel("s8l_finmod"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -313,7 +313,7 @@ suite "S8l (1) finally runs on a return exit":
     check u.status == sxUnsat
 
   test "a raise in the finally replaces the return":
-    let r = symexFind(callsFinRaise, tLabel("s8l_finraise"))
+    let r = pinFind(callsFinRaise, tLabel("s8l_finraise"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -324,20 +324,20 @@ suite "S8l (1) finally runs on a return exit":
     check u.status == sxUnsat
 
   test "nested finallys unwind innermost first":
-    let r = symexFind(nestedFin, tLabel("s8l_nested_outer"))
+    let r = pinFind(nestedFin, tLabel("s8l_nested_outer"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0] == 3
       check reproduces((discard nestedFin(r.witness[0])), "s8l_nested_outer")
-    let c = symexFind(callsNested, tLabel("s8l_nested_ret"))
+    let c = pinFind(callsNested, tLabel("s8l_nested_ret"))
     checkpoint($c.status & " " & show(c.errors))
     check c.status == sxSat
     if c.status == sxSat:
       check c.witness[0] == 3
 
   test "a return inside the finally overrides":
-    let r = symexFind(callsRetInFin, tLabel("s8l_retinfin"))
+    let r = pinFind(callsRetInFin, tLabel("s8l_retinfin"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -348,7 +348,7 @@ suite "S8l (1) finally runs on a return exit":
     check u.status == sxUnsat
 
   test "a return from an except arm runs the finally":
-    let r = symexFind(callsRetInExcept, tLabel("s8l_exfin"))
+    let r = pinFind(callsRetInExcept, tLabel("s8l_exfin"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -356,7 +356,7 @@ suite "S8l (1) finally runs on a return exit":
       check reproduces(callsRetInExcept(r.witness[0]), "s8l_exfin")
 
   test "a raise from an except arm runs the finally":
-    let r = symexFind(raiseInExcept, tLabel("s8l_rexfin"))
+    let r = pinFind(raiseInExcept, tLabel("s8l_rexfin"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -368,12 +368,12 @@ suite "S8l (1) finally runs on a return exit":
       check k.raisedWitness[0] == 0
 
   test "a bare return runs the finally with the assigned result":
-    let r = symexFind(callsBareRet, tLabel("s8l_bare_fin"))
+    let r = pinFind(callsBareRet, tLabel("s8l_bare_fin"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0] == 4
-    let c = symexFind(callsBareRet, tLabel("s8l_bare_ret"))
+    let c = pinFind(callsBareRet, tLabel("s8l_bare_ret"))
     checkpoint($c.status & " " & show(c.errors))
     check c.status == sxSat
     if c.status == sxSat:
@@ -382,7 +382,7 @@ suite "S8l (1) finally runs on a return exit":
   test "a bare return before result is assigned returns the zero value":
     check bareZero(1) == 0
     check bareZero(0) == 5
-    let r = symexFind(callsBareZero, tLabel("s8l_bare_zero"))
+    let r = pinFind(callsBareZero, tLabel("s8l_bare_zero"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -442,7 +442,7 @@ suite "S8l (1) finally runs on a return exit":
     check r.status == sxUnknown
 
   test "top level: the finally sees the returned result (was sxUnknown feGlobalReadUnmodelled)":
-    let r = symexFind(topFin, tLabel("s8l_topfin"))
+    let r = pinFind(topFin, tLabel("s8l_topfin"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -457,7 +457,7 @@ suite "S8l (1) finally runs on a return exit":
       check r.raisedWitness[0] == 3
 
   test "top level: a bare return runs the finally":
-    let r = symexFind(topFinBare, tLabel("s8l_topfin_bare"))
+    let r = pinFind(topFinBare, tLabel("s8l_topfin_bare"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -469,7 +469,7 @@ suite "S8l (1) finally runs on a return exit":
     check r.status == sxUnknown
     check r.errors.named(eeFinallyReturnOnRaise)
     # The non-raising path returns 7 on both backends.
-    let s = symexFind(callsRetInRaisedFin, tLabel("s8l_raisedfin_ret"))
+    let s = pinFind(callsRetInRaisedFin, tLabel("s8l_raisedfin_ret"))
     checkpoint($s.status & " " & show(s.errors))
     check s.status == sxSat
     if s.status == sxSat:
@@ -551,7 +551,7 @@ suite "S8l (2) defer is the finally of the rest of its block":
     check twoDefers(4) == 10
 
   test "a return under a defer runs it (was feUnsupportedStmtKind)":
-    let r = symexFind(deferRet, tLabel("s8l_defer_ret"))
+    let r = pinFind(deferRet, tLabel("s8l_defer_ret"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -559,7 +559,7 @@ suite "S8l (2) defer is the finally of the rest of its block":
       check reproduces((discard deferRet(r.witness[0])), "s8l_defer_ret")
 
   test "a raise under a defer runs it":
-    let r = symexFind(deferRaise, tLabel("s8l_defer_raise"))
+    let r = pinFind(deferRaise, tLabel("s8l_defer_raise"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -569,14 +569,14 @@ suite "S8l (2) defer is the finally of the rest of its block":
     check e.status == sxRaised
 
   test "a defer's write to result is returned":
-    let r = symexFind(callsDeferMod, tLabel("s8l_defer_mod"))
+    let r = pinFind(callsDeferMod, tLabel("s8l_defer_mod"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0] == 4
 
   test "two defers run in reverse order":
-    let r = symexFind(callsTwoDefers, tLabel("s8l_two_defers"))
+    let r = pinFind(callsTwoDefers, tLabel("s8l_two_defers"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -584,7 +584,7 @@ suite "S8l (2) defer is the finally of the rest of its block":
       check reproduces(callsTwoDefers(r.witness[0]), "s8l_two_defers")
 
   test "a defer at the end of its block runs at once":
-    let r = symexFind(deferEnd, tLabel("s8l_defer_end"))
+    let r = pinFind(deferEnd, tLabel("s8l_defer_end"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:

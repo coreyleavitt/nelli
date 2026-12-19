@@ -23,6 +23,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -150,14 +151,14 @@ suite "S8i (1) low(T) div -1 raises OverflowDefect; low(T) mod -1 traps":
     check r.errors.hasKind(ubIntMinModMinusOne)
 
   test "low(int8) mod -1 is 0 and continues":
-    let r = symexFind(modNoTrap8, tLabel("s8i_mod_notrap8"))
+    let r = pinFind(modNoTrap8, tLabel("s8i_mod_notrap8"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check reproduces(modNoTrap8(r.witness[0], r.witness[1]), "s8i_mod_notrap8")
 
   test "a witness near low(int) avoids the trapping input":
-    let r = symexFind(modNearLow, tLabel("s8i_mod_nearlow"))
+    let r = pinFind(modNearLow, tLabel("s8i_mod_nearlow"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -167,14 +168,14 @@ suite "S8i (1) low(T) div -1 raises OverflowDefect; low(T) mod -1 traps":
         check reproduces(modNearLow(r.witness[0], r.witness[1]), "s8i_mod_nearlow")
 
   test "mod takes the dividend's sign: -7 mod 2 == -1 (was a false sxUnsat)":
-    let r = symexFind(modSign, tLabel("s8i_mod_sign"))
+    let r = pinFind(modSign, tLabel("s8i_mod_sign"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check reproduces(modSign(r.witness[0], r.witness[1]), "s8i_mod_sign")
 
   test "mod ignores the divisor's sign: 7 mod -2 == 1 (was a false sxUnsat)":
-    let r = symexFind(modSignDivisor, tLabel("s8i_mod_signdiv"))
+    let r = pinFind(modSignDivisor, tLabel("s8i_mod_signdiv"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -201,7 +202,7 @@ proc u64ToFloat32(x: uint64) =
 
 suite "S8i (2) a uint64 converts to float as unsigned":
   test "float(x) of x >= 2^63 is positive (was a false sxUnsat)":
-    let r = symexFind(u64ToFloat, tLabel("s8i_u64_float"))
+    let r = pinFind(u64ToFloat, tLabel("s8i_u64_float"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -213,7 +214,7 @@ suite "S8i (2) a uint64 converts to float as unsigned":
     check r.status == sxUnsat
 
   test "float32(high(uint64)) is about 1.8e19":
-    let r = symexFind(u64ToFloat32, tLabel("s8i_u64_float32"))
+    let r = pinFind(u64ToFloat32, tLabel("s8i_u64_float32"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
 
@@ -283,7 +284,7 @@ suite "S8i (3) an int -> range conversion raises RangeDefect out of range":
     if r.status == sxRaised: check r.raisedWitness[0] < 0
 
   test "Natural(x) in range is the value":
-    let r = symexFind(natConvOk, tLabel("s8i_nat_ok"))
+    let r = pinFind(natConvOk, tLabel("s8i_nat_ok"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -297,14 +298,14 @@ suite "S8i (3) an int -> range conversion raises RangeDefect out of range":
       check r.raisedWitness[0] < 3 or r.raisedWitness[0] > 7
 
   test "a converted subrange value stays in range (x > 5 reaches r == 7)":
-    let r = symexFind(subConvHigh, tLabel("s8i_sub_high"))
+    let r = pinFind(subConvHigh, tLabel("s8i_sub_high"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0] == 7
 
   test "except RangeDefect around a subrange conversion is live (was a false sxUnsat)":
-    let r = symexFind(subConvCaught, tLabel("s8i_sub_caught"))
+    let r = pinFind(subConvCaught, tLabel("s8i_sub_caught"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -331,7 +332,7 @@ suite "S8i (3) an int -> range conversion raises RangeDefect out of range":
       check r.raisedWitness[0] < 0 or r.raisedWitness[0] > 2
 
   test "an in-range int -> enum conversion is the ordinal":
-    let r = symexFind(enumConvOk, tLabel("s8i_enum_ok"))
+    let r = pinFind(enumConvOk, tLabel("s8i_enum_ok"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -391,7 +392,7 @@ suite "S8i (3b) an implicit conversion into a range type raises RangeDefect":
       check r.raisedWitness[0] < 3 or r.raisedWitness[0] > 7
 
   test "let q: R = x in range is the value":
-    let r = symexFind(hiddenLetOk, tLabel("s8i_hidden_ok"))
+    let r = pinFind(hiddenLetOk, tLabel("s8i_hidden_ok"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -505,7 +506,7 @@ suite "S8i (4) reassigning a declined construction degrades, never faults":
     check r.errors.hasKind(seUnsupportedSetCharInterop)
 
   test "a ref arm field's construction is modelled, and its reassignment (RFC-0005 S8u)":
-    let r = symexFind(refArmReassign, tLabel("s8i_ref_reassign"))
+    let r = pinFind(refArmReassign, tLabel("s8i_ref_reassign"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.errors.len == 0

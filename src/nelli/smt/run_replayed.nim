@@ -16,29 +16,6 @@ import ./proc_lift
 import ./witness_emit
 import ./witness_fidelity
 import ./replay_emit
-from ./scoped_names import isModuleGlobal, globalIRName, letAllocGlobal
-
-proc entryGlobals*(fn: NimNode):
-    seq[tuple[g: NimNode; p: IRParam; fixed: bool]] =
-  ## RFC-0016 PRC-15c. The module-level `var`s of `ref`/`ptr` type `fn` can
-  ## reach, each with the witness position its entry value is rendered under
-  ## (`entryGlobalParamName`). Only a type whose witness renders faithfully:
-  ## any other global keeps the value the replay process holds, and the hit
-  ## stays unconfirmed (never trusted). RFC-0016 PRC-15e: a `let` bound to
-  ## an allocation (`letAllocGlobal`) is listed `fixed`: the binding cannot
-  ## be assigned, so the replay writes the witness cell's FIELDS through the
-  ## pointer it already holds.
-  var seen: seq[string]
-  for g in calleeOuterSyms(fn):
-    let fixed = g.symKind == nskLet and letAllocGlobal(g)
-    if not isModuleGlobal(g) or (g.symKind != nskVar and not fixed): continue
-    if globalIRName(g) in seen: continue
-    seen.add globalIRName(g)
-    let ty = classifyType(g.getTypeInst).ty
-    if ty == nil or ty.kind notin {itRef, itPtr} or isPointerTy(ty): continue
-    let p = IRParam(name: entryGlobalParamName(globalIRName(g)), ty: ty)
-    if paramsFidelity(@[p]) != wfFaithful: continue
-    result.add (g: g, p: p, fixed: fixed)
 
 proc emitRunSymexReplayed*(fn: NimNode; params: seq[IRParam];
                           prog, target, settings: NimNode;

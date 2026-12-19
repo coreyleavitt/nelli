@@ -14,7 +14,8 @@ import ./replayproc
 import ./replaywire
 import ./replayresult
 import ./routine_table   # needed: `emitRoutineTable`, named in the replay child emitter, which Nim checks only on expansion
-from ./scoped_names import isModuleGlobal, isRoutineGlobal, globalIRName
+from ./scoped_names import isModuleGlobal, isRoutineGlobal, globalIRName,
+  letAllocGlobal
 import ./replay_footprint
 import ./witness_fidelity
 import ./witness_emit   ## RFC-0016 INT-81: `witnessCellTypes`
@@ -76,6 +77,33 @@ proc paramsFidelity*(params: seq[IRParam]): WitnessFidelity =
   for t in witnessCellTypes(params):
     if hierChain(t).len >= 2 and not cellTypeNameable(t):
       result = max(result, wfLossy)
+
+proc entryGlobals*(fn: NimNode):
+    seq[tuple[g: NimNode; p: IRParam; fixed: bool]] =
+  ## RFC-0016 PRC-15c. The module-level `var`s of `ref`/`ptr` type `fn` can
+  ## reach, each with the witness position its entry value is rendered under
+  ## (`entryGlobalParamName`). Only a type whose witness renders faithfully:
+  ## any other global keeps the value the replay process holds, and the hit
+  ## stays unconfirmed (never trusted). RFC-0016 PRC-15e: a `let` bound to
+  ## an allocation (`letAllocGlobal`) is listed `fixed`: the binding cannot
+  ## be assigned, so the replay writes the witness cell's FIELDS through the
+  ## pointer it already holds.
+  ##
+  ## RFC-0016 K9d-gN5a. THE one predicate of which globals the witness
+  ## carries: `entry_parse` marks the same names `IRGlobal.carried`, so the
+  ## walk's read of such a global's entry value is not ambient (the replay
+  ## child sets it), and any other global's is (`unwrittenAmbient`).
+  var seen: seq[string]
+  for g in calleeOuterSyms(fn):
+    let fixed = g.symKind == nskLet and letAllocGlobal(g)
+    if not isModuleGlobal(g) or (g.symKind != nskVar and not fixed): continue
+    if globalIRName(g) in seen: continue
+    seen.add globalIRName(g)
+    let ty = classifyType(g.getTypeInst).ty
+    if ty == nil or ty.kind notin {itRef, itPtr} or isPointerTy(ty): continue
+    let p = IRParam(name: entryGlobalParamName(globalIRName(g)), ty: ty)
+    if paramsFidelity(@[p]) != wfFaithful: continue
+    result.add (g: g, p: p, fixed: fixed)
 
 proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
                         witness, target, pathTaint: NimNode;

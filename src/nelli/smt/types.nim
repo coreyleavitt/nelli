@@ -2291,6 +2291,14 @@ type
                        ## an opaque routine, a callback, a routine value, a
                        ## hook, a thread, an `exportc` symbol) by default and
                        ## for whatever the walk could not classify.
+    carried*: bool
+                       ## RFC-0016 K9d-gN5a. The witness carries this global's
+                       ## entry value and the replay child sets it
+                       ## (`entryGlobals`, `withGlobalCarried`): a read of it
+                       ## before any write is the witness's own, so its hit is
+                       ## not ambient (`unwrittenAmbient`). false for every
+                       ## other global, whose entry value the replay takes
+                       ## from the host's process.
 
   ProcSig* = object
     name*:    string
@@ -5358,6 +5366,14 @@ const
     ## RFC-0005 S8cs. A row, as `routeAnyStore`: the store may reach what no
     ## global's row can stand for (a heap cell, a local whose address was taken,
     ## the copy a hook makes), so a read of any variable declines.
+
+proc withGlobalCarried*(gs: seq[IRGlobal]; names: seq[string]): seq[IRGlobal] =
+  ## RFC-0016 K9d-gN5a. `gs` with `IRGlobal.carried` set on each of `names`
+  ## (the IR names `entryGlobals` lists), decided at macro time where the
+  ## witness's fidelity is known.
+  result = gs
+  for g in result.mitems:
+    if g.name in names: g.carried = true
 
 proc withGlobalRoutes*(gs: seq[IRGlobal]; routes: seq[string]): seq[IRGlobal] =
   ## RFC-0005 S8cs. `gs` with `symexGlobalRoutes`' list laid over it. Each entry

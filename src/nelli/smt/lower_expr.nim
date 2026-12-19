@@ -4664,7 +4664,16 @@ proc degradeStrArm*(e: IRExpr, kind: SymexErrorKind, msg: string): SymVal =
 var glUnwrittenCtx* {.threadvar.}: RawZ3Context
 var glUnwritten* {.threadvar.}: Table[int, string]
   ## Ast id of each unwritten leaf -> the part it stands for (`gArr[2]`).
-var glPartHavoc* {.threadvar.}: Table[string, bool]
+type PartHavoc* = enum
+  ## RFC-0005 batch 6, K9d-gN5a. How an unwritten part's entry value is
+  ## modelled (`glPartHavoc`).
+  phNone      ## not modelled: observing it declines
+  phHavoc     ## modelled, and a replay forked from the host takes the
+              ## global's entry value from the host's process (ambient)
+  phCarried   ## modelled, and the witness carries it: the replay child sets
+              ## it (`IRGlobal.carried`), so a hit through it is not ambient
+
+var glPartHavoc* {.threadvar.}: Table[string, PartHavoc]
   ## RFC-0005 batch 6. Each unwritten part -> whether its global's entry
   ## value is modelled (S8as, `programGlobal`): observing it then taints
   ## the path `feGlobalHavoc` (a SAT is replayed, an UNSAT stands); any
@@ -4691,7 +4700,7 @@ proc glUnwrittenFresh*(ctx: Z3Context) =
   if glUnwrittenCtx != ctx.raw:
     glUnwrittenCtx = ctx.raw
     glUnwritten = initTable[int, string]()
-    glPartHavoc = initTable[string, bool]()
+    glPartHavoc = initTable[string, PartHavoc]()
     glUnwrittenAsts = @[]
     glWatched = initHashSet[string]()
     glVarGlobal = initTable[string, string]()
@@ -4805,23 +4814,29 @@ proc svAstIds*(ctx: Z3Context; sv: SymVal): HashSet[int] =
   for t in ts: result.incl astId(ctx, t.raw)
 
 proc registerUnwritten*(ctx: Z3Context; sv: SymVal; part: string;
-                        havoc: bool) =
+                        havoc: bool; carried = false) =
   ## Record each leaf of the initial value `sv` of `part` as unwritten.
-  ## `havoc`: the global's entry value is modelled (`glPartHavoc`).
+  ## `havoc`: the global's entry value is modelled (`glPartHavoc`);
+  ## `carried`: and the witness carries it (K9d-gN5a).
   case sv.kind
   of svTuple:
     for i, f in sv.fields:
       registerUnwritten(ctx, f, part & "." &
-        (if i < sv.fieldNames.len: sv.fieldNames[i] else: $i), havoc)
+        (if i < sv.fieldNames.len: sv.fieldNames[i] else: $i), havoc,
+                        carried)
   of svArray:
     for i, f in sv.arrElems:
-      registerUnwritten(ctx, f, part & "[" & $i & "]", havoc)
+      registerUnwritten(ctx, f, part & "[" & $i & "]", havoc, carried)
   else:
     # RFC-0005 S8bz (items 3, 4): written-ness per part. A scalar part of a
     # global whose whole entry value is not modelled (an object holding a
     # `ref` beside it) still holds some value of its type.
-    glPartHavoc[part] = havoc or sv.kind in {svBV8, svBV16, svBV32, svBV64,
-      svInt, svBool, svFloat32, svFloat64, svString}
+    glPartHavoc[part] =
+      if carried: phCarried
+      elif havoc or sv.kind in {svBV8, svBV16, svBV32, svBV64,
+                                svInt, svBool, svFloat32, svFloat64, svString}:
+        phHavoc
+      else: phNone
     var acc: seq[RawZ3Ast]
     svAsts(sv, acc)
     for a in acc:
@@ -4917,7 +4932,7 @@ proc unwrittenKind*(part: string): SymexErrorKind =
   ## path: `feGlobalHavoc` when its global's entry value is modelled
   ## (S8as: any value of its type, so a SAT is replayed and an UNSAT
   ## stands), else a decline (S8bw).
-  if glPartHavoc.getOrDefault(part, false): feGlobalHavoc
+  if glPartHavoc.getOrDefault(part, phNone) != phNone: feGlobalHavoc
   else: feGlobalReadUnmodelled
 
 proc unwrittenAmbient*(part: string): bool =
@@ -4926,7 +4941,8 @@ proc unwrittenAmbient*(part: string): bool =
   ## value a replay forked from the host takes from the host's process and
   ## the witness does not carry (`scAmbient`). Classified by what the
   ## replay reproduces from the witness, per `feGlobalHavoc` producer:
-  ##   * a global's part (`registerUnwritten`, `globalEntryVals`): ambient.
+  ##   * a global's part (`registerUnwritten`, `globalEntryVals`): ambient
+  ##     unless the witness carries it (below).
   ##     The compiled replay reads the global as the host holds it.
   ##   * a `{.noinit.}` local or result (`noinitReadPrefix`), and a variant's
   ##     union bytes (`variantBytesPart`, under the same prefix): not. The
@@ -4936,7 +4952,10 @@ proc unwrittenAmbient*(part: string): bool =
   ##     replay runs the real opaque call, which writes the global itself.
   ## `feGlobalReadUnmodelled` (a global whose entry value is not modelled)
   ## declines instead of tainting: not a havoc, so not ambient.
+  ##   * a carried global's part (`IRGlobal.carried`, K9d-gN5a): not. The
+  ##     witness carries the entry value and the replay child sets it.
   unwrittenKind(part) == feGlobalHavoc and
+    glPartHavoc.getOrDefault(part, phNone) != phCarried and
     not part.startsWith(noinitReadPrefix)
 
 func unwrittenUb*(part: string): set[UbKind] =
@@ -4963,7 +4982,7 @@ proc unwrittenMsg*(part: string): string =
     "`{.noinit.}` variable '" & part[noinitReadPrefix.len .. ^1] & "' is " &
       "read before it is written: it may hold any value of its type, so a " &
       "hit through it is replayed (feGlobalHavoc)"
-  elif glPartHavoc.getOrDefault(part, false):
+  elif glPartHavoc.getOrDefault(part, phNone) != phNone:
     "module-level variable '" & part & "' is read before the walk writes " &
       "it: it may hold any value of its type when the property runs, so a " &
       "hit through it is replayed (feGlobalHavoc)"
@@ -5938,7 +5957,7 @@ proc entryValueOf*(name: string): SymVal =
       svAsts(globalEntryVals[name], acc)
       notePreExistingTerms(ctx, acc)
     registerUnwritten(ctx, globalEntryVals[name], displayName(name),
-                      havoc = true)
+                      havoc = true, carried = g.carried)
   globalEntryVals[name]
 
 proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
@@ -7669,7 +7688,7 @@ proc resetLowerExprState*() =
   variantConstructSymFreshCounter = 0    ## Round-6 A3: reset per-fork fresh-field counter
   globalEntryVals = initTable[string, SymVal]()  ## RFC-0005 S8as
   glUnwritten = initTable[int, string]()   ## RFC-0005 batch 6: their
-  glPartHavoc = initTable[string, bool]()  ## unwritten leaves with them
+  glPartHavoc = initTable[string, PartHavoc]()  ## unwritten leaves with them
   glUnwrittenAsts = @[]
   glWatched = initHashSet[string]()   ## RFC-0005 S8bz
   glVarGlobal = initTable[string, string]()   ## RFC-0005 batch 11

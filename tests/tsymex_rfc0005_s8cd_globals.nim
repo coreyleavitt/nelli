@@ -125,6 +125,18 @@ proc ownedThenRead(v: int) =
   opSetOwn(v)
   if v == 5 and gOwn == 5: symexTarget("k9gn_own")
 
+type GCell = ref object
+  v: int
+
+var gCarried: GCell
+
+proc carriedEntryRead(k: int) =
+  # RFC-0016 K9d-gN5a: a module-level `var` of a `ref` type is carried by the
+  # witness (`entryGlobals`): the replay child sets it, so a hit through its
+  # entry value is the witness's own, not the host's, and stays trusted.
+  if gCarried != nil and gCarried.v == k and k == 7:
+    symexTarget("k9gn5a_carried")
+
 proc popMayDangle(p: ptr int) =
   # A resize may move the buffer: still declines, on this path.
   discard gN.pop()
@@ -182,6 +194,14 @@ suite "S8cd item 2: a ptr of unknown origin over a global's entry cell":
     check r.soundness.replay == rsConfirmed
     check r.trusted
     check r.errors.hasKind(feGlobalHavoc)   # the opaque call's havoc
+
+  test "K9d-gN5a: a carried ref global's entry value stays a trusted hit":
+    let r = symexFind(carriedEntryRead, tLabel("k9gn5a_carried"))
+    checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+    check r.status == sxSat
+    check r.soundness.replay == rsConfirmed
+    check r.trusted
+    check scAmbient notin r.soundness.pathTaint
 
   test "a pop still declines: the pointer may dangle":
     let r = symexFind(popMayDangle, tLabel("p_dangle"))
@@ -300,3 +320,5 @@ suite "S8cd":
     check parseInt(symexWalkerVersion) >= 249
   test "K9d-gN walker floor":
     check parseInt(symexWalkerVersion) >= 977
+  test "K9d-gN5a walker floor":
+    check parseInt(symexWalkerVersion) >= 978

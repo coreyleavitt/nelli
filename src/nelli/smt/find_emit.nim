@@ -11,6 +11,7 @@ import ./scan
 import ../engine/types as engineTypes
 import ./witness_emit
 import ./run_replayed
+import ./replay_emit   ## RFC-0016 K9d-gN5a: `entryGlobals` lives beside `paramsFidelity`
 
 import ./entry_parse
 

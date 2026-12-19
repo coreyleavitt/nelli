@@ -14,6 +14,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -82,7 +83,7 @@ proc aiTab(t: Table[string, seq[int]], v: int) =
 
 suite "S8bc (4): insert on an array element":
   test "insert in the middle of an array element":
-    let r = symexFind(aiMid, tLabel("ai_mid"))
+    let r = pinFind(aiMid, tLabel("ai_mid"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -96,11 +97,11 @@ suite "S8bc (4): insert on an array element":
     check o.status == sxUnsat
 
   test "RangeDefect before any change, IndexDefect after the grow":
-    let r = symexFind(aiRange, tLabel("ai_range"))
+    let r = pinFind(aiRange, tLabel("ai_range"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(aiRange(r.witness[0]), "ai_range")
-    let g = symexFind(aiRange, tLabel("ai_index_grown"))
+    let g = pinFind(aiRange, tLabel("ai_index_grown"))
     checkpoint $g.status & " " & show(g.errors)
     check g.status == sxSat
     if g.status == sxSat:
@@ -111,7 +112,7 @@ suite "S8bc (4): insert on an array element":
     check d.status == sxUnsat
 
   test "an array field of a value object":
-    let r = symexFind(aiField, tLabel("ai_field"))
+    let r = pinFind(aiField, tLabel("ai_field"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(aiField(r.witness[0], r.witness[1]), "ai_field")
@@ -120,7 +121,7 @@ suite "S8bc (4): insert on an array element":
     check d.status == sxUnsat
 
   test "a Table value":
-    let r = symexFind(aiTab, tLabel("ai_tab"))
+    let r = pinFind(aiTab, tLabel("ai_tab"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(aiTab(r.witness[0], r.witness[1]), "ai_tab")

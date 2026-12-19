@@ -14,6 +14,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -137,7 +138,7 @@ proc emptyArg(k: int) =
 
 suite "S8bc (7): mgetOrPut":
   test "mgetOrPut(...).add":
-    let r = symexFind(mgAdd, tLabel("mg_add"))
+    let r = pinFind(mgAdd, tLabel("mg_add"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -148,7 +149,7 @@ suite "S8bc (7): mgetOrPut":
     check d.status == sxUnsat
 
   test "inc and += through mgetOrPut: the counting idiom":
-    let r = symexFind(mgCount, tLabel("mg_count"))
+    let r = pinFind(mgCount, tLabel("mg_count"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -159,13 +160,13 @@ suite "S8bc (7): mgetOrPut":
     check d.status == sxUnsat
 
   test "mgetOrPut read: a present key, and an inserted one":
-    let h = symexFind(mgRead, tLabel("mg_read_hit"))
+    let h = pinFind(mgRead, tLabel("mg_read_hit"))
     checkpoint $h.status & " " & show(h.errors)
     check h.status == sxSat
     if h.status == sxSat:
       check h.witness[0] == 1
       check reproduces(mgRead(h.witness[0]), "mg_read_hit")
-    let m = symexFind(mgRead, tLabel("mg_read_miss"))
+    let m = pinFind(mgRead, tLabel("mg_read_miss"))
     checkpoint $m.status & " " & show(m.errors)
     check m.status == sxSat
     if m.status == sxSat:
@@ -176,7 +177,7 @@ suite "S8bc (7): mgetOrPut":
     check d.status == sxUnsat
 
   test "mgetOrPut(...) = v":
-    let r = symexFind(mgAsg, tLabel("mg_asg"))
+    let r = pinFind(mgAsg, tLabel("mg_asg"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(mgAsg(r.witness[0]), "mg_asg")
@@ -186,7 +187,7 @@ suite "S8bc (7): mgetOrPut":
 
   test "inc / dec on an element or a field is no longer dropped":
     # Was sxSat with no errors for `inc_dropped` (the write dropped).
-    let r = symexFind(incDropped, tLabel("inc_ok"))
+    let r = pinFind(incDropped, tLabel("inc_ok"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(incDropped(r.witness[0]), "inc_ok")
@@ -197,20 +198,20 @@ suite "S8bc (7): mgetOrPut":
   test "inc on a ranged element is bounds-checked (RFC-0016 HRV-86, walker 617)":
     # It declined before: the element's range is read now, as the bare
     # variable's was.
-    let r = symexFind(incRanged, tLabel("inc_ranged"))
+    let r = pinFind(incRanged, tLabel("inc_ranged"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     # 0 + k leaves 0 .. 5 for k > 5: native raises OverflowDefect.
     let t = symexFind(incRangedTop, tRaisedExn("OverflowDefect"))
     checkpoint $t.status & " " & show(t.errors)
     check t.status == sxRaised
-    let u = symexFind(incRangedTop, tLabel("inc_ranged"))
+    let u = pinFind(incRangedTop, tLabel("inc_ranged"))
     checkpoint $u.status & " " & show(u.errors)
     check u.status == sxSat
 
   test "inc on an unsigned-range element is the unchecked sum (RFC-0016 HRV-86b, walker 687)":
     # It declined before; native adds with no check and no raise.
-    let r = symexFind(incRangedUnsigned, tLabel("inc_ranged"))
+    let r = pinFind(incRangedUnsigned, tLabel("inc_ranged"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     # The twin: the element reads 1 after the step, never 2.
@@ -219,19 +220,19 @@ suite "S8bc (7): mgetOrPut":
     check u.status == sxUnsat
 
   test "t[k] += v raises KeyError for an absent key":
-    let a = symexFind(augAbsent, tLabel("aug_absent"))
+    let a = pinFind(augAbsent, tLabel("aug_absent"))
     checkpoint $a.status & " " & show(a.errors)
     check a.status == sxSat
     if a.status == sxSat:
       check a.witness[0] != 1
       check reproduces(augAbsent(a.witness[0]), "aug_absent")
-    let p = symexFind(augAbsent, tLabel("aug_present"))
+    let p = pinFind(augAbsent, tLabel("aug_present"))
     checkpoint $p.status & " " & show(p.errors)
     check p.status == sxSat
     if p.status == sxSat: check reproduces(augAbsent(p.witness[0]), "aug_present")
 
   test "an empty @[] argument is a seq of the parameter's element":
-    let r = symexFind(emptyArg, tLabel("empty_arg"))
+    let r = pinFind(emptyArg, tLabel("empty_arg"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(weInternalWalkerFault)

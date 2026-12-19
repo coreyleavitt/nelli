@@ -13,6 +13,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 import ./s8cu_helpers except show
 
 proc show(errs: seq[SymexErrorInfo]): string =
@@ -84,7 +85,7 @@ suite "S8bc (6): Table iteration":
 
 
   test "keys of a string-keyed table, with a break":
-    let r = symexFind(tiStrKey, tLabel("ti_strkey"))
+    let r = pinFind(tiStrKey, tLabel("ti_strkey"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -103,7 +104,7 @@ suite "S8bc (6): Table iteration":
     let d = symexFind(tiOne, tLabel("ti_empty_dead"))
     checkpoint $d.status & " " & show(d.errors)
     check d.status == sxUnsat
-    let r = symexFind(tiOne, tLabel("ti_one"))
+    let r = pinFind(tiOne, tLabel("ti_one"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(feTableIterOrder)
@@ -195,7 +196,7 @@ proc lsLit(a: int) =
 
 suite "S8bc (3): a seq of a tuple or object":
   test "a seq[tuple] parameter":
-    let r = symexFind(lsTup, tLabel("ls_tup"))
+    let r = pinFind(lsTup, tLabel("ls_tup"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(seNestedSeqUnsupported)
@@ -205,19 +206,19 @@ suite "S8bc (3): a seq of a tuple or object":
     check d.status == sxUnsat
 
   test "a seq[object] parameter with a string field":
-    let r = symexFind(lsObj, tLabel("ls_obj"))
+    let r = pinFind(lsObj, tLabel("ls_obj"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(lsObj(r.witness[0]), "ls_obj")
 
   test "a seq[object] field":
-    let r = symexFind(lsField, tLabel("ls_field"))
+    let r = pinFind(lsField, tLabel("ls_field"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(lsField(r.witness[0]), "ls_field")
 
   test "add of a tuple":
-    let r = symexFind(lsAdd, tLabel("ls_add"))
+    let r = pinFind(lsAdd, tLabel("ls_add"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -229,7 +230,7 @@ suite "S8bc (3): a seq of a tuple or object":
     check d.status == sxUnsat
 
   test "an element assignment":
-    let r = symexFind(lsAssign, tLabel("ls_assign"))
+    let r = pinFind(lsAssign, tLabel("ls_assign"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -240,7 +241,7 @@ suite "S8bc (3): a seq of a tuple or object":
     check d.status == sxUnsat
 
   test "a seq literal of tuples, iterated":
-    let r = symexFind(lsLit, tLabel("ls_lit"))
+    let r = pinFind(lsLit, tLabel("ls_lit"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:

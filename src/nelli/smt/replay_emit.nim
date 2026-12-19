@@ -102,6 +102,40 @@ proc entryValueCarriable*(ty: IRType): bool =
     true
   else: false
 
+proc routineGlobalOwnerForceable*(g: NimNode): bool =
+  ## RFC-0016 K9d-gN8. Whether the witness can carry `g`, as far as its
+  ## DECLARING routine goes. A routine's `{.global.}` is defined by the
+  ## backend when it generates its routine's body; a reference from other
+  ## generated code that the backend meets FIRST declares it `extern` and never
+  ## defines it (the symbol's owner is the routine, not the module), so the
+  ## program fails to link. The carried-entry assignment is such a reference,
+  ## so it is preceded by one to the owner (`forceRoutineGlobalOwners`). That
+  ## reference names the owner as a value, which holds for a top-level `proc`
+  ## or `func` only: a nested routine would capture its enclosing frame, a
+  ## method, iterator, template or macro is no value. A global owned by any
+  ## other routine is not carriable (its entry value stays ambient).
+  if not isRoutineGlobal(g): return true
+  let o = owner(g)
+  o.kind == nnkSym and symKind(o) in {nskProc, nskFunc} and
+    owner(o).kind == nnkSym and symKind(owner(o)) == nskModule
+
+proc forceRoutineGlobalOwners*(globals: openArray[NimNode]): NimNode =
+  ## RFC-0016 K9d-gN8. A `discard` of each distinct routine that declares a
+  ## routine-level `{.global.}` among `globals`, emitted BEFORE any code that
+  ## names the global, so the backend generates the owner's body (and with it
+  ## the global's definition) first. See `routineGlobalOwnerForceable`.
+  result = newStmtList()
+  var seen: seq[NimNode]
+  for g in globals:
+    if not isRoutineGlobal(g): continue
+    let o = owner(g)
+    var dup = false
+    for x in seen:
+      if x == o: dup = true
+    if dup: continue
+    seen.add o
+    result.add nnkDiscardStmt.newTree(o)
+
 proc entryGlobals*(fn: NimNode):
     seq[tuple[g: NimNode; p: IRParam; fixed: bool]] =
   ## RFC-0016 PRC-15c. The module-level `var`s of `ref`/`ptr` type `fn` can
@@ -125,6 +159,7 @@ proc entryGlobals*(fn: NimNode):
   for g in calleeOuterSyms(fn):
     let fixed = g.symKind == nskLet and letAllocGlobal(g)
     if not isModuleGlobal(g) or (g.symKind != nskVar and not fixed): continue
+    if not routineGlobalOwnerForceable(g): continue   # K9d-gN8
     if globalIRName(g) in seen: continue
     seen.add globalIRName(g)
     let ty = classifyType(g.getTypeInst).ty
@@ -222,6 +257,10 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
                                  afterBind,
                                  params, globals, fixedEntry)
     var setEntry = newStmtList()
+    block:
+      var gs: seq[NimNode]
+      for e in entry: gs.add e.g
+      setEntry.add forceRoutineGlobalOwners(gs)   # K9d-gN8
     for (g, k, fixed) in entry:
       let pos = newLit(k)
       if fixed:

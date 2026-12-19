@@ -134,7 +134,12 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
         proc (`aliasP`: pointer): pointer =
           `aliases`
           nil
-    extBind = newStmtList(newLetStmt(extId, extTup), entryDecl)
+    # RFC-0016 K9d-gN8: a routine's `{.global.}` is defined where its routine's
+    # body is generated; name the owner first (see `forceRoutineGlobalOwners`).
+    var egNodes: seq[NimNode]
+    for e in egs: egNodes.add e.g
+    extBind = newStmtList(forceRoutineGlobalOwners(egNodes),
+                          newLetStmt(extId, extTup), entryDecl)
   # ADR-0012 D2: a SEPARATE gensym for the per-diagnostic RawWitness
   # binding inside the diagnostics loop. Using a distinct name avoids any
   # shadowing concern with the outer `witId` binding.

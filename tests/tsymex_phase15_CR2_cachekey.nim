@@ -2073,7 +2073,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-13e item 2 (975->976): the value-level `if` join is the concolic follow walk's only; the tail walk follows the witness's arm; key bytes unchanged.
     ## RFC-0016 K9d-gN5a (977->978): a read of the entry value of a module-level `ref`/`ptr` global the witness carries (`entryGlobals`; `IRGlobal.carried`) is not ambient: the replay child sets it, so the hit stays trusted. Verdicts change; the key names a carried global (`!ca`).
     ## RFC-0016 K9d-gN5b (978->979): the carried globals widen to every by-value `var` the witness renders faithfully (`entryValueCarriable`); a read of one is not ambient. Verdicts change; the key names a carried global (`!ca`).
-    check symexWalkerVersion == "979"
+    ## RFC-0016 K9d-gN8 (979->981): a routine's `{.global.}` is carried only when its owner is a top-level proc/func; a nested owner's stays ambient. Verdicts and key bytes change for those.
+    check symexWalkerVersion == "981"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

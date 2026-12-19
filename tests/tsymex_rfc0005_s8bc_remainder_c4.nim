@@ -147,8 +147,9 @@ suite "S8bc (3): a seq of a tuple or object":
 
 
   test "an element holding a seq":
-    let r = pinFind(lsNest, tLabel("ls_nest"))
+    let r = symexFind(lsNest, tLabel("ls_nest"))
     checkpoint $r.status & " " & show(r.errors)
+    # k9d-witness: pinFind cannot instantiate showArg (s8cu_helpers) for an object with a seq field; replayed by reproduces/replays
     check r.status == sxSat
     if r.status == sxSat: replays(lsNest(r.witness[0]), "ls_nest")
 
@@ -220,14 +221,16 @@ suite "S8bc (3): a seq of a tuple or object":
 
 suite "S8bc (3): a recursive value object, to a bounded depth":
   test "a child's field":
-    let r = pinFind(rtOne, tLabel("rt_one"))
+    let r = symexFind(rtOne, tLabel("rt_one"))
     checkpoint $r.status & " " & show(r.errors)
+    # k9d-witness: pinFind cannot instantiate showArg (s8cu_helpers) for an object with a seq field; replayed by reproduces/replays
     check r.status == sxSat
     if r.status == sxSat: replays(rtOne(r.witness[0]), "rt_one")
 
   test "a grandchild's field":
-    let r = pinFind(rtTwo, tLabel("rt_two"))
+    let r = symexFind(rtTwo, tLabel("rt_two"))
     checkpoint $r.status & " " & show(r.errors)
+    # k9d-witness: pinFind cannot instantiate showArg (s8cu_helpers) for an object with a seq field; replayed by reproduces/replays
     check r.status == sxSat
     if r.status == sxSat: replays(rtTwo(r.witness[0]), "rt_two")
 
@@ -239,8 +242,9 @@ suite "S8bc (3): a recursive value object, to a bounded depth":
     check not r.errors.hasKind(weInternalWalkerFault)
 
   test "a tree built in the body":
-    let r = pinFind(rtBuild, tLabel("rt_build"))
+    let r = symexFind(rtBuild, tLabel("rt_build"))
     checkpoint $r.status & " " & show(r.errors)
+    # k9d-witness: pinFind cannot instantiate showArg (s8cu_helpers) for an object with a seq field; replayed by reproduces/replays
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0] == 5
@@ -250,8 +254,9 @@ suite "S8bc (3): a recursive value object, to a bounded depth":
     check d.status == sxUnsat
 
   test "a value stored one level deeper than its depth declines":
-    let r = pinFind(rtSelf, tLabel("rt_self"))
+    let r = symexFind(rtSelf, tLabel("rt_self"))
     checkpoint $r.status & " " & show(r.errors)
+    # k9d-witness: pinFind cannot instantiate showArg (s8cu_helpers) for an object with a seq field; replayed by reproduces/replays
     check r.status in {sxSat, sxUnknown}
     check not r.errors.hasKind(weInternalWalkerFault)
     if r.status == sxSat:

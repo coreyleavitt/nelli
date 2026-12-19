@@ -28,6 +28,7 @@
 import std/[unittest, math, strutils, tables]
 import s8ct_platform   ## RFC-0005 S8ct
 import nelli/symex
+from ./s8cu_helpers import pinFind
 import nelli/smt/types
 import nelli/smt/canonicalize
 
@@ -193,7 +194,7 @@ template pinParamStore(sut: untyped; label: string) =
   ## `sxSat`, where Nim reaches the label (the oracle above). The pin read
   ## `sxUnknown` only because the oracle left each global at 7, so the store
   ## the replay made changed nothing; the oracle now puts them back.
-  let r = symexFind(sut, tLabel(label))
+  let r = pinFind(sut, tLabel(label))
   checkpoint $r.status & " " & show(r.errors)
   check r.errors.hasKind(feGlobalHavoc)
   # RFC-0005 S8ct: a re-executed replay may name why it cannot run.

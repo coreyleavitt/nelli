@@ -205,6 +205,7 @@ suite "introduction invariant: feTableIterOrder":
     checkpoint $a.status & " " & show(a.errors)
     checkpoint $b.status & " " & show(b.errors)
     let (yes, no) = if real == 1: (a, b) else: (b, a)
+    # k9d-witness: yes aliases a or b, both bound from pinFind above (the census cannot follow the tuple)
     check yes.status == sxSat
     check yes.soundness.replay == rsConfirmed
     check no.status == sxUnknown

@@ -107,7 +107,7 @@ suite "RFC-0016 K2c: the pointer and view kinds":
 
   test "a ptr to an UncheckedArray is still a modelled ptr (the demotion is for a value)":
     let r = symexFind(pptruc, tLabel("hit"), pinSettingsConst)
-    # k9d-witness: pinFind has no generated domain for ptr UncheckedArray[int], and a raw address to unchecked storage has no meaningful explicit domain to pin with
+    # k9d-witness: the walker's witness for a ptr UncheckedArray[int] parameter is typed ptr int, and the native replay passes a witness back to the proc uncast, so it does not compile; the program itself is replayable (follow-up K9d-ucw: a representation-preserving cast in the replay)
     check r.status == sxSat
     check r.trusted
 

@@ -52,7 +52,7 @@ suite "W3-z P2: closure iterator check scope, boundChecks off":
     check native(sutIterNoRaise(7)) == "ran"
 
   test "a pushed boundChecks iterator raises IndexDefect":
-    let r = symexFind(sutIter, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(sutIter, tLabel("hit"), pinSettingsConst)
     checkpoint show(r.errors) & " " & $r.soundness
     check r.status == sxSat
     check r.trusted
@@ -63,6 +63,6 @@ suite "W3-z P2: closure iterator check scope, boundChecks off":
     check r.status != sxSat
 
   test "the for-body keeps the caller's unchecked index: no IndexDefect hit":
-    let r = symexFind(sutBody, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(sutBody, tLabel("hit"), pinSettingsConst)
     checkpoint show(r.errors) & " " & $r.soundness
     check not (r.status == sxSat and r.trusted)

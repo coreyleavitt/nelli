@@ -183,7 +183,7 @@ proc sutMixedWide(a: float32, b: float64) =
 
 suite "W1-e operand widening":
   test "float32 widened as a binary operand is exact and not declined":
-    let r = symexFind(sutMixedCmp, tLabel("same"))
+    let r = pinFind(sutMixedCmp, tLabel("same"))
     check r.status == sxSat
 
 

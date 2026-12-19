@@ -21,6 +21,7 @@
 import std/[unittest, strutils, tables]
 import nelli/symex
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   for e in errs:
@@ -282,7 +283,7 @@ hsut(sH6, rH6)
 template exitVerdict(fn: typed) =
   block:
     check "ok" in hits(fn(1))
-    let ok = symexFind(fn, tLabel("ok"))
+    let ok = pinFind(fn, tLabel("ok"))
     checkpoint "ok " & $ok.status & "\n" & show(ok.errors)
     check ok.status == sxSat
     let bad = symexFind(fn, tLabel("bad"))

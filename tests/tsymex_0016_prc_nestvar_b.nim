@@ -201,6 +201,7 @@ suite "PRC-NESTVAR-b: writes of a nested case object":
     # through a member that is not live: undefined.
     when defined(cpp):
       pinDecline(uncheckedJ, objCell, ubInactiveVariantField)
+      # k9d-witness: tUndefined target: an inactive-variant-member read is undefined behaviour, which pinFind does not judge and no native run can observe
       check symexFind(uncheckedJ, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
     else:
       check pinFind(uncheckedJ, tLabel("hit")).status == sxSat
@@ -216,6 +217,7 @@ suite "PRC-NESTVAR-b: writes of a nested case object":
     # member that is not live: undefined.
     when defined(cpp):
       pinDecline(uncheckedK, objCell, ubInactiveVariantField)
+      # k9d-witness: tUndefined target: an inactive-variant-member read is undefined behaviour, which pinFind does not judge and no native run can observe
       check symexFind(uncheckedK, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
     else:
       pinDecline(uncheckedK, objCell, feGlobalHavoc)

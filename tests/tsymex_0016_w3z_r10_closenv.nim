@@ -63,6 +63,7 @@ suite "W3-z R10: a start-value closure with an environment (fork)":
     if hostAdmission().isNone:
       var named = false
       when replayForks:
+        # k9d-witness: the witness is an untrusted tail-unverified claim (ubTailUnverified) over a captured ptr env: no native run confirms it, the engine's own replay does
         check r.status == sxSat
         check UbKind(ubTailUnverified) in r.soundness.undefinedKinds
         for e in r.errors:

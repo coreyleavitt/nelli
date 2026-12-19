@@ -132,8 +132,8 @@ suite "W-52 symbolic low(T) div -1":
     check r2.errors.named(ubSignedOverflow)
 
   test "checks off, 16 and 8 bits: C computes in int, the wrap is defined":
-    let r16 = symexFind(sDivU16, tLabel("hit"), noChecks)
-    let r8 = symexFind(sDivU8, tLabel("hit"), noChecks)
+    let r16 = pinFind(sDivU16, tLabel("hit"), noChecks)
+    let r8 = pinFind(sDivU8, tLabel("hit"), noChecks)
     check r16.status == sxSat and r16.trusted
     check r8.status == sxSat and r8.trusted
     discard pinExactOn(sDivU16, r16,

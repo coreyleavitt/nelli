@@ -208,8 +208,10 @@ suite "PRC-NESTVAR-e: the image of a nested case layout, writes and discriminato
       # member that is not live (it was a fresh `b`, `bB` sat, before):
       # undefined, never a verdict on its value.
       pinDecline(bB, objCell, ubInactiveVariantField)
+      # k9d-witness: tUndefined target: an inactive-variant-member read is undefined behaviour, which pinFind does not judge and no native run can observe
       check symexFind(bB, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
       pinDecline(bBNot, objCell, ubInactiveVariantField)
+      # k9d-witness: tUndefined target: an inactive-variant-member read is undefined behaviour, which pinFind does not judge and no native run can observe
       check symexFind(bBNot, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
     else:
       check pinFind(bA, tLabel("hit")).status == sxSat

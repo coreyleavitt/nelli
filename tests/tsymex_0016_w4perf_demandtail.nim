@@ -91,6 +91,7 @@ suite "RFC-0016 W4 perf: a candidate's tail is walked when a replay confirms it"
   test "one candidate confirmed: its tail alone is walked, and its kinds stand":
     # Red at dda778a7: two walks, the refuted candidate's too.
     let tails = tailWalks(oneConfirmed, "confirmed", r)
+    # k9d-witness: r is bound by tailWalks, whose pinFind replays the verdict natively (the census cannot see through the template)
     check r.status == sxSat
     check r.soundness.replay == rsConfirmed
     check r.witness[1] == 7

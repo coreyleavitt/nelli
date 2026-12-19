@@ -49,6 +49,7 @@ suite "WA-B M2: a real noinit witness":
       scrub()
       let r = symexFind(ueNoinit, tLabel("ue"))
       checkpoint $r.status & " " & $r.soundness
+      # k9d-witness: the witness reads an uninitialised {.noinit.} slot, which is undefined behaviour and, as the test name says, not host-runnable
       check r.status == sxSat
       check r.soundness.witnessUndefined == ubOrdinals({UbKind(ubIndeterminateRead)})
       check r.soundness.undefinedKinds == {UbKind(ubIndeterminateRead)}

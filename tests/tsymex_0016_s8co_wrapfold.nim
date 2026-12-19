@@ -125,6 +125,7 @@ suite "S8co item 4c: a literal group with a wrapper's bytes on the JIT":
       check pinFind(wrapSym, tLabel("co_wrap")).status == sxSat
       check pinFind(wrapSymNo, tLabel("co_wrap_no")).status == sxUnsat
     else:
+      # k9d-witness: the interpreter (non-JIT pcre) native fold count differs from the 8.37 JIT wrapper fold the walker models, so no native run of this branch reproduces it (see the comment above)
       check symexFind(wrapSym, tLabel("co_wrap")).status == sxSat
       check symexFind(wrapSymNo, tLabel("co_wrap_no")).status == sxUnsat
     check pinFind(exactSym, tLabel("co_wrapx")).status == sxSat

@@ -184,7 +184,7 @@ suite "W3-z P3b: iterators the walker claims itself never reach the axis":
   # not move them. Guarded here: exact, no `feUnadmitted`.
   template ownArm(fn: untyped) =
     test astToStr(fn):
-      let r = symexFind(fn, tLabel("hit"), pinSettingsConst)
+      let r = pinFind(fn, tLabel("hit"), pinSettingsConst)
       checkpoint show(r.errors)
       check r.status == sxSat and r.trusted
       for e in r.errors: check e.kind != feUnadmitted

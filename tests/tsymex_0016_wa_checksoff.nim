@@ -107,13 +107,13 @@ suite "WA-A checks-off build":
     check native(sutClosureWhile(3)) == "hit"
 
   test "S1: a closure-iterator loop is walked, its label is sat":
-    let r = symexFind(sutClosureLoop, tLabel("hit"))
+    let r = pinFind(sutClosureLoop, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxSat
     check r.trusted
 
   test "S1: a while-driven closure iterator loop is walked":
-    let r = symexFind(sutClosureWhile, tLabel("hit"))
+    let r = pinFind(sutClosureWhile, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxSat
     check r.trusted
@@ -131,7 +131,7 @@ suite "WA-A checks-off build":
     pinDecline(sutPlusEqRange, declKey, feUnsupportedOp)
 
   test "S2: an in-range step is exact":
-    let r = symexFind(sutIncInRange, tLabel("hit"))
+    let r = pinFind(sutIncInRange, tLabel("hit"))
     check r.status == sxSat
     check r.trusted
 

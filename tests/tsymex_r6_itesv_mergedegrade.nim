@@ -256,7 +256,14 @@ suite "symex iteSV mergedegrade -- svSeq genuine (non-placeholder) merge, walker
       check "seqmerge_sibling_second_hit" in symexCaptureEnd()
 
 suite "symex iteSV mergedegrade -- tyOf plain-field threading for merge-degraded variants, walker v115":
-  test "array[2, Variant] param symbolic-index merge, then a plain-field read -- classified decline, never the parser-blame raise":
+  test "array[2, Variant] param symbolic-index merge, then a plain-field read -- exact (INT-06d), never the parser-blame raise":
+    ## RFC-0016 INT-06d (walker 752, afdbf2cb): `iteSV` merges two variants of
+    ## one shape as the `ite` of the discriminator, every plain field and
+    ## every arm's fields, so the merged element's plain `label` is the
+    ## selected element's own. This was a classified `feUnsupportedOp`
+    ## decline ("iteSV ... variant"); the decline is closed, and the hit is
+    ## exact: the witness indexes a real element whose `label` is 99, the
+    ## verdict is trusted, and the native run reaches the label.
     type
       Mv2Kind = enum mv2A, mv2B
       Mv2Shape = object
@@ -269,16 +276,91 @@ suite "symex iteSV mergedegrade -- tyOf plain-field threading for merge-degraded
         let v = arr[i]
         if v.label == 99:
           symexTarget("item2_variant_plain_read_hit")
-    let r = symexFind(probeVariantMergeThenPlainRead, tLabel("item2_variant_plain_read_hit"))
-    check r.status == sxUnknown
+    let r = pinFind(probeVariantMergeThenPlainRead, tLabel("item2_variant_plain_read_hit"))
+    check r.status == sxSat
+    check r.trusted
     for e in r.errors:
       check "A-normalised" notin e.msg
       check e.kind != weInternalWalkerFault
-    var sawClassified = false
-    for e in r.errors:
-      if e.kind == feUnsupportedOp and "iteSV" in e.msg and "variant" in e.msg:
-        sawClassified = true
-    check sawClassified
+      check not (e.kind == feUnsupportedOp and "iteSV" in e.msg)
+    if r.status == sxSat:
+      check r.witness[1] in 0 .. 1
+      if r.witness[1] in 0 .. 1:
+        check r.witness[0][r.witness[1]].label == 99
+      symexCaptureBegin()
+      probeVariantMergeThenPlainRead(r.witness[0], r.witness[1])
+      check "item2_variant_plain_read_hit" in symexCaptureEnd()
+
+  test "array[2, Variant] param symbolic-index merge -- the selected element is read, never its sibling (K9d-int3)":
+    ## The test above admits a witness whose two elements both carry label
+    ## 99, which cannot tell the selected element from the wrong one. Here the
+    ## target needs the element at `i` to be 99 AND the element at `1 - i` not
+    ## to be, so a walker that read the wrong element (or the last, or the
+    ## first) could not produce a replaying witness.
+    type
+      Mv3Kind = enum mv3A, mv3B
+      Mv3Shape = object
+        label: int
+        case kind: Mv3Kind
+        of mv3A: aval: int
+        of mv3B: bval: int
+    proc probeVariantSelectsOwn(arr: array[2, Mv3Shape], i: int) =
+      if i >= 0 and i < 2:
+        let v = arr[i]
+        if v.label == 99 and arr[1 - i].label != 99:
+          symexTarget("item2_variant_selects_own_hit")
+    let r = pinFind(probeVariantSelectsOwn, tLabel("item2_variant_selects_own_hit"))
+    check r.status == sxSat
+    check r.trusted
+    if r.status == sxSat:
+      check r.witness[1] in 0 .. 1
+      if r.witness[1] in 0 .. 1:
+        let i = r.witness[1]
+        check r.witness[0][i].label == 99
+        check r.witness[0][1 - i].label != 99
+      symexCaptureBegin()
+      probeVariantSelectsOwn(r.witness[0], r.witness[1])
+      check "item2_variant_selects_own_hit" in symexCaptureEnd()
+
+  test "array[2, Variant] literal, symbolic index -- each element is read only at its own index (K9d-int3)":
+    ## Two elements that differ in label, kind and arm. Index 1 alone reaches
+    ## the second element's label, index 0 alone the first's, and no index
+    ## reaches a label neither element has.
+    type
+      Mv4Kind = enum mv4A, mv4B
+      Mv4Shape = object
+        label: int
+        case kind: Mv4Kind
+        of mv4A: aval: int
+        of mv4B: bval: int
+    proc probeSecond(i: int) =
+      let arr = [Mv4Shape(label: 1, kind: mv4A, aval: 5),
+                 Mv4Shape(label: 99, kind: mv4B, bval: 7)]
+      if i >= 0 and i < 2:
+        if arr[i].label == 99:
+          symexTarget("item2_variant_literal_second_hit")
+    proc probeFirst(i: int) =
+      let arr = [Mv4Shape(label: 1, kind: mv4A, aval: 5),
+                 Mv4Shape(label: 99, kind: mv4B, bval: 7)]
+      if i >= 0 and i < 2:
+        if arr[i].label == 1:
+          symexTarget("item2_variant_literal_first_hit")
+    proc probeNeither(i: int) =
+      let arr = [Mv4Shape(label: 1, kind: mv4A, aval: 5),
+                 Mv4Shape(label: 99, kind: mv4B, bval: 7)]
+      if i >= 0 and i < 2:
+        if arr[i].label == 50:
+          symexTarget("item2_variant_literal_neither_hit")
+    let rs = pinFind(probeSecond, tLabel("item2_variant_literal_second_hit"))
+    check rs.status == sxSat
+    check rs.trusted
+    if rs.status == sxSat: check rs.witness[0] == 1
+    let rf = pinFind(probeFirst, tLabel("item2_variant_literal_first_hit"))
+    check rf.status == sxSat
+    check rf.trusted
+    if rf.status == sxSat: check rf.witness[0] == 0
+    let rn = pinFind(probeNeither, tLabel("item2_variant_literal_neither_hit"))
+    check rn.status == sxUnsat
 
 suite "symex iteSV mergedegrade -- walker version pin":
   test "walker version floor >= 115 (item 1 re-opened + item 2: iteSV/tyOf merge-degrade fixes)":

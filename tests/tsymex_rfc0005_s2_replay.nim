@@ -110,6 +110,11 @@ proc ptrSeqSut(p: ptr seq[int]) =
   if p[].len == 3:
     symexTarget("ptrSeqHit")
 
+proc ptrRefSut(p: ptr ref int) =
+  tick()
+  if p[] != nil and p[][] == 3:
+    symexTarget("ptrRefHit")
+
 proc raiser(x: int) =
   tick()
   if x == 7:
@@ -234,13 +239,25 @@ suite "RFC-0005 S2 -- replayWitness":
     # A re-executed child cannot be handed a `ptr` witness; nothing runs.
     check runsSince() == (if replayReexecs: 0 else: 1)
 
-  test "witness fidelity: an unexecutable ptr witness is never run":
-    ## `ptr seq[int]` does not render through `resolveRef`: running its
-    ## placeholder would SIGSEGV. Declined at macro time, so even a reaching,
-    ## valid input is not run.
+  test "witness fidelity: a ptr seq witness is a real cell and runs":
+    ## RFC-0016 K9d-wit1: a `ptr` to a container renders through `resolveRef`
+    ## (`alloc0` holds the empty one, `readCellField` fills it from the
+    ## model's heap), so `ptr seq[int]` is a real cell. It was the
+    ## unexecutable example below until K9d-wit1.
     var seqVal = @[1, 2, 3]
     runsAtStart = replayExecutions()
-    check replayWitness(ptrSeqSut, (addr seqVal,), tLabel("ptrSeqHit"), {}).outcome ==
+    check replayedOrNotMarshallable(replayWitness(ptrSeqSut, (addr seqVal,), tLabel("ptrSeqHit"), {}), roConfirmed)
+    # A re-executed child cannot be handed a `ptr` witness; nothing runs.
+    check runsSince() == (if replayReexecs: 0 else: 1)
+
+  test "witness fidelity: an unexecutable ptr witness is never run":
+    ## `ptr ref int` (a `ptr` to a `ref`) is outside `resolvesByRef`'s
+    ## accepted pointees: running its placeholder would SIGSEGV. Declined at
+    ## macro time, so even a reaching, valid input is not run.
+    var inner = new int
+    inner[] = 3
+    runsAtStart = replayExecutions()
+    check replayWitness(ptrRefSut, (addr inner,), tLabel("ptrRefHit"), {}).outcome ==
           roInconclusive
     check runsSince() == 0
 

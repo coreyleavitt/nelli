@@ -131,7 +131,7 @@ proc routineGlobalOwnerForceable*(g: NimNode): bool =
   ## other routine is not carriable (its entry value stays ambient).
   if not isRoutineGlobal(g): return true
   let o = owner(g)
-  o.kind == nnkSym and symKind(o) in {nskProc, nskFunc} and
+  o.kind == nnkSym and resolveRoutineImpl(o) != nil and
     owner(o).kind == nnkSym and symKind(owner(o)) == nskModule
 
 proc forceRoutineGlobalOwners*(globals: openArray[NimNode]): NimNode =

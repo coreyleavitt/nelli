@@ -17994,9 +17994,14 @@ proc fillCell[T: ref | ptr](c: RefWitness; cell, leaves: string; x: var T) =
     # RFC-0016 INT-88: one allocation per address, sized for the largest
     # pointee any position holding it has (`cellAlloc`).
     when x[] is UncheckedArray:
-      # RFC-0016 K9d-wit1: no size; a zeroed buffer the model holds nothing
-      # of (a path that read it declined), so any address of it is faithful.
-      x = cast[T](cellAlloc(c, cell, 64 * sizeof(x[][0])))
+      # RFC-0016 K9d-wit1: the walker has no element model of an
+      # `UncheckedArray` (`x[i]` on it degrades the run to `sxUnknown`, and
+      # so does a write or a hand-off), so no trusted path reads or writes
+      # the buffer: only its address is claimed (`x != nil`, identity). The
+      # smallest allocation that makes that pointer valid is one zeroed
+      # element; any larger size would be a number with no source in the
+      # model. Were a path ever to touch it, the replay would decide trust.
+      x = cast[T](cellAlloc(c, cell, sizeof(x[][0])))
     else:
       x = cast[T](cellAlloc(c, cell, sizeof(x[])))
     ptrAimRecord(cell, cast[pointer](x))

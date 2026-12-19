@@ -210,15 +210,34 @@ proc emitRefElemsReader(elemTy: NimNode; path: string; witId, n,
 proc refPointeeOf*(ty: IRType): IRType =
   if ty.kind == itRef: ty.refPointeeTy else: ty.ptrPointeeTy
 
+const uncheckedArrayPrefix = "__unsupported:UncheckedArray["
+
+proc uncheckedArraySpelling(pointee: IRType): string =
+  ## The bracket-balanced `UncheckedArray[T]` at the head of the placeholder's
+  ## name, or "" when `pointee` is not one. `classifyType`'s catch-all appends
+  ## `" [" & decline & "]"` to the name, so the spelling is the balanced
+  ## prefix, never the whole name.
+  if pointee == nil or pointee.kind != itUninterp: return ""
+  let n = pointee.uninterpName
+  if not n.startsWith(uncheckedArrayPrefix): return ""
+  var depth = 0
+  for i in len("__unsupported:UncheckedArray") ..< n.len:
+    case n[i]
+    of '[': inc depth
+    of ']':
+      dec depth
+      if depth == 0:
+        return n.substr(len("__unsupported:"), i)
+    else: discard
+  ""
+
 proc uncheckedArrayPointee*(pointee: IRType): bool =
   ## RFC-0016 K9d-wit1. `pointee` is an `UncheckedArray[T]` (the walker
   ## declines it as an unsupported placeholder spelled by its type).
-  pointee != nil and pointee.kind == itUninterp and
-    pointee.uninterpName.startsWith("__unsupported:UncheckedArray[") and
-    pointee.uninterpName.endsWith("]")
+  uncheckedArraySpelling(pointee).len > 0
 
 proc uncheckedArrayTypeNode(pointee: IRType): NimNode =
-  parseExpr(pointee.uninterpName.substr(len("__unsupported:")))
+  parseExpr(uncheckedArraySpelling(pointee))
 
 proc resolvesByRef*(ty: IRType): bool =
   ## RFC-0005 S8h. Whether the `ref`/`ptr` position `ty` renders through
@@ -235,8 +254,9 @@ proc resolvesByRef*(ty: IRType): bool =
   # `ptr array`, a `Table`, a `HashSet`, a `distinct`): `alloc0` holds the
   # empty one and `readCellField` fills it from the model's heap exactly as
   # it does the same container held by a `ref`. A `ptr UncheckedArray[T]`
-  # is a zeroed buffer (`uncheckedArrayPointee`): the model holds no content
-  # for it, so a path that read it declined and only its address is claimed.
+  # is a one-element zeroed buffer (`uncheckedArrayPointee`): the walker
+  # models no element of it (an access degrades the run to `sxUnknown`), so
+  # only its address is ever claimed.
   ty.kind == itRef or uncheckedArrayPointee(pointee) or
     pointee.kind in {itTuple, itVariant, itMultiVariant, itInt, itBool,
                      itFloat32, itFloat64, itString, itSeq, itArray,

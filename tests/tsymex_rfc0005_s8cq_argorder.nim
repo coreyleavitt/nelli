@@ -20,6 +20,7 @@
 ## `main` names what that tree answered, for the record of what moved). Every
 ## native column was also run on c and cpp, the same on both.
 import std/[unittest, strutils, sets]
+from ./s8cu_helpers import pinFind
 import nelli
 import nelli/symex
 import nelli/smt/canonicalize
@@ -39,7 +40,7 @@ template pin(fn: typed; lbl: static string; nativeHit: bool;
              want, main: SymexStatusKind; declines: bool) =
   ## Nim's answer, then the walk's: neither may contradict the other.
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     var parts: seq[string]
     var order = false
     for e in r.errors:

@@ -413,10 +413,10 @@ proc sRemTwo(t0: Table[string, int]) =
 when s8cnViewsPart == 0:
   suite "S8cn (3): the callee's table write at a non-literal key":
     test "the view reads the write at its own key, and only there":
-      let r = symexFind(sOther, tLabel("nl_same_live"))
+      let r = pinFind(sOther, tLabel("nl_same_live"))
       checkpoint show(r.errors)
       check r.status == sxSat
-      let o = symexFind(sOther, tLabel("nl_other_live"))
+      let o = pinFind(sOther, tLabel("nl_other_live"))
       checkpoint show(o.errors)
       check o.status == sxSat
       # Moved at walker 810 (RFC-0016 PRC-05m): a new key `j` may rehash a
@@ -464,8 +464,8 @@ when s8cnViewsPart == 1:
       decided(sRemAbsent, "ra_live", sxSat)
       decided(sRemAbsent, "ra_dead", sxUnsat)
     test "a symbolic key: either":
-      check symexFind(sRemSym, tLabel("rs_absent_live")).status == sxSat
-      check symexFind(sRemSym, tLabel("rs_own_live")).status == sxSat
+      check pinFind(sRemSym, tLabel("rs_absent_live")).status == sxSat
+      check pinFind(sRemSym, tLabel("rs_own_live")).status == sxSat
       check symexFind(sRemSym, tLabel("rs_absent_dead")).status == sxUnsat
       check symexFind(sRemSym, tLabel("rs_own_dead")).status == sxUnsat
       check "rs_absent_live" in hits(sRemSym({"a": 5}.toTable, "q"))
@@ -482,8 +482,8 @@ when s8cnViewsPart == 1:
 when s8cnViewsPart == 2:
   suite "S8cn (4): a key removed under a live view":
     test "the callee removes a symbolic key":
-      check symexFind(sRemCalleeSym, tLabel("rj_absent_live")).status == sxSat
-      check symexFind(sRemCalleeSym, tLabel("rj_own_live")).status == sxSat
+      check pinFind(sRemCalleeSym, tLabel("rj_absent_live")).status == sxSat
+      check pinFind(sRemCalleeSym, tLabel("rj_own_live")).status == sxSat
       check symexFind(sRemCalleeSym, tLabel("rj_absent_dead")).status == sxUnsat
       check symexFind(sRemCalleeSym, tLabel("rj_own_dead")).status == sxUnsat
 
@@ -533,13 +533,13 @@ when s8cnViewsPart == 2:
 when s8cnViewsPart == 3:
   suite "S8cn (3): the callee's table write at a non-literal key":
     test "writes both ways":
-      check symexFind(sOther2, tLabel("nl2_same_live")).status == sxSat
+      check pinFind(sOther2, tLabel("nl2_same_live")).status == sxSat
       # A new key, and the view written past it. Moved at walker 810
       # (RFC-0016 PRC-05m): the parameter's slot count is a solver term, so
       # the add that does not rehash (the witness has 64 slots) is followed
       # and the write through `v` stays in the slot.
       block:
-        let r = symexFind(sOther2, tLabel("nl2_other_live"))
+        let r = pinFind(sOther2, tLabel("nl2_other_live"))
         checkpoint $r.status & "\n" & show(r.errors)
         check r.status == sxSat
         if r.status == sxSat:
@@ -608,7 +608,7 @@ when s8cnViewsPart == 5:
       let log = getTempDir() / ("s8cn_rc_live_units_" & $getCurrentProcessId() & ".log")
       removeFile(log)
       putEnv(walkUnitsLogEnv, log)
-      let r = try: symexFind(sRemCallee, tLabel("rc_live"))
+      let r = try: pinFind(sRemCallee, tLabel("rc_live"))
               finally: delEnv(walkUnitsLogEnv)
       checkpoint $r.status & "\n" & show(r.errors)
       check r.status == sxSat

@@ -18,6 +18,7 @@ import nelli/choice
 import nelli/int128
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -239,13 +240,13 @@ suite "S8n (3) a callee reading result before writing it reads zero":
     check "s8n_rrc_ten" in hits
 
   test "result += reads zero (was feGlobalReadUnmodelled)":
-    let r = symexFind(resultRead, tLabel("s8n_rr_sum"))
+    let r = pinFind(resultRead, tLabel("s8n_rr_sum"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0] == 5
       check reproduces(resultRead(r.witness[0]), "s8n_rr_sum")
-    let b = symexFind(resultRead, tLabel("s8n_rr_base"))
+    let b = pinFind(resultRead, tLabel("s8n_rr_base"))
     checkpoint($b.status & " " & show(b.errors))
     check b.status == sxSat
     let d = symexFind(resultRead, tLabel("s8n_rr_dead"))
@@ -253,7 +254,7 @@ suite "S8n (3) a callee reading result before writing it reads zero":
     check d.status == sxUnsat
 
   test "a bool result read before any write is false":
-    let r = symexFind(resultReadBool, tLabel("s8n_rrb_true"))
+    let r = pinFind(resultReadBool, tLabel("s8n_rrb_true"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -263,7 +264,7 @@ suite "S8n (3) a callee reading result before writing it reads zero":
     check d.status == sxUnsat
 
   test "a closure reading result before writing it":
-    let r = symexFind(resultReadClosure, tLabel("s8n_rrc_ten"))
+    let r = pinFind(resultReadClosure, tLabel("s8n_rrc_ten"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -316,12 +317,12 @@ suite "S8n (4) a closure returning a variant":
     check "s8n_closvar_zero" in hits
 
   test "the variant result reaches the caller (was seUnsupportedCompoundSortLeaf)":
-    let r = symexFind(closVariant, tLabel("s8n_closvar_b"))
+    let r = pinFind(closVariant, tLabel("s8n_closvar_b"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0] == 7
-    let a = symexFind(closVariant, tLabel("s8n_closvar_a"))
+    let a = pinFind(closVariant, tLabel("s8n_closvar_a"))
     checkpoint($a.status & " " & show(a.errors))
     check a.status == sxSat
     if a.status == sxSat:
@@ -331,7 +332,7 @@ suite "S8n (4) a closure returning a variant":
     check d.status == sxUnsat
 
   test "a bare return yields the variant's zero value (was feUnsupportedOpHavoc)":
-    let r = symexFind(closVariantZero, tLabel("s8n_closvar_zero"))
+    let r = pinFind(closVariantZero, tLabel("s8n_closvar_zero"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     let d = symexFind(closVariantZero, tLabel("s8n_closvar_zero_dead"))

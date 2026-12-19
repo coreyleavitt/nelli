@@ -26,6 +26,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 import nelli/smt/runtime
 
 proc show(errs: seq[SymexErrorInfo]): string =
@@ -241,7 +242,7 @@ suite "S8m (1) break and continue through finally; labelled blocks":
       check l notin hits
 
   test "continue in a for loop runs the finally (was a false sxUnsat)":
-    let r = symexFind(contFor, tLabel("s8m_contfor"), loopK)
+    let r = pinFind(contFor, tLabel("s8m_contfor"), loopK)
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -249,24 +250,24 @@ suite "S8m (1) break and continue through finally; labelled blocks":
       check reproduces(contFor(r.witness[0]), "s8m_contfor")
 
   test "continue in a for loop advances the loop":
-    let r = symexFind(contForPlain, tLabel("s8m_contfor_plain"), loopK)
+    let r = pinFind(contForPlain, tLabel("s8m_contfor_plain"), loopK)
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0] == 1
-    let s = symexFind(contSeq, tLabel("s8m_contseq"), loopK)
+    let s = pinFind(contSeq, tLabel("s8m_contseq"), loopK)
     checkpoint($s.status & " " & show(s.errors))
     check s.status == sxSat
     if s.status == sxSat:
       check reproduces(contSeq(s.witness[0], s.witness[1]), "s8m_contseq")
 
   test "break out of a while runs the finally":
-    let r = symexFind(brkWhile, tLabel("s8m_brkwhile"), loopK)
+    let r = pinFind(brkWhile, tLabel("s8m_brkwhile"), loopK)
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0] == 4
-    let a = symexFind(brkWhileAfter, tLabel("s8m_brkwhile_after"), loopK)
+    let a = pinFind(brkWhileAfter, tLabel("s8m_brkwhile_after"), loopK)
     checkpoint($a.status & " " & show(a.errors))
     check a.status == sxSat
     let d = symexFind(brkWhileAfter, tLabel("s8m_brkwhile_dead"), loopK)
@@ -274,7 +275,7 @@ suite "S8m (1) break and continue through finally; labelled blocks":
     check deadModuloUnroll(d)
 
   test "nested finallys run innermost first on a continue":
-    let r = symexFind(nestedCont, tLabel("s8m_nested_cont"), loopK)
+    let r = pinFind(nestedCont, tLabel("s8m_nested_cont"), loopK)
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -284,7 +285,7 @@ suite "S8m (1) break and continue through finally; labelled blocks":
     check deadModuloUnroll(d)
 
   test "a labelled break leaves its block through the finally":
-    let r = symexFind(blkBreak, tLabel("s8m_blkbreak"), loopK)
+    let r = pinFind(blkBreak, tLabel("s8m_blkbreak"), loopK)
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -294,7 +295,7 @@ suite "S8m (1) break and continue through finally; labelled blocks":
     check d.status == sxUnsat
 
   test "a break of an inner block leaves only the block":
-    let r = symexFind(blkInner, tLabel("s8m_blkinner"), loopK)
+    let r = pinFind(blkInner, tLabel("s8m_blkinner"), loopK)
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -304,7 +305,7 @@ suite "S8m (1) break and continue through finally; labelled blocks":
     let d = symexFind(lblOuter, tLabel("s8m_lblouter_dead"), loopK)
     checkpoint($d.status & " " & show(d.errors))
     check deadModuloUnroll(d)
-    let r = symexFind(lblOuter, tLabel("s8m_lblouter"), loopK)
+    let r = pinFind(lblOuter, tLabel("s8m_lblouter"), loopK)
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:

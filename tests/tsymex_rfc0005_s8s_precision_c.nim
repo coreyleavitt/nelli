@@ -27,6 +27,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -65,7 +66,7 @@ proc callVE(x: int) =
 
 suite "S8s (2) a multi-variant whose ordinal 0 is in an else arm":
   test "a single-case variant with ordinal 0 in its else arm":
-    let r = symexFind(callVE, tLabel("s8s_ve"))
+    let r = pinFind(callVE, tLabel("s8s_ve"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.errors.len == 0
@@ -125,7 +126,7 @@ suite "S8s (3) a callee returning an array":
     check "s8s_arrp" in hits
 
   test "an array result binds its elements (was feUnsupportedOpHavoc)":
-    let r = symexFind(callArr, tLabel("s8s_arr"))
+    let r = pinFind(callArr, tLabel("s8s_arr"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -135,7 +136,7 @@ suite "S8s (3) a callee returning an array":
     check d.status == sxUnsat
 
   test "an untouched array result is zero":
-    let r = symexFind(callArrZero, tLabel("s8s_arrz"))
+    let r = pinFind(callArrZero, tLabel("s8s_arrz"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -145,7 +146,7 @@ suite "S8s (3) a callee returning an array":
     check d.status == sxUnsat
 
   test "an array passed through a callee":
-    let r = symexFind(callArrPass, tLabel("s8s_arrp"))
+    let r = pinFind(callArrPass, tLabel("s8s_arrp"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -155,7 +156,7 @@ suite "S8s (3) a callee returning an array":
     check d.status == sxUnsat
 
   test "a closure returning an array (was feUnsupportedOp)":
-    let r = symexFind(closArr, tLabel("s8s_carr"))
+    let r = pinFind(closArr, tLabel("s8s_carr"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:

@@ -23,6 +23,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -77,7 +78,7 @@ suite "S8p (5) add of a char to a string":
     check "s8p_addc" in hits
 
   test "result.add 'z' (was seUnsupportedStringOp)":
-    let r = symexFind(callAddZ, tLabel("s8p_addz"))
+    let r = pinFind(callAddZ, tLabel("s8p_addz"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -87,7 +88,7 @@ suite "S8p (5) add of a char to a string":
     check d.status == sxUnsat
 
   test "a symbolic char appended":
-    let r = symexFind(addCharParam, tLabel("s8p_addc"))
+    let r = pinFind(addCharParam, tLabel("s8p_addc"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -142,7 +143,7 @@ suite "S8p (6) a closure returning a tuple, a string or a seq":
     check "s8p_cseqix" in hits
 
   test "a two-field tuple result (was feUnsupportedOp)":
-    let r = symexFind(closTup, tLabel("s8p_ctup"))
+    let r = pinFind(closTup, tLabel("s8p_ctup"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -152,7 +153,7 @@ suite "S8p (6) a closure returning a tuple, a string or a seq":
     check d.status == sxUnsat
 
   test "a string result (was feUnsupportedOp)":
-    let r = symexFind(closStr, tLabel("s8p_cstr"))
+    let r = pinFind(closStr, tLabel("s8p_cstr"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -162,7 +163,7 @@ suite "S8p (6) a closure returning a tuple, a string or a seq":
     check d.status == sxUnsat
 
   test "a seq result (was feUnsupportedOp)":
-    let r = symexFind(closSeq, tLabel("s8p_cseq"))
+    let r = pinFind(closSeq, tLabel("s8p_cseq"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -174,7 +175,7 @@ suite "S8p (6) a closure returning a tuple, a string or a seq":
   test "an index on the call itself (was weInternalWalkerFault)":
     ## `h(x)[0]`: the index statement asserted its container was a variable
     ## or a field (`lowerLeafInExpr`); the call is now bound to a `let`.
-    let r = symexFind(closSeqIdx, tLabel("s8p_cseqix"))
+    let r = pinFind(closSeqIdx, tLabel("s8p_cseqix"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -228,7 +229,7 @@ suite "S8p (6b) field-write edges":
     check "s8p_varm" in hits
 
   test "a var parameter's field writes reach the caller":
-    let r = symexFind(varParamField, tLabel("s8p_vpf"))
+    let r = pinFind(varParamField, tLabel("s8p_vpf"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -238,7 +239,7 @@ suite "S8p (6b) field-write edges":
     check d.status == sxUnsat
 
   test "&= on a string field":
-    let r = symexFind(catS, tLabel("s8p_cats"))
+    let r = pinFind(catS, tLabel("s8p_cats"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -247,7 +248,7 @@ suite "S8p (6b) field-write edges":
   test "a variant arm field write is modelled (re-pinned by RFC-0005 S8s; declined here)":
     ## Real Nim: `v.va == x` after the write (the oracle above reaches the
     ## label with x == 6).
-    let r = symexFind(variantArmWrite, tLabel("s8p_varm"))
+    let r = pinFind(variantArmWrite, tLabel("s8p_varm"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.errors.len == 0

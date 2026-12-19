@@ -287,6 +287,9 @@ suite "RFC-0005 S8 (b) -- every decline names its scope; bucket 4 is the enumera
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check scopesOf(r.errors, feUnsupportedStmtKind).len == 0
+    # The same SUT and label, replayed natively on its witness.
+    let nat = pinFind(floatDivAssignS8, tLabel("s8_floatdiv"))
+    check nat.status == sxSat
 
   test "unsafe cast (site-anchored at the isUnsafeCast marker)":
     let prog = progOf(unsafeCastS8)
@@ -372,6 +375,8 @@ suite "RFC-0005 S8 (c) -- reach joins on the anchor":
     # through S8, with the unvetoed verdict already `sxSat`).
     check r.status == sxSat
     check rfc0005RawStatus == sxSat
+    let nat = pinFind(castDeadS8, tLabel("s8_cast_dead_live"))
+    check nat.status == sxSat
 
   test "a reached unsafe cast records its reach under the parse record's marker":
     let prog = progOf(unsafeCastS8)

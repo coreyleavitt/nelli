@@ -23,6 +23,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -115,7 +116,7 @@ suite "S8p (1) a callee assigning a distinct or multi-variant result":
     check "s8p_mvpass" in hits
 
   test "a distinct result binds its base value (was weInternalWalkerFault)":
-    let r = symexFind(callD, tLabel("s8p_d_nine"))
+    let r = pinFind(callD, tLabel("s8p_d_nine"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -124,20 +125,20 @@ suite "S8p (1) a callee assigning a distinct or multi-variant result":
     let d = symexFind(callD, tLabel("s8p_d_dead"))
     checkpoint($d.status & " " & show(d.errors))
     check d.status == sxUnsat
-    let p = symexFind(callDPass, tLabel("s8p_dpass"))
+    let p = pinFind(callDPass, tLabel("s8p_dpass"))
     checkpoint($p.status & " " & show(p.errors))
     check p.status == sxSat
     if p.status == sxSat:
       check p.witness[0] == 7
 
   test "a multi-variant result binds per axis (was weInternalWalkerFault)":
-    let r = symexFind(callMV, tLabel("s8p_mv_b"))
+    let r = pinFind(callMV, tLabel("s8p_mv_b"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0] > 0
       check reproduces(callMV(r.witness[0]), "s8p_mv_b")
-    let a = symexFind(callMV, tLabel("s8p_mv_a"))
+    let a = pinFind(callMV, tLabel("s8p_mv_a"))
     checkpoint($a.status & " " & show(a.errors))
     check a.status == sxSat
     if a.status == sxSat:
@@ -147,7 +148,7 @@ suite "S8p (1) a callee assigning a distinct or multi-variant result":
     check d.status == sxUnsat
 
   test "a multi-variant passed through a callee":
-    let r = symexFind(callMVPass, tLabel("s8p_mvpass"))
+    let r = pinFind(callMVPass, tLabel("s8p_mvpass"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
 
@@ -185,7 +186,7 @@ suite "S8p (2) a multi-variant's zero value":
     check "s8p_mvbare" in hits
 
   test "an untouched multi-variant result is its zero value (was feUnsupportedOpHavoc)":
-    let r = symexFind(callMVZero, tLabel("s8p_mvz"))
+    let r = pinFind(callMVZero, tLabel("s8p_mvz"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     check r.errors.len == 0
@@ -194,7 +195,7 @@ suite "S8p (2) a multi-variant's zero value":
     check d.status == sxUnsat
 
   test "a bare return of a multi-variant is its zero value":
-    let r = symexFind(callMVBare, tLabel("s8p_mvbare"))
+    let r = pinFind(callMVBare, tLabel("s8p_mvbare"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     let d = symexFind(callMVBare, tLabel("s8p_mvbare_dead"))

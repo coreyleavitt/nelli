@@ -23,6 +23,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -78,7 +79,7 @@ suite "S8p (3) the SUT's own frame reading result":
     check "s8p_sutt" in hits
 
   test "an int result reads zero (was feGlobalReadUnmodelled)":
-    let r = symexFind(sutResult, tLabel("s8p_sut_ten"))
+    let r = pinFind(sutResult, tLabel("s8p_sut_ten"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -88,7 +89,7 @@ suite "S8p (3) the SUT's own frame reading result":
     check d.status == sxUnsat
 
   test "a bool result reads false":
-    let r = symexFind(sutResultBool, tLabel("s8p_sutb"))
+    let r = pinFind(sutResultBool, tLabel("s8p_sutb"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -98,7 +99,7 @@ suite "S8p (3) the SUT's own frame reading result":
     check d.status == sxUnsat
 
   test "a tuple result reads zero fields":
-    let r = symexFind(sutResultTuple, tLabel("s8p_sutt"))
+    let r = pinFind(sutResultTuple, tLabel("s8p_sutt"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -168,7 +169,7 @@ suite "S8p (4) field assignment on a value tuple or object":
     check "s8p_fov_raised" in hits
 
   test "result.a += x (was feUnsupportedStmtKind)":
-    let r = symexFind(callTupAug, tLabel("s8p_taug"))
+    let r = pinFind(callTupAug, tLabel("s8p_taug"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -178,7 +179,7 @@ suite "S8p (4) field assignment on a value tuple or object":
     check d.status == sxUnsat
 
   test "o.a = x on a local object (was feUnsupportedStmtKind)":
-    let r = symexFind(objSet, tLabel("s8p_oset"))
+    let r = pinFind(objSet, tLabel("s8p_oset"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -188,7 +189,7 @@ suite "S8p (4) field assignment on a value tuple or object":
     check d.status == sxUnsat
 
   test "-= and *= on fields":
-    let r = symexFind(objAugOps, tLabel("s8p_oaug"))
+    let r = pinFind(objAugOps, tLabel("s8p_oaug"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -198,7 +199,7 @@ suite "S8p (4) field assignment on a value tuple or object":
     check d.status == sxUnsat
 
   test "a nested field write changes only its own field":
-    let r = symexFind(nestedSet, tLabel("s8p_nest"))
+    let r = pinFind(nestedSet, tLabel("s8p_nest"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -208,12 +209,12 @@ suite "S8p (4) field assignment on a value tuple or object":
     check d.status == sxUnsat
 
   test "an augmented field write keeps the overflow check":
-    let r = symexFind(fieldOverflow, tLabel("s8p_fov_raised"))
+    let r = pinFind(fieldOverflow, tLabel("s8p_fov_raised"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0] > 0
-    let o = symexFind(fieldOverflow, tLabel("s8p_fov_ok"))
+    let o = pinFind(fieldOverflow, tLabel("s8p_fov_ok"))
     checkpoint($o.status & " " & show(o.errors))
     check o.status == sxSat
     if o.status == sxSat:

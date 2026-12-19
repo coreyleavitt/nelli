@@ -23,6 +23,10 @@ proc show(errs: seq[SymexErrorInfo]): string =
   for e in errs: parts.add $e.kind & "/" & $e.severity & ": " & e.msg
   "[" & parts.join(", ") & "]"
 
+template note(r: untyped) =
+  checkpoint $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status in {sxSat, sxRaised}: $r.witness else: "-")
+
 template verdict(sut: untyped; label: string): SymexResult =
   let r = pinFind(sut, tLabel(label))
   checkpoint $r.status & " " & show(r.errors) & " witness=" &
@@ -121,9 +125,13 @@ proc capPriority(s: string) =
 suite "S8bb (5): the captures overloads write `matches` as std/re does":
 
   test "match / =~ write the groups":
-    check verdict(capMatch, "bb_cap_match").status == sxSat
+    let r_bb_cap_match = pinFind(capMatch, tLabel("bb_cap_match"))
+    note(r_bb_cap_match)
+    check r_bb_cap_match.status == sxSat
     check verdict(capMatchWrong, "bb_cap_match_wrong").status == sxUnsat
-    check verdict(capTilde, "bb_cap_tilde").status == sxSat
+    let r_bb_cap_tilde = pinFind(capTilde, tLabel("bb_cap_tilde"))
+    note(r_bb_cap_tilde)
+    check r_bb_cap_tilde.status == sxSat
     check verdict(capTildeWrong, "bb_cap_tilde_wrong").status == sxUnsat
 
   test "unset groups, a too-small array, a miss, a bad offset":

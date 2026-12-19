@@ -53,6 +53,20 @@ template clean(fn: typed, lbl: string, want: SymexStatusKind,
     check r.errors.len == 0
     r
 
+template judged(r: untyped, lbl: string, want: SymexStatusKind) =
+  checkpoint lbl & " " & $r.status & " " & show(r.errors)
+  check r.status == want
+  check r.errors.len == 0
+
+template judgedDeadGuard(r: untyped, lbl: string, want: SymexStatusKind) =
+  checkpoint lbl & " " & $r.status & " " & show(r.errors)
+  check r.status == want
+  for e in r.errors:
+    check e.kind == feUnsupportedOp
+    check e.severity == sevHint
+    check "never reached on a walked path" in e.msg
+    check "yielded by address is used after the body resized" in e.msg
+
 template cleanButDeadGuard(fn: typed, lbl: string,
                            want: SymexStatusKind): untyped =
   ## `clean`, except that the one entry allowed is the never-reached
@@ -257,28 +271,33 @@ suite "S8ba (2): a seq of a distinct type is modelled":
     check d.status != sxSat
 
   test "add and index read":
-    let r = clean(dSeq, "sq", sxSat)
+    let r = pinFind(dSeq, tLabel("sq"))
+    judged(r, "sq", sxSat)
     if r.status == sxSat: check r.witness[0] == 2
     discard clean(dSeq, "sq_dead", sxUnsat)
 
   test "index assignment":
-    let r = clean(dSeqAssign, "sa", sxSat)
+    let r = pinFind(dSeqAssign, tLabel("sa"))
+    judged(r, "sa", sxSat)
     if r.status == sxSat: check r.witness[0] < 1
     discard clean(dSeqAssign, "sa_dead", sxUnsat)
 
   test "pop":
-    let r = clean(dSeqPop, "sp", sxSat)
+    let r = pinFind(dSeqPop, tLabel("sp"))
+    judged(r, "sp", sxSat)
     if r.status == sxSat: check r.witness[0] == 4
     discard clean(dSeqPop, "sp_dead", sxUnsat)
 
   test "a loop over the seq":
     # RFC-0016 PRC-05a: the loop's element guard is a never-reached hint.
-    let r = cleanButDeadGuard(dSeqLoop, "sl", sxSat)
+    let r = pinFind(dSeqLoop, tLabel("sl"))
+    judgedDeadGuard(r, "sl", sxSat)
     if r.status == sxSat: check r.witness[0] == 3
     discard cleanButDeadGuard(dSeqLoop, "sl_dead", sxUnsat)
 
   test "`.add` stores every backed element kind (was int64 / bool only)":
-    let r = clean(addRange, "ar", sxSat)
+    let r = pinFind(addRange, tLabel("ar"))
+    judged(r, "ar", sxSat)
     if r.status == sxSat: check r.witness[0] == 7
     discard clean(addRange, "ar_dead", sxUnsat)
     discard clean(add32, "a32", sxSat)

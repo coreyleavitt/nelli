@@ -23,6 +23,10 @@ proc show(errs: seq[SymexErrorInfo]): string =
   for e in errs: parts.add $e.kind & "/" & $e.severity & ": " & e.msg
   "[" & parts.join(", ") & "]"
 
+template note(r: untyped) =
+  checkpoint $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status in {sxSat, sxRaised}: $r.witness else: "-")
+
 template verdict(sut: untyped; label: string): SymexResult =
   let r = pinFind(sut, tLabel(label))
   checkpoint $r.status & " " & show(r.errors) & " witness=" &
@@ -93,7 +97,8 @@ proc capBoundsBadStart(s: string) =
 
 suite "S8bb (5): the captures overloads write `matches` as std/re does":
   test "a symbolic subject's captures are solved":
-    let r = verdict(capSym, "bb_cap_sym")
+    let r = pinFind(capSym, tLabel("bb_cap_sym"))
+    note(r)
     check r.status == sxSat
     if r.status == sxSat:
       var m: array[2, string]

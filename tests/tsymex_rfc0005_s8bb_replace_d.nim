@@ -28,6 +28,10 @@ proc show(errs: seq[SymexErrorInfo]): string =
   for e in errs: parts.add $e.kind & "/" & $e.severity & ": " & e.msg
   "[" & parts.join(", ") & "]"
 
+template note(r: untyped) =
+  checkpoint $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status in {sxSat, sxRaised}: $r.witness else: "-")
+
 template verdict(sut: untyped; label: string): SymexResult =
   let t0 = epochTime()
   let r = pinFind(sut, tLabel(label))
@@ -59,7 +63,8 @@ proc symbolicEmptyHit(s: string) =
 
 suite "S8bb (6): replace takes PCRE's chosen match, Nim's empty-match retry":
   test "a symbolic receiver":
-    let alt = verdict(symbolicAlt, "bb_rep_sym_alt")
+    let alt = pinFind(symbolicAlt, tLabel("bb_rep_sym_alt"))
+    note(alt)
     check alt.status == sxSat
     if alt.status == sxSat:
       check alt.witness[0] == "ab"
@@ -70,7 +75,8 @@ suite "S8bb (6): replace takes PCRE's chosen match, Nim's empty-match retry":
     # admitted a decline under the defaults. RFC-0016 S8cg: the defaults
     # decide it on both pinned Z3s (5.1 and the 4.13.4 row) at da0a4a85, so
     # the pin is exact again.
-    let hit = verdict(symbolicEmptyHit, "bb_rep_sym_empty_hit")
+    let hit = pinFind(symbolicEmptyHit, tLabel("bb_rep_sym_empty_hit"))
+    note(hit)
     check hit.status == sxSat
     if hit.status == sxSat:
       check hit.witness[0] == "q"

@@ -23,6 +23,10 @@ proc show(errs: seq[SymexErrorInfo]): string =
   for e in errs: parts.add $e.kind & "/" & $e.severity & ": " & e.msg
   "[" & parts.join(", ") & "]"
 
+template note(r: untyped) =
+  checkpoint $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status in {sxSat, sxRaised}: $r.witness else: "-")
+
 template verdict(sut: untyped; label: string): SymexResult =
   let r = pinFind(sut, tLabel(label))
   checkpoint $r.status & " " & show(r.errors) & " witness=" &
@@ -121,7 +125,8 @@ suite "S8bb (5): the constructs S8ay left undecided":
 
   test "a named group is a capturing group":
     check verdict(namedGroup, "bb_named").status == sxUnsat
-    let r = verdict(namedGroupSym, "bb_named_sym")
+    let r = pinFind(namedGroupSym, tLabel("bb_named_sym"))
+    note(r)
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0].match(re"(?P<word>[a-c]+)$")

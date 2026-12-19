@@ -27,6 +27,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -74,7 +75,7 @@ suite "S8s (1) a seq[uint8] element against a literal":
     check "s8s_bls" in hits
 
   test "an input byte in the literal (was weInternalWalkerFault)":
-    let r = symexFind(byteLit, tLabel("s8s_bl"))
+    let r = pinFind(byteLit, tLabel("s8s_bl"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -85,7 +86,7 @@ suite "S8s (1) a seq[uint8] element against a literal":
     check d.status == sxUnsat
 
   test "a constant byte literal":
-    let r = symexFind(byteLitConst, tLabel("s8s_blc"))
+    let r = pinFind(byteLitConst, tLabel("s8s_blc"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -95,7 +96,7 @@ suite "S8s (1) a seq[uint8] element against a literal":
     check d.status == sxUnsat
 
   test "a signed 8-bit literal":
-    let r = symexFind(byteLitSigned, tLabel("s8s_bls"))
+    let r = pinFind(byteLitSigned, tLabel("s8s_bls"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:

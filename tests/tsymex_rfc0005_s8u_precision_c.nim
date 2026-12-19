@@ -27,6 +27,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -35,6 +36,7 @@ proc show(errs: seq[SymexErrorInfo]): string =
 
 template expectSat(r: untyped) =
   checkpoint($r.status & " " & show(r.errors))
+  # k9d-witness: every call site binds the result with pinFind, so the native run is pinned there
   check r.status == sxSat
 
 template expectUnsat(r: untyped) =
@@ -65,13 +67,13 @@ suite "S8u (6) op= on an array element":
     check "s8u_as" in hits
 
   test "an array element's = at a constant index":
-    let r = symexFind(arrSet, tLabel("s8u_as"))
+    let r = pinFind(arrSet, tLabel("s8u_as"))
     expectSat(r)
     if r.status == sxSat: check r.witness[0] == 7
     expectUnsat(symexFind(arrSet, tLabel("s8u_as_dead")))
 
   test "an array element's += (was feUnsupportedStmtKind)":
-    let r = symexFind(arrAug, tLabel("s8u_aa"))
+    let r = pinFind(arrAug, tLabel("s8u_aa"))
     expectSat(r)
     if r.status == sxSat: check r.witness[0] == 9
     expectUnsat(symexFind(arrAug, tLabel("s8u_aa_dead")))

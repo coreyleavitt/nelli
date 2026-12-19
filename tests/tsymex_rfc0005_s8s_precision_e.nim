@@ -27,6 +27,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -123,14 +124,14 @@ proc elseArmWrite(v0: S8sVE; x: int) =
 
 suite "S8s (4) variant arm field writes and positional tuple writes":
   test "a symbolic discriminator decides the arm":
-    let r = symexFind(armParam, tLabel("s8s_ap"))
+    let r = pinFind(armParam, tLabel("s8s_ap"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0].kind == s4A
       check r.witness[1] == 6
       check reproduces(armParam(r.witness[0], r.witness[1]), "s8s_ap")
-    let e = symexFind(armParam, tLabel("s8s_ap_raised"))
+    let e = pinFind(armParam, tLabel("s8s_ap_raised"))
     checkpoint($e.status & " " & show(e.errors))
     check e.status == sxSat
     if e.status == sxSat:
@@ -138,7 +139,7 @@ suite "S8s (4) variant arm field writes and positional tuple writes":
       check reproduces(armParam(e.witness[0], e.witness[1]), "s8s_ap_raised")
 
   test "the field check comes before the value":
-    let r = symexFind(armOrder, tLabel("s8s_ord_field"))
+    let r = pinFind(armOrder, tLabel("s8s_ord_field"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     let d = symexFind(armOrder, tLabel("s8s_ord_div"))
@@ -149,14 +150,14 @@ suite "S8s (4) variant arm field writes and positional tuple writes":
     check o.status == sxUnsat
 
   test "an else arm's field write, and the other arm's raising":
-    let r = symexFind(elseArmWrite, tLabel("s8s_ew"))
+    let r = pinFind(elseArmWrite, tLabel("s8s_ew"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0].vk != s3C
       check r.witness[1] == 5
       check reproduces(elseArmWrite(r.witness[0], r.witness[1]), "s8s_ew")
-    let e = symexFind(elseArmWrite, tLabel("s8s_ew_raised"))
+    let e = pinFind(elseArmWrite, tLabel("s8s_ew_raised"))
     checkpoint($e.status & " " & show(e.errors))
     check e.status == sxSat
     if e.status == sxSat:

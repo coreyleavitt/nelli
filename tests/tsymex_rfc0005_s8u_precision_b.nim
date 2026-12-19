@@ -27,6 +27,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -44,6 +45,7 @@ template reproduces(call: untyped; label: string): bool =
 
 template expectSat(r: untyped) =
   checkpoint($r.status & " " & show(r.errors))
+  # k9d-witness: every call site binds the result with pinFind, so the native run is pinned there
   check r.status == sxSat
 
 template expectUnsat(r: untyped) =
@@ -82,7 +84,7 @@ suite "S8u (3) new(result) in a callee":
     check "s8u_nr" in hits
 
   test "a new(result) ref result (was weInternalWalkerFault)":
-    let r = symexFind(callNode, tLabel("s8u_nr"))
+    let r = pinFind(callNode, tLabel("s8u_nr"))
     expectSat(r)
     if r.status == sxSat: check r.witness[0] == 9
     expectUnsat(symexFind(callNode, tLabel("s8u_nr_dead")))
@@ -112,11 +114,11 @@ suite "S8u (4) a multi-variant with a bool discriminator":
     check "s8u_mbf" in hits
 
   test "a bool axis (was weInternalWalkerFault)":
-    let r = symexFind(mbParam, tLabel("s8u_mb"))
+    let r = pinFind(mbParam, tLabel("s8u_mb"))
     expectSat(r)
     if r.status == sxSat:
       check reproduces(mbParam(r.witness[0]), "s8u_mb")
-    let f = symexFind(mbParam, tLabel("s8u_mbf"))
+    let f = pinFind(mbParam, tLabel("s8u_mbf"))
     expectSat(f)
     if f.status == sxSat:
       check reproduces(mbParam(f.witness[0]), "s8u_mbf")
@@ -159,14 +161,14 @@ suite "S8u (5) zero values of distinct and HashSet/Table-holding results":
     check "s8u_bz" in hits
 
   test "an untouched distinct result is its base type's zero":
-    let r = symexFind(callMeters, tLabel("s8u_dz"))
+    let r = pinFind(callMeters, tLabel("s8u_dz"))
     expectSat(r)
     expectUnsat(symexFind(callMeters, tLabel("s8u_dz_dead")))
-    let s = symexFind(callMeters, tLabel("s8u_dz6"))
+    let s = pinFind(callMeters, tLabel("s8u_dz6"))
     expectSat(s)
     if s.status == sxSat: check s.witness[0] == 6
 
   test "an untouched result holding a HashSet and a Table":
-    let r = symexFind(callBag, tLabel("s8u_bz"))
+    let r = pinFind(callBag, tLabel("s8u_bz"))
     expectSat(r)
     expectUnsat(symexFind(callBag, tLabel("s8u_bz_dead")))

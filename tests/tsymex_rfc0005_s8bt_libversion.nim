@@ -31,6 +31,9 @@ template verdict(sut: untyped; label: string): SymexResult =
                                                      ffDecimal, 1), " s"
   r
 
+template shown(r: untyped; label: string) =
+  echo "  ", label, ": ", r.status
+
 proc findTarget(s: string) =
   if s.len == 2 and s.find(re"b") == 1:
     symexTarget("bt_lib_find")
@@ -97,10 +100,18 @@ suite "S8bt: an unverified libpcre declines every regex call":
 
   test "the walker: verdicts become sxUnknown":
     # With the real (verified) library these are decided.
-    check verdict(findTarget, "bt_lib_find").status == sxSat
-    check verdict(matchTarget, "bt_lib_match").status == sxSat
-    check verdict(replaceTarget, "bt_lib_replace").status == sxSat
-    check verdict(rejectedTarget, "bt_lib_rejected").status in {sxSat, sxRaised}
+    let k9s1 = pinFind(findTarget, tLabel("bt_lib_find"))
+    shown(k9s1, "bt_lib_find")
+    check k9s1.status == sxSat
+    let k9s2 = pinFind(matchTarget, tLabel("bt_lib_match"))
+    shown(k9s2, "bt_lib_match")
+    check k9s2.status == sxSat
+    let k9s3 = pinFind(replaceTarget, tLabel("bt_lib_replace"))
+    shown(k9s3, "bt_lib_replace")
+    check k9s3.status == sxSat
+    let k9s4 = pinFind(rejectedTarget, tLabel("bt_lib_rejected"))
+    shown(k9s4, "bt_lib_rejected")
+    check k9s4.status in {sxSat, sxRaised}
     overridePcreLib("8.44 2020-02-12", jitEngine())
     defer: clearPcreLibOverride()
     let rf = verdict(findTarget, "bt_lib_find")

@@ -6,6 +6,15 @@
 ## Every expectation below is Nim's (each "nim" test runs the SUTs natively
 ## under a capture frame and checks which labels they hit).
 include "s8bs_suts.nim"
+import ./s8cu_helpers
+
+template cleanPinned(fn: typed, lbl: string, want: SymexStatusKind): untyped =
+  ## `clean`, the walk replayed natively (a definite verdict is pinned)
+  block:
+    let r = pinFind(fn, tLabel(lbl))
+    checkpoint lbl & " " & $r.status & " " & show(r.errors)
+    check r.status == want
+    for e in r.errors: check e.severity == sevHint
 
 suite "S8bs: paths by name and by reference":
 
@@ -23,27 +32,27 @@ suite "S8bs: paths by name and by reference":
       check (l & "_dead") notin h
 
   test "a variant-arm field":
-    clean(sutVariant, "va", sxSat)
+    cleanPinned(sutVariant, "va", sxSat)
     clean(sutVariant, "va_dead", sxUnsat)
-    clean(sutVariantByName, "van", sxSat)
+    cleanPinned(sutVariantByName, "van", sxSat)
     clean(sutVariantByName, "van_dead", sxUnsat)
   test "by name, through every route":
-    clean(sutTwoDeepByName, "tdn", sxSat)
+    cleanPinned(sutTwoDeepByName, "tdn", sxSat)
     clean(sutTwoDeepByName, "tdn_dead", sxUnsat)
-    clean(sutHeapFieldByName, "hfn", sxSat)
+    cleanPinned(sutHeapFieldByName, "hfn", sxSat)
     clean(sutHeapFieldByName, "hfn_dead", sxUnsat)
-    clean(sutCaptureByName, "cpn", sxSat)
+    cleanPinned(sutCaptureByName, "cpn", sxSat)
     clean(sutCaptureByName, "cpn_dead", sxUnsat)
     # RFC-0005 S8bu: a closure descent binds the formal to the cell too
     # (`bindVarLocs`); S8bs declined it.
-    clean(sutProcValueByName, "pvn", sxSat)
+    cleanPinned(sutProcValueByName, "pvn", sxSat)
     clean(sutProcValueByName, "pvn_dead", sxUnsat)
-    clean(sutNested, "ne", sxSat)
+    cleanPinned(sutNested, "ne", sxSat)
     clean(sutNested, "ne_dead", sxUnsat)
   test "an addr actual by name":
     # RFC-0005 S8bu: `addr b.x` of an address-taken `b` is a sub-cell of
     # `b`'s cell (`bindVarLocs`); S8bs declined it (it was a swapped verdict).
-    clean(sutAddrActualByName, "aa", sxSat)
+    cleanPinned(sutAddrActualByName, "aa", sxSat)
     clean(sutAddrActualByName, "aa_dead", sxUnsat)
 
   test "nim: by reference, and through conversions":
@@ -57,13 +66,13 @@ suite "S8bs: paths by name and by reference":
       check l in h
       check (l & "_dead") notin h
   test "a heap lvalue goes by reference":
-    clean(sutDerefPlain, "dp", sxSat)
+    cleanPinned(sutDerefPlain, "dp", sxSat)
     clean(sutDerefPlain, "dp_dead", sxUnsat)
-    clean(sutDerefInner, "di", sxSat)
+    cleanPinned(sutDerefInner, "di", sxSat)
     clean(sutDerefInner, "di_dead", sxUnsat)
-    clean(sutRefDeref, "rd", sxSat)
+    cleanPinned(sutRefDeref, "rd", sxSat)
     clean(sutRefDeref, "rd_dead", sxUnsat)
-    clean(sutPtrValueByName, "pq", sxSat)
+    cleanPinned(sutPtrValueByName, "pq", sxSat)
     clean(sutPtrValueByName, "pq_dead", sxUnsat)
   test "an inheritance conversion on a by-reference actual":
     # RFC-0005 S8cs: `BaseR` and `DerR` inherit, and the SUTs read a global of
@@ -87,7 +96,7 @@ suite "S8bs: paths by name and by reference":
     # `dx` is reached on a path that does not read `gdr`: it stays an `sxSat`,
     # and the decline of the other path's read is reported beside it.
     block:
-      let r = symexFind(sutDowncastBad, tLabel("dx"))
+      let r = pinFind(sutDowncastBad, tLabel("dx"))
       checkpoint "dx " & $r.status & " " & show(r.errors)
       check r.status == sxSat
       for e in r.errors:

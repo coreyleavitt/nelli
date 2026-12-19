@@ -175,6 +175,7 @@ suite "S8bp (2): a thread's first walk searches as its second does":
     joinThread(th)
     checkpoint "first:  " & walks[0].steps.join(" ")
     checkpoint "second: " & walks[1].steps.join(" ")
+    # k9d-witness: the statuses were copied out of `pinFind` results bound in `twoWalks` (the thread proc), where each walk is replayed natively
     check walks[0].status == sxSat and walks[1].status == sxSat
     check walks[0].steps.len > 0
     # Every step of every query: the same answer, the same units. Before

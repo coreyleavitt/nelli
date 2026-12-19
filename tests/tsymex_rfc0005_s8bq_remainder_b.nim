@@ -41,6 +41,10 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status == sxSat: $r.witness else: "-")
   r
 
+template shown(r: untyped; label: string) =
+  checkpoint label & ": " & $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status in {sxSat, sxRaised}: $r.witness else: "-")
+
 # ---- item 2: builtin set values ----------------------------------------------
 
 type E4 = enum e0, e1, e2, e3
@@ -143,27 +147,39 @@ proc bsIter(s: set[char]) =
 suite "S8bq (2): builtin set values":
   test "card counts the members":
     check verdict(bsCardBound, "bq_bs_card_bound").status == sxUnsat
-    check verdict(bsLen, "bq_bs_len").status == sxSat
+    let k9s1 = pinFind(bsLen, tLabel("bq_bs_len"))
+    shown(k9s1, "bq_bs_len")
+    check k9s1.status == sxSat
   test "a literal of constants as a value":
     check verdict(bsConstLit, "bq_bs_const_lit").status == sxUnsat
   test "an enum set":
-    check verdict(bsEnum, "bq_bs_enum").status == sxSat
+    let k9s2 = pinFind(bsEnum, tLabel("bq_bs_enum"))
+    shown(k9s2, "bq_bs_enum")
+    check k9s2.status == sxSat
     check verdict(bsEnumNo, "bq_bs_enum_no").status == sxUnsat
   test "a bool set":
     check verdict(bsBool, "bq_bs_bool").status == sxUnsat
   test "int8 and uint8 sets":
-    check verdict(bsInt8, "bq_bs_int8").status == sxSat
-    let r = verdict(bsUInt8, "bq_bs_uint8")
+    let k9s3 = pinFind(bsInt8, tLabel("bq_bs_int8"))
+    shown(k9s3, "bq_bs_int8")
+    check k9s3.status == sxSat
+    let r = pinFind(bsUInt8, tLabel("bq_bs_uint8"))
+    shown(r, "bq_bs_uint8")
     check r.status == sxSat
     check r.errors.len == 0
   test "incl range-checks its element":
-    check verdict(bsRangeIncl, "bq_bs_range_incl").status == sxSat
+    let k9s4 = pinFind(bsRangeIncl, tLabel("bq_bs_range_incl"))
+    shown(k9s4, "bq_bs_range_incl")
+    check k9s4.status == sxSat
   test "membership in a set value range-checks the key":
-    check verdict(bsRangeIn, "bq_bs_range_in").status == sxSat
+    let k9s5 = pinFind(bsRangeIn, tLabel("bq_bs_range_in"))
+    shown(k9s5, "bq_bs_range_in")
+    check k9s5.status == sxSat
     check verdict(bsRangeInOk, "bq_bs_range_in_ok").status == sxUnsat
   test "a set field":
     check verdict(bsField, "bq_bs_field").status == sxUnsat
-    let r = verdict(bsFieldSat, "bq_bs_field_sat")
+    let r = pinFind(bsFieldSat, tLabel("bq_bs_field_sat"))
+    shown(r, "bq_bs_field_sat")
     check r.status == sxSat
     check r.errors.len == 0
   test "paths merge a set":
@@ -173,6 +189,7 @@ suite "S8bq (2): builtin set values":
   test "a set array element":
     check verdict(bsArrayElem, "bq_bs_array_elem").status == sxUnsat
   test "iterating a set is modelled (RFC-0005 S8bv)":
-    let r = verdict(bsIter, "bq_bs_iter")
+    let r = pinFind(bsIter, tLabel("bq_bs_iter"))
+    shown(r, "bq_bs_iter")
     check r.status == sxSat
     check r.errors.len == 0

@@ -58,6 +58,11 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status == sxSat: $r.witness else: "-")
   r
 
+template verdictNote(r: untyped; label: string) =
+  ## The log line `verdict` writes, for a result bound at the call site.
+  checkpoint label & ": " & $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status == sxSat: $r.witness else: "-")
+
 # ---- item 1: raise sites behind a while guard's short circuit ---------------
 
 type M = distinct int
@@ -241,7 +246,9 @@ suite "S8bi (1): raise sites behind a while guard's short circuit":
   test "a closure's raise is not forked when the short circuit skips it":
     check verdict(wClosureRaise, "bi_w_closure_raise").status == sxUnsat
   test "control: past the short circuit it is reachable":
-    check verdict(wClosureReached, "bi_w_closure_reached").status == sxSat
+    let rk1 = pinFind(wClosureReached, tLabel("bi_w_closure_reached"))
+    verdictNote(rk1, "bi_w_closure_reached")
+    check rk1.status == sxSat
   test "a closure's division behind `or`":
     check verdict(wClosureDiv, "bi_w_closure_div").status == sxUnsat
   test "a map over a closure behind `or`":
@@ -249,15 +256,19 @@ suite "S8bi (1): raise sites behind a while guard's short circuit":
   test "a borrowed division behind `or`":
     check verdict(wBorrow, "bi_w_borrow").status == sxUnsat
   test "an undecided pattern behind `and` does not taint the skipping path":
-    let r = verdict(wUnknownRegex, "bi_w_unknown_regex")
+    let r = pinFind(wUnknownRegex, tLabel("bi_w_unknown_regex"))
+    verdictNote(r, "bi_w_unknown_regex")
     check r.status == sxSat
   test "a non-literal Regex behind `and` does not taint the skipping path":
-    let r = verdict(wValueRegex, "bi_w_value_regex")
+    let r = pinFind(wValueRegex, tLabel("bi_w_value_regex"))
+    verdictNote(r, "bi_w_value_regex")
     check r.status == sxSat
   test "control: a rejected pattern raises before the division":
     check verdict(wRejectedThenDiv, "bi_w_rejected_then_div").status == sxUnsat
   test "an undecided pattern behind `and` in an if guard":
-    check verdict(ifUnknownRegex, "bi_if_unknown_regex").status == sxSat
+    let rk2 = pinFind(ifUnknownRegex, tLabel("bi_if_unknown_regex"))
+    verdictNote(rk2, "bi_if_unknown_regex")
+    check rk2.status == sxSat
   test "newSeq's RangeDefect behind `and`":
     # RFC-0005 batch 5: unbounded, the n > 2^20 path declines (S8bc's
     # guard, now on every seq constructor), so the verdict is honest
@@ -270,17 +281,29 @@ suite "S8bi (1): raise sites behind a while guard's short circuit":
 
 suite "S8bi (2): a raise carries only what was evaluated before it":
   test "an index raise before a closure call (while guard)":
-    check verdict(exitGuardIdx, "bi_exit_guard_idx").status == sxSat
+    let rk3 = pinFind(exitGuardIdx, tLabel("bi_exit_guard_idx"))
+    verdictNote(rk3, "bi_exit_guard_idx")
+    check rk3.status == sxSat
   test "a division raise before a closure call (while guard)":
-    check verdict(exitGuardDiv, "bi_exit_guard_div").status == sxSat
+    let rk4 = pinFind(exitGuardDiv, tLabel("bi_exit_guard_div"))
+    verdictNote(rk4, "bi_exit_guard_div")
+    check rk4.status == sxSat
   test "the closure's own trap fact is not on an earlier raise":
-    check verdict(exitGuardSurvivor, "bi_exit_guard_surv").status == sxSat
+    let rk5 = pinFind(exitGuardSurvivor, tLabel("bi_exit_guard_surv"))
+    verdictNote(rk5, "bi_exit_guard_surv")
+    check rk5.status == sxSat
   test "control: a raise after the call carries its facts":
     check verdict(exitGuardAfter, "bi_exit_guard_after").status == sxUnsat
   test "a raise before the call lacks its facts; one after has them":
-    check verdict(exitGuardBetween, "bi_exit_between_idx").status == sxSat
+    let rk6 = pinFind(exitGuardBetween, tLabel("bi_exit_between_idx"))
+    verdictNote(rk6, "bi_exit_between_idx")
+    check rk6.status == sxSat
     check verdict(exitGuardBetween, "bi_exit_between_div").status == sxUnsat
   test "an inline index is evaluated before a hoisted later operand":
-    check verdict(atomicIdxOrder, "bi_atomic_idx_order").status == sxSat
+    let rk7 = pinFind(atomicIdxOrder, tLabel("bi_atomic_idx_order"))
+    verdictNote(rk7, "bi_atomic_idx_order")
+    check rk7.status == sxSat
   test "control: an if guard's index before the call":
-    check verdict(exitIfGuard, "bi_exit_if_guard").status == sxSat
+    let rk8 = pinFind(exitIfGuard, tLabel("bi_exit_if_guard"))
+    verdictNote(rk8, "bi_exit_if_guard")
+    check rk8.status == sxSat

@@ -17,6 +17,7 @@ import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
 import nelli/smt/runtime
+import ./s8cu_helpers
 import z3
 
 proc show(errs: seq[SymexErrorInfo]): string =
@@ -168,7 +169,7 @@ suite "S8bd (2): a seq[distinct] parameter has a witness":
     # level, two levels, a genuinely non-decidable base).
     template hinted(fn: typed, lbl: string): untyped =
       block:
-        let r = symexFind(fn, tLabel(lbl))
+        let r = pinFind(fn, tLabel(lbl))
         checkpoint lbl & " " & $r.status & " " & show(r.errors)
         check r.status == sxSat
         for e in r.errors: check e.severity == sevHint

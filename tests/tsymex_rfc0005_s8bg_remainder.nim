@@ -28,7 +28,7 @@ import nelli/smt/types
 import nelli/smt/canonicalize
 import nelli/smt/runtime
 import s8ct_platform   ## RFC-0005 S8ct
-from ./s8cu_helpers import pinDecline, cellKey, faGeneric
+from ./s8cu_helpers import pinFind, pinDecline, cellKey, faGeneric
 
 const declKey = cellKey(faGeneric, "s8bg_remainder")
 
@@ -322,7 +322,7 @@ suite "S8bg (4): the bijectivity hint walks the whole distinct chain":
     discard clean(sutTwoLevel, "two", sxSat)
 
   test "a genuinely non-decidable base still carries the hint, named by its real kind":
-    let r = symexFind(sutNonDecidable, tLabel("nd"))
+    let r = pinFind(sutNonDecidable, tLabel("nd"))
     checkpoint "nd " & $r.status & " " & show(r.errors)
     check r.status == sxSat
     check r.errors.len == 1

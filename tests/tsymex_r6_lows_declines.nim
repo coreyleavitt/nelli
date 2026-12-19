@@ -174,7 +174,7 @@ suite "symex round-6 N30 -- closure string-return type: classified decline (feUn
 
   test "N30-1: a string closure result is MODELLED since RFC-0005 S8p (walker 164; was a classified decline)":
     ## Real Nim: x <= 0 leaves `result` at "", so the label is reached.
-    let r = symexFind(n30ClosureStringZeroSat, tLabel("n30_closure_string_zero_sat"))
+    let r = pinFind(n30ClosureStringZeroSat, tLabel("n30_closure_string_zero_sat"))
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0] <= 0
@@ -188,7 +188,7 @@ suite "symex round-6 N30 -- closure string-return type: classified decline (feUn
     for key in ["a", "b", "c", "d"]: t4[key] = 1
     n30ClosureArrayDeclines(t4, 0)
     check "n30_closure_array" in symexCaptureEnd()
-    let r = symexFind(n30ClosureArrayDeclines, tLabel("n30_closure_array"))
+    let r = pinFind(n30ClosureArrayDeclines, tLabel("n30_closure_array"))
     check r.status == sxSat
     for e in r.errors:
       check e.kind != weInternalWalkerFault
@@ -306,7 +306,7 @@ suite "symex round-6 N41 -- compound-value sort derivation: classified decline, 
     # RFC-0005 S8ca: a table contributes the sort of each of its leaves
     # (`sortOfTuple`); the closure is built and the target, reached
     # unconditionally, is sxSat. It was `seUnsupportedCompoundSortLeaf`.
-    let r = symexFind(n41ClosureValidTableParamBlock, tLabel("n41_closure_validtable_param_block"))
+    let r = pinFind(n41ClosureValidTableParamBlock, tLabel("n41_closure_validtable_param_block"))
     checkpoint("status: " & $r.status)
     for e in r.errors: checkpoint($e.kind & ": " & e.msg)
     check r.status == sxSat
@@ -390,7 +390,7 @@ suite "symex round-6 N41 -- companion: the N40 family this finding builds on sta
     proc n41PlainSat(x: int) =
       if x == 777:
         symexTarget("n41_plain_sat")
-    let r = symexFind(n41PlainSat, tLabel("n41_plain_sat"))
+    let r = pinFind(n41PlainSat, tLabel("n41_plain_sat"))
     check r.status == sxSat
 
 # =============================================================================

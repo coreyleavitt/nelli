@@ -59,16 +59,23 @@ template pinFree(sut: untyped; label: string; kind: SymexErrorKind) =
 
 # ---- feGlobalHavoc ------------------------------------------------------------
 
-var gIntroEntry = 5        # never written after this line
+## RFC-0016 K9d-gN7: a plain `int` global's entry value is carried by the
+## witness (the replay assigns it), so it would no longer be unreachable. A
+## field of an object that also holds a `ref` is not carriable: its entry
+## value stays the free, ambient symbol this suite pins.
+type IntroEntry = object
+  v: int
+  keep: ref int
+var gIntroEntry = IntroEntry(v: 5)        # never written after this line
 var gIntroOpaque = 0
 
 proc introGlobalEntry(x: int) =
   ## A read before any write: the entry value, any value of the type.
-  if gIntroEntry == outOfReach and x == 1:
+  if gIntroEntry.v == outOfReach and x == 1:
     symexTarget("intro_global_entry")
 
 proc introGlobalEntryNeg(x: int) =
-  if not (gIntroEntry == 5) and x == 1:
+  if not (gIntroEntry.v == 5) and x == 1:
     symexTarget("intro_global_entry_neg")
 
 proc introOpaqueSet() {.symexOpaque.} =
@@ -83,7 +90,7 @@ proc introGlobalOpaque(x: int) =
 
 suite "introduction invariant: feGlobalHavoc":
   test "oracle: the entry value is 5":
-    check gIntroEntry == 5
+    check gIntroEntry.v == 5
   test "the entry value is free":
     pinFree(introGlobalEntry, "intro_global_entry", feGlobalHavoc)
   test "both polarities":

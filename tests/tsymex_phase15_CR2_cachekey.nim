@@ -2072,7 +2072,11 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 slice 114mt'' (974->975): an uncapped string / seq query is asked theory-free first; key bytes unchanged.
     ## RFC-0016 HRV-13e item 2 (975->976): the value-level `if` join is the concolic follow walk's only; the tail walk follows the witness's arm; key bytes unchanged.
     ## RFC-0016 K9d-wit1 (976->980): a `ptr` to a container or an `UncheckedArray` renders a real pointee in its witness; key bytes unchanged.
-    check symexWalkerVersion == "980"
+    ## RFC-0016 K9d-gN5a (977->978): a read of the entry value of a module-level `ref`/`ptr` global the witness carries (`entryGlobals`; `IRGlobal.carried`) is not ambient: the replay child sets it, so the hit stays trusted. Verdicts change; the key names a carried global (`!ca`).
+    ## RFC-0016 K9d-gN5b (978->979): the carried globals widen to every by-value `var` the witness renders faithfully (`entryValueCarriable`); a read of one is not ambient. Verdicts change; the key names a carried global (`!ca`).
+    ## RFC-0016 K9d-gN8 (979->981): a routine's `{.global.}` is carried only when its owner is a top-level proc/func; a nested owner's stays ambient. Verdicts and key bytes change for those.
+    ## RFC-0016 K9d integration (980 + 981 -> 982): the wit1 and gN lanes merged and renumbered; no semantics beyond the two.
+    check symexWalkerVersion == "982"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

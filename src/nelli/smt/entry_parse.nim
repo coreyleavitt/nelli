@@ -10,6 +10,7 @@ import std/[macros, strutils]
 import ./dsl
 import ./impl_digest
 import ./replay_emit
+from ./scoped_names import globalIRName   ## RFC-0016 K9d-gN5a
 import ./check_options   ## RFC-0016 int6-a2: `symexResolveDefine`
 
 
@@ -152,7 +153,13 @@ proc entryParse*(fn: NimNode; apiName: string; settings: SymexSettings;
   let paramsExpr = p.paramsNimNode
   let bodyExpr = p.bodyNimNode
   let procsExpr = p.procsNimNode
-  let glExpr = p.globalsNimNode
+  # RFC-0016 K9d-gN5a: the globals the witness carries (`entryGlobals`, the
+  # predicate the replay child's entry apply uses), so the walk does not
+  # taint a read of their entry value ambient.
+  var carriedNames: seq[string]
+  for eg in entryGlobals(fn): carriedNames.add globalIRName(eg.g)
+  let glExpr = newCall(bindSym"withGlobalCarried", p.globalsNimNode,
+                       newLit(carriedNames))
   let rtExpr = p.retTyNimNode
   let uxhExpr = p.userExnHierarchyNimNode
   let peExpr = p.parseErrorsNimNode

@@ -1172,7 +1172,8 @@ proc walkIndexArm(stmt: IRStmt, paths: seq[Path],
         forkPathTainted(p1, p1.pc, p1.env, w.degrade(
           unwrittenKind(globalReadPart(stmt.ixArr, arrSV)),
           unwrittenMsg(globalReadPart(stmt.ixArr, arrSV)),
-          ub = unwrittenUb(globalReadPart(stmt.ixArr, arrSV))))
+          ub = unwrittenUb(globalReadPart(stmt.ixArr, arrSV)),
+          ambient = unwrittenAmbient(globalReadPart(stmt.ixArr, arrSV))))
       else: p1
     # ---- Phase 5: Table[K, V] indexing ----
     if arrSV.kind == svTable:
@@ -1537,7 +1538,8 @@ proc walkIndexArm(stmt: IRStmt, paths: seq[Path],
             survivors.add forkPathTainted(cp,
               cp.pc & @[inLoCond, inHiCond, fr.def], flatEnv,
               w.degrade(unwrittenKind(fr.unwritten), unwrittenMsg(fr.unwritten),
-                        ub = unwrittenUb(fr.unwritten)))
+                        ub = unwrittenUb(fr.unwritten),
+                        ambient = unwrittenAmbient(fr.unwritten)))
           else:
             survivors.add forkPath(cp, cp.pc & @[inLoCond, inHiCond, fr.def],
                                    flatEnv)
@@ -1584,7 +1586,8 @@ proc walkIndexArm(stmt: IRStmt, paths: seq[Path],
         survivors.add forkPathTainted(cpM, cpM.pc & @[inLoCond, inHiCond],
           newEnv, w.degrade(unwrittenKind(unwrittenPart),
                             unwrittenMsg(unwrittenPart),
-                            ub = unwrittenUb(unwrittenPart)))
+                            ub = unwrittenUb(unwrittenPart),
+                            ambient = unwrittenAmbient(unwrittenPart)))
       else:
         survivors.add forkPath(cpM, cpM.pc & @[inLoCond, inHiCond], newEnv)
   exact(survivors)
@@ -2595,7 +2598,8 @@ proc walkVariantReassignArm(stmt: IRStmt, paths: seq[Path],
       # modelled on it (`unwrittenKind`); any other declines.
       let part = unwrittenDisc(oldSV)
       let d = w.degrade(unwrittenKind(part), unwrittenMsg(part),
-                        ub = unwrittenUb(part))
+                        ub = unwrittenUb(part),
+                        ambient = unwrittenAmbient(part))
       if unwrittenKind(part) != feGlobalHavoc:
         out2.add forkPathTainted(p, p.pc, p.env, d)
         continue
@@ -2700,7 +2704,8 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
       # modelled on it (`unwrittenKind`); any other declines.
       let part = unwrittenDisc(oldSV)
       let d = w.degrade(unwrittenKind(part), unwrittenMsg(part),
-                        ub = unwrittenUb(part))
+                        ub = unwrittenUb(part),
+                        ambient = unwrittenAmbient(part))
       if unwrittenKind(part) != feGlobalHavoc:
         out2.add forkPathTainted(p, p.pc, p.env, d)
         continue
@@ -3507,7 +3512,8 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
       let part = unwrittenIn(val)
       if part.len == 0: return path
       forkPathTainted(path, path.pc, path.env, w.degrade(
-        unwrittenKind(part), unwrittenMsg(part), ub = unwrittenUb(part)))
+        unwrittenKind(part), unwrittenMsg(part), ub = unwrittenUb(part),
+        ambient = unwrittenAmbient(part)))
     if cppWrite:
       survivors.add forkPath(pM, pM.pc, newEnv)
     else:
@@ -13054,11 +13060,17 @@ proc runSymexImpl(prog: SymexProgram,
     if replay != nil and z3ApiErrorCount == 0:
       var order: seq[int]
       var cands: seq[SatCandidate]
-      for claim in [sxSat, sxRaised]:
-        for i, c in w.candidates:
-          if c.status == claim:
-            order.add i
-            cands.add toCandidate(c)
+      # RFC-0016 K9d-gN: a candidate that read an unwritten global's entry
+      # value (`scAmbient`) can settle only `rsAmbient`, which is not trusted,
+      # so every other candidate is replayed first and a trusted claim on
+      # another path is never displaced by one.
+      for ambient in [false, true]:
+        for claim in [sxSat, sxRaised]:
+          for i, c in w.candidates:
+            if c.status == claim and
+               (scAmbient in c.soundness.pathTaint) == ambient:
+              order.add i
+              cands.add toCandidate(c)
       if order.len > 0:
         let k = replay(order, cands)
         if k >= 0: confirmed = order[k]
@@ -17545,6 +17557,7 @@ proc readHeapSnapshot*(w: RawWitness): seq[HeapSnapshotEntry] = w.heapSnapshot
 proc witnessHasEntry*(w: RawWitness, name: string): bool =
   ## RFC-0016 PRC-15c. The witness holds a position `name` (a global's entry
   ## value the run read, `entryGlobalParamName`), nil or a cell.
+  if name in w.entryNames: return true   # K9d-gN5b: a by-value global
   for e in w.heapSnapshot:
     if e.name == name: return true
   ## Phase 15 R12. Public accessor for the heap-snapshot witness (RawWitness is

@@ -297,6 +297,11 @@ type
     seqLens:    Table[string, int]   ## Phase 5: per-param seq length
     tabKeys:    Table[string, seq[string]]  ## Phase 5: per-Table key list
     setMembers: Table[string, seq[int64]]   ## Phase 5: per-HashSet members
+    entryNames: seq[string]
+      ## RFC-0016 K9d-gN5b. The witness positions of the by-value globals the
+      ## witness carries (`entryGlobalParamName`): their leaves sit in the
+      ## tables above under that name, and this marks that the run read them
+      ## (`witnessHasEntry`), as a heap snapshot entry does a `ref` global.
     heapSnapshot: seq[HeapSnapshotEntry]
       ## Phase 15 R12 (ADR-0010, witness-format-v3.md). One entry per ref/ptr
       ## param: the abstract address, modelled pointee value, and alias group.

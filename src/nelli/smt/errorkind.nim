@@ -643,7 +643,15 @@ type
                           ## and no effect is dropped: `classOf` is
                           ## `dcFreshSymbol` (`{scSpurious}`), so a hit
                           ## through it is a replay-gated candidate and it
-                          ## never voids `sxUnsat`. sevError.
+                          ## never voids `sxUnsat`. sevError. RFC-0016
+                          ## K9d-gN: a replay of a hit through the ENTRY value
+                          ## of a global no write set runs with the host
+                          ## process's globals, which the witness does not
+                          ## carry; it confirms the hit, but the claim is
+                          ## `rsAmbient` (`scAmbient`), not trusted. A global
+                          ## an opaque call's summary wrote, a `{.noinit.}`
+                          ## local and a variant's bytes are reproduced by the
+                          ## replay itself, and stay `rsConfirmed`.
     feOpaqueEffectHavoc   ## RFC-0005 S8ax. An inert opaque call's other
                           ## effects: the heap cells its summary reaches
                           ## take fresh contents (`IRStmt.opaqueHeapTys`,

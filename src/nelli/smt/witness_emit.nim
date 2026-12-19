@@ -1345,7 +1345,20 @@ proc emitWitnessTuple*(params: seq[IRParam]; witId: NimNode;
   var vals: seq[NimNode]
   let nPlain = params.len - nEntry
   for i, p in params:
-    let (pTy, pVal) = emitTyAndReader(p.ty, p.name, witId)
+    var (pTy, pVal) = emitTyAndReader(p.ty, p.name, witId)
+    if i >= nPlain and p.ty.kind notin {itRef, itPtr}:
+      # RFC-0016 K9d-gN5b: a by-value global's leaves are in the witness only
+      # when the run read it; an absent position is the type's default.
+      pVal = newTree(nnkIfExpr,
+        nnkElifExpr.newTree(
+          newCall(stdName("witnessHasEntry"), witId, newLit(p.name)), pVal),
+        nnkElseExpr.newTree(block:
+          # a declared-but-unset `var` is the type's default for any type
+          # node (`default(<node>)` mis-resolves some node shapes).
+          let dId = genSym(nskVar, "dflt")
+          newStmtList(
+            nnkVarSection.newTree(newIdentDefs(dId, copyNimTree(pTy))),
+            dId)))
     if i >= nPlain:
       tupleTy.add nnkTupleConstr.newTree(stdName("bool"), pTy)
       tup.add nnkTupleConstr.newTree(

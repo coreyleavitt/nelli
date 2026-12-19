@@ -16,6 +16,12 @@
 ## differ in WHICH witness they confirm, never in soundness; INT-40's premise
 ## (a verdict from run history that the other path refutes, unsound) does not
 ## reproduce. This file pins the per-path outcomes so a change to either is seen.
+##
+## K9d-gN8: a by-value routine global (a plain `int` here) is CARRIED. The
+## witness holds its entry value and the replay child assigns it, so on either
+## path the host's history no longer decides and each hit is a trusted
+## `sxSat`. A history the witness cannot carry (an object holding a `ref`) is
+## the second suite: the path that cannot see it declines.
 import std/[unittest, strutils, options]
 import nelli
 import nelli/symex
@@ -59,41 +65,46 @@ suite "INT-40: a routine's {.global.} advanced by earlier host calls":
       when not childIsFresh: sutOne(0)
       let one = pinFind(sutOne, tLabel("t"))       # hit needs the global at 0
       let two = pinFind(sutTwo, tLabel("t"))       # hit needs the global at 1
+      # K9d-gN8: the witness carries each routine global's entry value (a
+      # by-value global rides beside the parameters, `entryGlobals`) and the
+      # replay child assigns it, fork or fresh alike. The host's history no
+      # longer decides: `one` needs the entry 0, `two` 1, `three` 2, and each
+      # is a trusted `sxSat` on every path.
       for r in [one, two]:
         check r.status != sxUnsat
-        if r.status == sxSat:
-          check r.witness[0] == 3
-          check r.trusted
-        else:
-          check not r.trusted
-      when childIsFresh:
-        check one.status == sxSat        # initial 0: a fresh process hits
-        check two.status == sxUnknown    # the host's 1 is not seen
-        # Not run on this host (a fresh child is Windows / re-exec only): the
-        # kind of this decline is read from the `else` arm, which this host runs.
-      else:
-        check one.status == sxUnknown    # inherited 1: no hit
-        check one.errors.named(feGlobalHavoc)
-        check two.status == sxSat        # inherited 1 then inc: a hit
-      # Advanced twice more: the fork child follows the host.
+        check r.status == sxSat
+        check r.witness[0] == 3
+        check r.trusted
+        check r.soundness.replay == rsConfirmed
+        # the witness carries the global: the entry assignment is non-nil
+        check r.entryApply.apply != nil
+      check one.errors.named(feGlobalHavoc)
+      # Advanced twice more: the carried entry value, not the history, decides.
       sutThree(0)
       sutThree(0)
       let three = pinFind(sutThree, tLabel("t"))  # needs 2 before the call
       check three.status != sxUnsat
-      when childIsFresh:
-        check three.status == sxUnknown
-      else:
-        check three.status == sxSat
+      check three.status == sxSat
+      check three.trusted
+      check three.soundness.replay == rsConfirmed
+      check three.entryApply.apply != nil
+
+type History = object
+  ## K9d-gN8: a history the witness cannot carry. A holder with a `ref` is
+  ## not carriable (`entryValueCarriable`), so its entry value stays ambient
+  ## and the host's state is what the path cannot see.
+  n: int
+  keep: ref int
 
 proc sutStale(v: int) =
-  var cnt {.global.} = 0
-  inc cnt
-  if gG == 0 and v == 3 and cnt == 1: symexTarget("t")
+  var cnt {.global.}: History
+  inc cnt.n
+  if gG == 0 and v == 3 and cnt.n == 1: symexTarget("t")
 
 proc sutStaleFresh(v: int) =
-  var cnt {.global.} = 0
-  inc cnt
-  if gG == 0 and v == 3 and cnt == 2: symexTarget("t")
+  var cnt {.global.}: History
+  inc cnt.n
+  if gG == 0 and v == 3 and cnt.n == 2: symexTarget("t")
 
 suite "INT-40: the path that cannot see the other's state declines":
   test "the witness the child's own state refutes is a recorded decline":

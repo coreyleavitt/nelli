@@ -45,7 +45,15 @@ proc magicSut(x: int) =
 # read (`feGlobalHavoc`, `dcFreshSymbol`), and really holds false.
 var freshGlobal = false
 
-proc freshFalse(a: bool): bool {.inline.} = freshGlobal and (a or not a)
+proc setFresh() {.symexOpaque.} =
+  ## RFC-0016 K9d-gN7: a plain `bool` global's entry value is carried by the
+  ## witness, so a bare read is no candidate. The opaque write makes the read
+  ## the havoc of a call the replay reproduces (the global is false there).
+  freshGlobal = false
+
+proc freshFalse(a: bool): bool {.inline.} =
+  setFresh()
+  freshGlobal and (a or not a)
 
 proc freshSut(a: bool; x: int) =
   ## `freshFalse(a)` is a FRESH symbol to the walker: the label's path carries

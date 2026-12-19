@@ -11,6 +11,7 @@ import ./scan
 import ../engine/types as engineTypes
 import ./witness_emit
 import ./run_replayed
+import ./replay_emit   ## RFC-0016 K9d-gN5a: `entryGlobals` lives beside `paramsFidelity`
 
 import ./entry_parse
 
@@ -88,6 +89,10 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
           `old` = `g`
           when typeof(`extId`[`pos`][1]) is typeof(`g`):
             if `extId`[`pos`][0]: `g` = `extId`[`pos`][1]
+          elif compiles(typeof(`g`)(`extId`[`pos`][1])):
+            # RFC-0016 K9d-gN5b: a by-value global the reader renders as its
+            # carrier (an int-width or float-width difference).
+            if `extId`[`pos`][0]: `g` = typeof(`g`)(`extId`[`pos`][1])
         restores.add quote do:
           `g` = `old`
     # RFC-0016 PRC-15g: after every fixed global holds its witness cell's
@@ -129,7 +134,12 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
         proc (`aliasP`: pointer): pointer =
           `aliases`
           nil
-    extBind = newStmtList(newLetStmt(extId, extTup), entryDecl)
+    # RFC-0016 K9d-gN8: a routine's `{.global.}` is defined where its routine's
+    # body is generated; name the owner first (see `forceRoutineGlobalOwners`).
+    var egNodes: seq[NimNode]
+    for e in egs: egNodes.add e.g
+    extBind = newStmtList(forceRoutineGlobalOwners(egNodes),
+                          newLetStmt(extId, extTup), entryDecl)
   # ADR-0012 D2: a SEPARATE gensym for the per-diagnostic RawWitness
   # binding inside the diagnostics loop. Using a distinct name avoids any
   # shadowing concern with the outer `witId` binding.

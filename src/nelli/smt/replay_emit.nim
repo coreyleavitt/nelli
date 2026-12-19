@@ -14,7 +14,8 @@ import ./replayproc
 import ./replaywire
 import ./replayresult
 import ./routine_table   # needed: `emitRoutineTable`, named in the replay child emitter, which Nim checks only on expansion
-from ./scoped_names import isModuleGlobal, isRoutineGlobal, globalIRName
+from ./scoped_names import isModuleGlobal, isRoutineGlobal, globalIRName,
+  letAllocGlobal
 import ./replay_footprint
 import ./witness_fidelity
 import ./witness_emit   ## RFC-0016 INT-81: `witnessCellTypes`
@@ -76,6 +77,104 @@ proc paramsFidelity*(params: seq[IRParam]): WitnessFidelity =
   for t in witnessCellTypes(params):
     if hierChain(t).len >= 2 and not cellTypeNameable(t):
       result = max(result, wfLossy)
+
+proc entryValueCarriable*(ty: IRType): bool =
+  ## RFC-0016 K9d-gN5b. Whether the entry value of a module-level `var` of the
+  ## by-value type `ty` rides in the witness as a leaf position (not a heap
+  ## cell) and the replay can assign it back: the scalar leaves, a string, a
+  ## seq or array of such, a plain tuple or object of such. A type the reader
+  ## renders as a different carrier (a `distinct`, an enum, a `Rune`), a
+  ## table, set, bit set or variant, or one holding a `ref`/`ptr`, is not:
+  ## its global's entry value stays ambient (`rsAmbient`).
+  if ty == nil: return false
+  case ty.kind
+  of itBool, itInt, itFloat32, itFloat64, itString: true
+  of itSeq:
+    not isUnsupportedFieldPlaceholder(ty) and
+      ty.seqElemTy.kind in {itBool, itInt, itFloat32, itFloat64, itString}
+  of itArray:
+    ty.size > 0 and ty.elemTy.kind in {itBool, itInt, itFloat32, itFloat64, itString}
+  of itTuple:
+    if ty.isPlaceholder or ty.fields.len == 0 or rendersAsDefaultObject(ty):
+      return false
+    for f in ty.fields:
+      if not entryValueCarriable(f): return false
+    true
+  else: false
+
+proc routineGlobalOwnerForceable*(g: NimNode): bool =
+  ## RFC-0016 K9d-gN8. Whether the witness can carry `g`, as far as its
+  ## DECLARING routine goes. A routine's `{.global.}` is defined by the
+  ## backend when it generates its routine's body; a reference from other
+  ## generated code that the backend meets FIRST declares it `extern` and never
+  ## defines it (the symbol's owner is the routine, not the module), so the
+  ## program fails to link. The carried-entry assignment is such a reference,
+  ## so it is preceded by one to the owner (`forceRoutineGlobalOwners`). That
+  ## reference names the owner as a value, which holds for a top-level `proc`
+  ## or `func` only: a nested routine would capture its enclosing frame, a
+  ## method, iterator, template or macro is no value. A global owned by any
+  ## other routine is not carriable (its entry value stays ambient).
+  if not isRoutineGlobal(g): return true
+  let o = owner(g)
+  o.kind == nnkSym and symKind(o) in {nskProc, nskFunc} and
+    owner(o).kind == nnkSym and symKind(owner(o)) == nskModule
+
+proc forceRoutineGlobalOwners*(globals: openArray[NimNode]): NimNode =
+  ## RFC-0016 K9d-gN8. A reference to each distinct routine that declares a
+  ## routine-level `{.global.}` among `globals`, emitted BEFORE any code that
+  ## names the global, so the backend generates the owner's body (and with it
+  ## the global's definition) first. See `routineGlobalOwnerForceable`.
+  result = newStmtList()
+  var seen: seq[NimNode]
+  for g in globals:
+    if not isRoutineGlobal(g): continue
+    let o = owner(g)
+    var dup = false
+    for x in seen:
+      if x == o: dup = true
+    if dup: continue
+    seen.add o
+    # `discard proc` is illegal; a used-pragma `let` names it as a value, which
+    # is what makes the backend generate the routine.
+    let forced = genSym(nskLet, "nelliForceOwner")
+    result.add quote do:
+      block:
+        let `forced` {.used.} = `o`
+
+proc entryGlobals*(fn: NimNode):
+    seq[tuple[g: NimNode; p: IRParam; fixed: bool]] =
+  ## RFC-0016 PRC-15c. The module-level `var`s of `ref`/`ptr` type `fn` can
+  ## reach, each with the witness position its entry value is rendered under
+  ## (`entryGlobalParamName`). Only a type whose witness renders faithfully:
+  ## any other global keeps the value the replay process holds, and the hit
+  ## stays unconfirmed (never trusted). RFC-0016 PRC-15e: a `let` bound to
+  ## an allocation (`letAllocGlobal`) is listed `fixed`: the binding cannot
+  ## be assigned, so the replay writes the witness cell's FIELDS through the
+  ## pointer it already holds.
+  ##
+  ## RFC-0016 K9d-gN5b: widened from `ref`/`ptr` to every module-level `var`
+  ## of a by-value type `entryValueCarriable` names; the replay assigns it
+  ## (converting when the reader's carrier differs and the conversion compiles).
+  ##
+  ## RFC-0016 K9d-gN5a. THE one predicate of which globals the witness
+  ## carries: `entry_parse` marks the same names `IRGlobal.carried`, so the
+  ## walk's read of such a global's entry value is not ambient (the replay
+  ## child sets it), and any other global's is (`unwrittenAmbient`).
+  var seen: seq[string]
+  for g in calleeOuterSyms(fn):
+    let fixed = g.symKind == nskLet and letAllocGlobal(g)
+    if not isModuleGlobal(g) or (g.symKind != nskVar and not fixed): continue
+    if not routineGlobalOwnerForceable(g): continue   # K9d-gN8
+    if globalIRName(g) in seen: continue
+    seen.add globalIRName(g)
+    let ty = classifyType(g.getTypeInst).ty
+    if ty == nil or isPointerTy(ty): continue
+    # K9d-gN5b: a `ref`/`ptr` (a heap position) or a by-value type the
+    # witness renders as leaves and the replay assigns back.
+    if ty.kind notin {itRef, itPtr} and not entryValueCarriable(ty): continue
+    let p = IRParam(name: entryGlobalParamName(globalIRName(g)), ty: ty)
+    if paramsFidelity(@[p]) != wfFaithful: continue
+    result.add (g: g, p: p, fixed: fixed)
 
 proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
                         witness, target, pathTaint: NimNode;
@@ -163,6 +262,10 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
                                  afterBind,
                                  params, globals, fixedEntry)
     var setEntry = newStmtList()
+    block:
+      var gs: seq[NimNode]
+      for e in entry: gs.add e.g
+      setEntry.add forceRoutineGlobalOwners(gs)   # K9d-gN8
     for (g, k, fixed) in entry:
       let pos = newLit(k)
       if fixed:
@@ -175,6 +278,9 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
         setEntry.add quote do:
           when typeof(`childWitId`[`pos`][1]) is typeof(`g`):
             if `childWitId`[`pos`][0]: `g` = `childWitId`[`pos`][1]
+          elif compiles(typeof(`g`)(`childWitId`[`pos`][1])):
+            # RFC-0016 K9d-gN5b: a by-value global rendered as its carrier.
+            if `childWitId`[`pos`][0]: `g` = typeof(`g`)(`childWitId`[`pos`][1])
     let disarmPanic = bindSym"disarmReplayPanic"
     result = quote do:
       var `escId`: ref Exception = nil

@@ -2296,13 +2296,13 @@ const renderAsChoicesVersion* = "12"
 ##   arm's decline. Verdicts change: those writes, declined before, are decided.
 
 ## - RFC-0016 PRC-15b (580->581, renumbered from 590 at landing): the entry value of a module-level `ref` or
-##   `ptr` global is modelled (`programGlobal`, `entryValueOf`): an address as
+##   `ptr` global is modelled (`programGlobal`, `entryValueOf`; any other `var` by value too, K9d-gN5b): an address as
 ##   a `ref` parameter's, nil or a cell the property did not allocate, its
 ##   pointee free in the logical heap, one value per run shared by every read
 ##   and every aliasing parameter. A read of it taints the path
 ##   `feGlobalHavoc`: an `sxUnsat` stands for every entry value, a hit is
 ##   decided only when a replay of the compiled program (which carries the
-##   global as the process holds it) confirms it. Verdicts change: a read of
+##   global as the process holds it) confirms it; K9d-gN (976->977): that confirmation is `rsAmbient`, not trusted, as the witness does not carry the global. Verdicts change: a read of
 ##   such a global, `feGlobalReadUnmodelled` before, is decided or replay-refuted.
 
 ## - RFC-0016 W-40b (579->580, renumbered from 587 at landing): a closure iterator held in a `let` (`let c = it;
@@ -2413,6 +2413,7 @@ const renderAsChoicesVersion* = "12"
 ##   nil or a cell, PRC-15b) rides in the heap snapshot beside the parameters (`entryGlobalParamName`), the replay child assigns each
 ##   global it renders before the property runs, and the native judge (`pinFind`) does the same (`SymexResult.entryApply`). A hit through
 ##   it is then a trusted `sxSat` where the compiled program takes it; an `sxUnsat` is unchanged.
+##   K9d-gN5b widens the set the witness carries to the by-value globals `entryValueCarriable` names.
 ## - RFC-0016 PRC-53b (596->597, renumbered from 609 at landing): an `{.cast(uncheckedAssign).}` discriminator write is modelled on three more shapes. A scalar-only
 ##   variant with a hook of its own (`vNoCopyMem`: `=copy` as `{.error.}`, `=sink`) zeroes the case (`effectiveDiscMode`:
 ##   `dwmZeroing`), so the new arm reads 0 where it was a fresh value. A write through a `ref` or `ptr` variant is the
@@ -2771,7 +2772,12 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 slice 114mt'' (974->975): `checkExact`'s uncapped route asks a query that mentions a string / seq but has no leaf to cap theory-free first (`groundFactsFirst`: no sequence theory plus `seqRangeFacts`, under `factsFirstRLimit`), returning its UNSAT before the sequence search. An unknown can become UNSAT. No key bytes change.
 ## - RFC-0016 HRV-13e item 2 (975->976, a placeholder number): the value-level `if` join (`mergeValueIf`, with the `elif` and `case` forms) is the concolic follow walk's only. The whole-run gate's tail walk (`tailGate`) follows the witness's own arm, which its pins decide, as it did before the join: the join built both arms' terms (`ite(k > 0, "pos", "neg" ++ str.from_int(k))`), spent the run's tail budget and failed a replay-confirmed sat closed (`ubTailUnverified`). Verdicts change (a trusted sat where the tail was unverified); key bytes unchanged.
 ## - RFC-0016 K9d-wit1 (976->980): a `ptr` witness whose pointee is a container (`seq`, `array`, `Table`, `HashSet`, `distinct`) or an `UncheckedArray[T]` renders a real allocated pointee (the model's contents, or for an `UncheckedArray` one zeroed element: the walker models none) where it rendered `nil` and a path through the non-nil case replayed as a miss; a trusted `sxSat` now replays natively. Verdicts change (replay outcomes of `ptr` to container witnesses); key bytes unchanged.
-const symexWalkerVersion* = "980"
+## - RFC-0016 K9d-gN (976->977): a candidate whose path read the entry value of a module-level global no write on it set (`feGlobalHavoc` from an unwritten global, `scAmbient`) and whose replay confirms the hit settles `rsAmbient`, not `rsConfirmed`: the replay child is forked from the host, so it ran under the host's globals, which the witness does not carry (`pinFind`, a fresh process, failed on the same witness). Not a `{.noinit.}` local, a variant's bytes or an opaque call's havoc, which the replay reproduces. Such candidates are replayed after the others, so a trusted claim on another path still wins; an `rsAmbient` claim is never stored (`cacheable`), and the verdict encoding is version 5 (`scAmbient`, `rsAmbient`). Verdicts change: such claims go from trusted `rsConfirmed` to untrusted `rsAmbient`, with status `sxSat` unchanged; key bytes unchanged.
+## - RFC-0016 K9d-gN5a (977->978): a read of the entry value of a module-level `ref`/`ptr` global the witness carries (`entryGlobals` in `replay_emit`, marked `IRGlobal.carried` by `entry_parse`: a `var`, or a `let` bound to an allocation, of a faithfully rendered type) is not ambient: the replay child sets it from the witness, so its hit stays a trusted `rsConfirmed` (`unwrittenAmbient` consults the part's `glPartHavoc` kind). Every other global's entry value stays ambient. Verdicts change: those claims return to trusted; key bytes change for a program with a carried global (`!ca`).
+## - RFC-0016 K9d-gN5b (978->979): the carried set widens from `ref`/`ptr` globals to every module-level `var` whose entry value rides in the witness as leaves and the replay assigns back (`entryValueCarriable` in `replay_emit`: a bool, int, float, string, a seq or array of those, a plain tuple or object of those). `entryGlobalPositions` extracts such a global's leaves like a parameter's (`RawWitness.entryNames` marks the read), and the replay child and the native judge assign it (`g = typeof(g)(v)` where the reader renders a carrier). A read of its entry value is not ambient: a hit stays a trusted `rsConfirmed`, and is cached. A global of any other type (a `distinct`, enum-less carrier, table, set, variant, one holding a `ref`) stays ambient (`rsAmbient`, never trusted or cached). Verdicts change: those claims return to trusted; key bytes change for a program with a carried global (`!ca`).
+## - RFC-0016 K9d-gN8 (979->981, 980 is held by wit1): a routine's `{.global.}` is carried only when its owner is a top-level `proc`/`func` (`routineGlobalOwnerForceable`), which the emitted entry assignment names first (`forceRoutineGlobalOwners`) so the backend defines the global before any reference: a carried routine global used to fail to link. A global of any other owner (a nested routine, method) is no longer carried and its entry read is ambient (`rsAmbient`). Verdicts change for those; key bytes change (`!ca` no longer names them).
+## - RFC-0016 K9d integration (980 + 981 -> 982): the merge of K9d-wit1 (980) and K9d-gN..gN8 (977..981), each bumped from 976 on its own lane; the merged walker carries both changes, so it is renumbered past either. No semantics beyond the two lanes; key bytes as gN8.
+const symexWalkerVersion* = "982"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -9278,7 +9284,8 @@ proc canonicalize*(prog: SymexProgram): string =
       (if g.hiddenRoute.len > 0: "!hidden" else: "") &   ## RFC-0005 S8cs
       (if g.readClosed: "!rc" else: "") &   ## RFC-0016 HRV-24g
       (if g.routineIds: "!ids" else: "") &   ## RFC-0016 HRV-07i (9)
-      (if g.nonNil: "!nn" else: "")   ## RFC-0016 PRC-15e
+      (if g.nonNil: "!nn" else: "") &   ## RFC-0016 PRC-15e
+      (if g.carried: "!ca" else: "")   ## RFC-0016 K9d-gN5a
   let glPart = if glParts.len == 0: "" else: ";gl=[" & glParts.join(",") & "]"
   # RFC-0005 W1: the user exception hierarchy decides which handler catches a
   # raise and whether it is a defect, and is not in the IR (a type is named,

@@ -101,6 +101,13 @@ from ./s8cu_helpers import nativeRun, hitsTarget, pinFind
 
 var gLimit163rev = 10
 
+proc setLimit163() {.symexOpaque.} =
+  ## RFC-0016 K9d-gN7: a plain `int` global's entry value is carried by the
+  ## witness, so a bare read is decided by the value the witness picks, not by
+  ## the host's. The opaque write makes the read the havoc of a call the replay
+  ## reproduces (the limit is 10 there), which is the shape this file pins.
+  gLimit163rev = 10
+
 proc readsGlobal163(x: int) =
   ## No opaque call anywhere -- purely a global READ. The ONLY way to reach
   ## the target is a witness with `x > gLimit163rev`; the walker cannot
@@ -112,6 +119,7 @@ proc readsGlobal163(x: int) =
   ## candidate replayed against the real global (10 here), and an UNSAT
   ## would hold for every entry value. Before S8as: `feGlobalReadUnmodelled`,
   ## an `sxUnknown` decline.
+  setLimit163()
   if x > gLimit163rev:
     symexTarget("overLimit")
 

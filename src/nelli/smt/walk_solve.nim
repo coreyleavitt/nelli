@@ -2009,23 +2009,31 @@ proc buildHeapSnapshot*(m: Z3Model, w: var RawWitness, env: Env,
       break
   b.entries
 
-proc entryGlobalPositions(env: Env): tuple[env: Env; params: seq[IRParam]] =
+proc entryGlobalPositions(env: Env): tuple[env: Env; params: seq[IRParam];
+                                          valueParams: seq[IRParam]] =
   ## RFC-0016 PRC-15c. The `ref`/`ptr` globals whose entry value this run
   ## read (`globalEntryVals`), as witness positions beside the parameters: the
   ## heap snapshot then holds the cell each one is (or nil), and the replay
   ## sets the global to it. Named by `entryGlobalParamName`.
+  ## RFC-0016 K9d-gN5b: and a by-value global the witness carries
+  ## (`IRGlobal.carried`, `entryGlobals`' predicate) the run read, as
+  ## `valueParams`: its leaves are extracted like a parameter's, under the same
+  ## name.
   result.env = env
   var names: seq[string]
   for name in globalEntryVals.keys: names.add name
   sort(names)
   for name in names:
     let g = programGlobal(name)
-    if g.isNone or g.get.ty == nil or g.get.ty.kind notin {itRef, itPtr}:
-      continue
+    if g.isNone or g.get.ty == nil: continue
     if isPointerTy(g.get.ty): continue
     let pn = entryGlobalParamName(name)
-    result.env[pn] = globalEntryVals[name]
-    result.params.add IRParam(name: pn, ty: g.get.ty)
+    if g.get.ty.kind in {itRef, itPtr}:
+      result.env[pn] = globalEntryVals[name]
+      result.params.add IRParam(name: pn, ty: g.get.ty)
+    elif g.get.carried:
+      result.env[pn] = globalEntryVals[name]
+      result.valueParams.add IRParam(name: pn, ty: g.get.ty)
 
 proc extractWitness*(m: Z3Model, env: Env, params: seq[IRParam]): RawWitness =
   result.paramOrder = newSeq[string](params.len)
@@ -2038,6 +2046,9 @@ proc extractWitness*(m: Z3Model, env: Env, params: seq[IRParam]): RawWitness =
   # RFC-0016 PRC-15c: the global entry values ride in it, after the
   # parameters (`paramOrder` stays the parameters').
   let eg = entryGlobalPositions(env)
+  for p in eg.valueParams:
+    result.entryNames.add p.name
+    extractFromSymVal(m, result, p.name, eg.env[p.name])
   result.heapSnapshot = buildHeapSnapshot(m, result, eg.env, params & eg.params)
 
 proc modelPins*(m: Z3Model, env: Env, params: seq[IRParam]):

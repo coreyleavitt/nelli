@@ -727,7 +727,7 @@ var pending {.threadvar.}: PendingDegrade
   ## lowering rolls back) is stated where the queue is.
 
 proc queueDegrade*(kind: SymexErrorKind; msg: string;
-                   ub: set[UbKind] = {}) =
+                   ub: set[UbKind] = {}; ambient = false) =
   ## RFC-0005 S1: the LOWERING-sink sibling of `degrade(w, kind, msg)` (which
   ## lives after `WalkCtx`). For sites with no `w: var WalkCtx`/`Path` in
   ## scope — `lower()` and the pure helpers it calls. Performs both acts from
@@ -741,7 +741,8 @@ proc queueDegrade*(kind: SymexErrorKind; msg: string;
                                             msg: msg, scope: walkSite())
     # RFC-0005 S8: a lowering decline is recorded by the walk that reached
     # it -- its reach is the record itself (`dskWalkSite`).
-  pending.taint = pending.taint + pathTaint(classOf(kind))
+  pending.taint = pending.taint + pathTaint(classOf(kind)) +
+                  (if ambient: {scAmbient} else: {})   # RFC-0016 K9d-gN
   pending.ub = pending.ub + ub     # RFC-0016 W1-d3
 
 proc queueDegrade*(taint: Taint; ub: set[UbKind] = {}) =

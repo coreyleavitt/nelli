@@ -2744,7 +2744,8 @@ proc noinitReturnDegrade*(retVal: SymVal; w: var WalkCtx): Option[Degrade] =
     return none(Degrade)
   some(w.degrade(unwrittenKind(noinitResultPart),
                  unwrittenMsg(noinitResultPart),
-                 ub = unwrittenUb(noinitResultPart)))
+                 ub = unwrittenUb(noinitResultPart),
+                 ambient = unwrittenAmbient(noinitResultPart)))
 
 proc observeRecvPart*(p: Path; part: SymVal; w: var WalkCtx): Option[Degrade] =
   ## RFC-0005 S8cd. A receiver arm reads `part` of its receiver (`recvValue`
@@ -2754,7 +2755,8 @@ proc observeRecvPart*(p: Path; part: SymVal; w: var WalkCtx): Option[Degrade] =
   let unwritten = unwrittenIn(part, simplified = true)
   if unwritten.len == 0: return none(Degrade)
   let d = w.degrade(unwrittenKind(unwritten), unwrittenMsg(unwritten),
-                    ub = unwrittenUb(unwritten))
+                    ub = unwrittenUb(unwritten),
+                    ambient = unwrittenAmbient(unwritten))
   if unwrittenKind(unwritten) != feGlobalHavoc: return some(d)
   taintInPlace(p, d)
   none(Degrade)

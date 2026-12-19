@@ -101,22 +101,31 @@ suite "RFC-0005 S8cr (a) -- a live sevError cap decline beside a clean witness":
 # each replay outcome is fixed whatever the solver picks.
 var freshGlobal = false
 
+proc freshOpaque(): bool =
+  ## RFC-0016 K9d-gN7: a plain `bool` global's entry value is carried by the
+  ## witness, so a bare read is no candidate. The opaque write makes the read
+  ## the havoc of a call the replay reproduces (the global is false there).
+  proc setFresh() {.symexOpaque.} =
+    freshGlobal = false
+  setFresh()
+  freshGlobal
+
 proc faConfirm(a: bool) =
-  let o = freshGlobal and (a or not a)
+  let o = freshOpaque() and (a or not a)
   if not o:
     symexTarget("s8cr_fa_confirm")
 
 proc faRefute(a: bool) =
-  let o = freshGlobal and (a or not a)
+  let o = freshOpaque() and (a or not a)
   if o:
     symexTarget("s8cr_fa_refute")
 
 proc faRaiseConfirm(a: bool) =
-  let o = freshGlobal and (a or not a)
+  let o = freshOpaque() and (a or not a)
   assert o, "s8cr raise"          # fails for real on every input
 
 proc faRaiseRefute(a: bool) =
-  let o = freshGlobal and (a or not a)
+  let o = freshOpaque() and (a or not a)
   assert not o, "s8cr raise"      # holds for real on every input
 
 proc faCap(x, a, b: int) =

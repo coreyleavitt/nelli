@@ -13,6 +13,7 @@
 import std/[unittest, strutils, sets]
 import nelli/symex
 import nelli/smt/canonicalize
+import nelli/smt/soundness
 from ./s8cu_helpers import pinFind
 import nelli/engine/markers
 
@@ -111,6 +112,44 @@ proc entryAfterElemWrite(p: ptr int; k: int) =
   gN[0] = k
   if p != nil and p[] == 3: symexTarget("p_ini")
 
+var gOwn: int
+
+proc opSetOwn(a: int) {.symexOpaque.} =
+  gOwn = a
+
+proc ownedThenRead(v: int) =
+  # RFC-0016 K9d-gN: the walk writes `gOwn` before the opaque call reads or
+  # sets it, so no entry value of a global is observed: the replay's child
+  # carries the whole state from the witness.
+  gOwn = 0
+  opSetOwn(v)
+  if v == 5 and gOwn == 5: symexTarget("k9gn_own")
+
+type GCell = ref object
+  v: int
+
+var gCarried: GCell
+
+proc carriedEntryRead(k: int) =
+  # RFC-0016 K9d-gN5a: a module-level `var` of a `ref` type is carried by the
+  # witness (`entryGlobals`): the replay child sets it, so a hit through its
+  # entry value is the witness's own, not the host's, and stays trusted.
+  if gCarried != nil and gCarried.v == k and k == 7:
+    symexTarget("k9gn5a_carried")
+
+var gScalar: int
+
+proc scalarEntryRead(k: int) =
+  # RFC-0016 K9d-gN5b: a scalar module-level `var` is carried too.
+  if gScalar == 41 and k == 3: symexTarget("k9gn5b_scalar")
+
+type GDist = distinct int
+var gDist: GDist
+
+proc distinctEntryRead(k: int) =
+  # A `distinct` global is rendered as its base: not carried, so ambient.
+  if int(gDist) == 41 and k == 3: symexTarget("k9gn5b_distinct")
+
 proc popMayDangle(p: ptr int) =
   # A resize may move the buffer: still declines, on this path.
   discard gN.pop()
@@ -145,7 +184,65 @@ suite "S8cd item 2: a ptr of unknown origin over a global's entry cell":
     let r = pinFind(entryAfterElemWrite, tLabel("p_ini"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status in {sxSat, sxUnknown, sxRaised}
+    check r.errors.hasKind(feGlobalHavoc)   # K9d-gN: strengthened
     check not r.errors.hasKind(feUnsupportedOp)
+
+  test "K9d-gN5b: a seq global's entry value reproduces from the witness, trusted":
+    # The original K9d-gN case. The host's `gN = @[1]` is not what the hit
+    # needs: the witness carries `gN` (`entryGlobals`) and the replay child
+    # assigns it, so the claim is the witness's own, in a fresh process too.
+    gN = @[1]
+    let r = symexFind(entryAfterElemWrite, tLabel("p_ini"))
+    checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+    check r.status == sxSat
+    check r.soundness.replay == rsConfirmed
+    check r.trusted
+    check r.errors.hasKind(feGlobalHavoc)
+    check scAmbient notin r.soundness.pathTaint
+
+  test "K9d-gN5b: a scalar global's entry value is carried, trusted":
+    gScalar = 0   # the host's value is not the one the hit needs
+    let r = symexFind(scalarEntryRead, tLabel("k9gn5b_scalar"))
+    checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+    check r.status == sxSat
+    check r.soundness.replay == rsConfirmed
+    check r.trusted
+    check scAmbient notin r.soundness.pathTaint
+    # The witness carries the global's value: applying it sets the global.
+    check r.entryApply.apply != nil
+    r.entryApply.apply()
+    check gScalar == 41
+    r.entryApply.restore()
+    check gScalar == 0
+
+  test "K9d-gN5b: a global the witness cannot carry stays ambient, not trusted":
+    # `distinct` renders as its base, which `entryValueCarriable` does not
+    # carry: the replay child, forked from this process, runs with the host's
+    # value and confirms a witness that does not set it.
+    gDist = GDist(41)
+    let r = symexFind(distinctEntryRead, tLabel("k9gn5b_distinct"))
+    checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+    check r.status == sxSat
+    check r.soundness.replay == rsAmbient
+    check not r.trusted
+    check r.errors.hasKind(feGlobalHavoc)
+    gDist = GDist(0)
+
+  test "K9d-gN: a global the walk owns stays a trusted replay-confirmed hit":
+    let r = symexFind(ownedThenRead, tLabel("k9gn_own"))
+    checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+    check r.status == sxSat
+    check r.soundness.replay == rsConfirmed
+    check r.trusted
+    check r.errors.hasKind(feGlobalHavoc)   # the opaque call's havoc
+
+  test "K9d-gN5a: a carried ref global's entry value stays a trusted hit":
+    let r = symexFind(carriedEntryRead, tLabel("k9gn5a_carried"))
+    checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+    check r.status == sxSat
+    check r.soundness.replay == rsConfirmed
+    check r.trusted
+    check scAmbient notin r.soundness.pathTaint
 
   test "a pop still declines: the pointer may dangle":
     let r = symexFind(popMayDangle, tLabel("p_dangle"))
@@ -262,3 +359,9 @@ suite "S8cd item 5: a receiver is not observed whole":
 suite "S8cd":
   test "walker floor":
     check parseInt(symexWalkerVersion) >= 249
+  test "K9d-gN walker floor":
+    check parseInt(symexWalkerVersion) >= 977
+  test "K9d-gN5a walker floor":
+    check parseInt(symexWalkerVersion) >= 978
+  test "K9d-gN5b walker floor":
+    check parseInt(symexWalkerVersion) >= 979

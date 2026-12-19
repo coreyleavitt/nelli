@@ -120,10 +120,13 @@ suite "RFC-0005 batch 10: integration":
     clean(setChr, "sch_dead", sxUnsat)
 
   test "a store through a ptr that may address a global's field":
-    # The dead label is a proof over both worlds, aliased or not; the live one
-    # stays a decline until a replay can aim the pointer at the global.
+    # The dead label is a proof over both worlds, aliased or not. The live one
+    # is a hit through the aliased world: the witness carries `gPr`'s entry
+    # value (RFC-0016 K9d-gN5b) and the replay aims the pointer at the field
+    # (`ptrAimPath`), so the replay confirms it.
     declines(fieldPtr, "fp", "gPr.y"):
-      check r.status == sxUnknown
+      check r.status == sxSat
+      check r.soundness.replay == rsConfirmed
       check r.errors.named(feGlobalHavoc)
     block:
       let r = symexFind(fieldPtr, tLabel("fp_dead"))

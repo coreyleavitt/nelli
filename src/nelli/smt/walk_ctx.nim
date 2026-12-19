@@ -170,7 +170,8 @@ var currentClosureCallErrors* {.threadvar.}: seq[SymexErrorInfo]
 
 proc degrade*(w: var WalkCtx; kind: SymexErrorKind; msg: string;
              sink = dsWalk; scope = walkSite();
-             ub: set[UbKind] = {}; cap = ckNone): Degrade =
+             ub: set[UbKind] = {}; cap = ckNone;
+             ambient = false): Degrade =
   ## RFC-0005 S1 (§2.2 "One funnel performs all three acts"). THE way a
   ## walk-level degrade site (one with `w: var WalkCtx` in scope) records a
   ## classified degrade and obtains its `Degrade` token:
@@ -222,7 +223,10 @@ proc degrade*(w: var WalkCtx; kind: SymexErrorKind; msg: string;
   of dsUnknownExn:
     unknownExnWarnings.add info         # threadvar: fallback
     w.unknownExnWarnings.add info       # CR-9 Stage 5: LIVE WalkCtx field
-  Degrade(path: pathTaint(classOf(kind)), ub: ub)
+  # RFC-0016 K9d-gN: `ambient` joins `scAmbient` beside the kind's own
+  # taint, for the unwritten-global read sites only (`unwrittenAmbient`).
+  Degrade(path: pathTaint(classOf(kind)) + (if ambient: {scAmbient} else: {}),
+          ub: ub)
 
 proc halted*(w: var WalkCtx; kind: SymexErrorKind; msg: string;
             scope = walkSite(); sink = dsWalk; cap = ckNone): Survivors

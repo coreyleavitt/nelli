@@ -176,7 +176,7 @@ suite "K2F-1: mayWriteRoot reads a writing magic":
     exact(lSwap, "lsw_new", "lsw_old")
     exact(lObjInc, "loi_new", "loi_old")
   test "precision: a read-only body stays decided":
-    check symexFind(lRead, tLabel("lr_old")).status == sxSat
+    check pinFind(lRead, tLabel("lr_old")).status == sxSat
 
 suite "K2F-1: a call through a proc field may resize or rearm":
   test "RED was sxSat (a freed element read as the old one); now declined":
@@ -200,11 +200,11 @@ suite "K2F-1: scanShapeReceiverMutated reads a magic mutation":
     let a = symexFind(bInfix, tLabel("binfix_dead"))
     checkpoint $a.status & "\n" & show(a.errors)
     check a.status != sxSat
-    check symexFind(bInfix, tLabel("binfix_live")).status == sxSat
+    check pinFind(bInfix, tLabel("binfix_live")).status == sxSat
     let b = symexFind(bInc, tLabel("binc_dead"))
     checkpoint $b.status & "\n" & show(b.errors)
     check b.status != sxSat
-    check symexFind(bInc, tLabel("binc_live")).status == sxSat
+    check pinFind(bInc, tLabel("binc_live")).status == sxSat
 
 suite "K2F-1: the walker version":
   test "floor":

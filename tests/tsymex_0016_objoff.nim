@@ -90,7 +90,7 @@ suite "PRC-07: --objChecks:off":
     check r.trusted
 
   test "the subtype side of a pick is exact, the Base side is a finding":
-    let r = symexFind(sutPick, tLabel("hit"))
+    let r = pinFind(sutPick, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxSat
     check r.witness[0] > 0
@@ -117,6 +117,7 @@ suite "PRC-07: --objChecks:off":
 
   test "tUndefined asks for the failing input":
     let r = symexFind(sutPick, tUndefined({UbKind(ubInvalidObjConversion)}))
+    # k9d-witness: a tUndefined witness is undefined behaviour, which no native run can confirm (K10 pins UB cells with pinUndefined, never by replay)
     check r.status == sxSat
     check r.witness[0] <= 0
     check not r.trusted

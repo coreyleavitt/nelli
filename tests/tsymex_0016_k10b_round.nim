@@ -88,7 +88,7 @@ suite "K10b: whole-run definedness":
   test "(a) an undefined op after the label untrusts the sxSat, carrying its kind":
     pinUndefined(sutTailOverflow, cellKey(axDefinedness, "add/signedWide"),
                  UbKind(ubSignedOverflow))
-    let r = symexFind(sutTailOverflow, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(sutTailOverflow, tLabel("hit"), pinSettingsConst)
     checkpoint show(r.errors)
     check r.status == sxSat
     check not r.trusted
@@ -105,7 +105,7 @@ suite "K10b: whole-run definedness":
   test "(c) an opaque foreign call with no row after the label: untrusted":
     pinUndefined(sutTailForeign, cellKey(axDefinedness, "call/opaqueBody"),
                  UbKind(ubTailUnverified))
-    let r = symexFind(sutTailForeign, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(sutTailForeign, tLabel("hit"), pinSettingsConst)
     checkpoint show(r.errors)
     check r.status == sxSat
     check not r.trusted
@@ -115,7 +115,7 @@ suite "K10b: whole-run definedness":
   test "(d) a lossy witness whose pins cover the choices: tail-checked, trusted":
     # The second walk needs the model's pins, not the rendered value
     # (section 9.1 item 3: "cannot be followed" is the condition).
-    let r = symexFind(sutLossy, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(sutLossy, tLabel("hit"), pinSettingsConst)
     checkpoint show(r.errors)
     check r.status == sxSat
     check r.trusted
@@ -123,23 +123,23 @@ suite "K10b: whole-run definedness":
     check r.witness[1] == 7
 
   test "(d2) a lossy witness with an undefined tail: untrusted, by the tail's kind":
-    let r = symexFind(sutLossyOverflow, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(sutLossyOverflow, tLabel("hit"), pinSettingsConst)
     checkpoint show(r.errors)
     check r.status == sxSat
     check not r.trusted
     check UbKind(ubSignedOverflow) in r.soundness.undefinedKinds
 
   test "(e) gate off: 0.9.2's verdict, trusted on its prefix":
-    let r = symexFind(sutTailOverflow, tLabel("hit"), gateOff)
+    let r = pinFind(sutTailOverflow, tLabel("hit"), gateOff)
     checkpoint show(r.errors)
     check r.status == sxSat
     check r.trusted
     check r.soundness.undefinedKinds == {}
     check r.witness[0] > 100
-    let r2 = symexFind(sutTailForeign, tLabel("hit"), gateOff)
+    let r2 = pinFind(sutTailForeign, tLabel("hit"), gateOff)
     check r2.status == sxSat
     check r2.trusted
-    let r3 = symexFind(sutLossy, tLabel("hit"), gateOff)
+    let r3 = pinFind(sutLossy, tLabel("hit"), gateOff)
     check r3.status == sxSat
     check r3.trusted
 
@@ -172,7 +172,7 @@ suite "K10b: whole-run definedness":
     defer:
       delEnv("NELLI_WALK_UNITS_LOG")
       removeFile(log)
-    let r = symexFind(sutLossy, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(sutLossy, tLabel("hit"), pinSettingsConst)
     check r.status == sxSat
     check r.trusted
     var tail = -1
@@ -200,7 +200,7 @@ suite "K10b: whole-run definedness":
     # call's result is a fresh constant bound in the path's `pc`, so the
     # branch read as undecided and the walk went on without the arm's
     # bindings: `weInternalWalkerFault` (`eqBV` on an unbound string).
-    let r = symexFind(sutTailCallBranch, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(sutTailCallBranch, tLabel("hit"), pinSettingsConst)
     checkpoint show(r.errors)
     check r.status == sxSat
     check r.trusted
@@ -230,7 +230,7 @@ suite "K10b: an undecided branch in the tail fails closed":
     # neither arm's bindings and walking on would skip the overflow. Since
     # W3-z R6 the tail walk forks the open branch and walks both arms, so the
     # verdict carries the overflow's own kind, not `ubTailUnverified`.
-    let r = symexFind(sutTailUndecided, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(sutTailUndecided, tLabel("hit"), pinSettingsConst)
     checkpoint show(r.errors)
     check r.status == sxSat
     check not r.trusted
@@ -272,7 +272,7 @@ suite "W3-z R6: the winner's tail walk over-approximates an open branch":
     # The winner's tail walk forks the open branch both ways, as a
     # candidate's does (R2), and finds no undefined arm. Before R6 it read
     # the branch as undecided and failed closed (`ubTailUnverified`).
-    let r = symexFind(sutTailUndecidedDefined, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(sutTailUndecidedDefined, tLabel("hit"), pinSettingsConst)
     checkpoint show(r.errors)
     checkpoint $r.soundness
     check r.status == sxSat
@@ -283,7 +283,7 @@ suite "W3-z R6: the winner's tail walk over-approximates an open branch":
     check nativeDefinedOnBothArms(sutTailUndecidedDefined, r.witness[0], -1, 1)
 
   test "(i3) an open loop guard in the tail, defined body: trusted":
-    let r = symexFind(sutTailUndecidedLoop, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(sutTailUndecidedLoop, tLabel("hit"), pinSettingsConst)
     checkpoint show(r.errors)
     checkpoint $r.soundness
     check r.status == sxSat
@@ -311,7 +311,7 @@ suite "K10b: an unconstrained ref's nil constant is pinned by completion":
   test "version floor (modelPins over the path's own heaps at 308)":
     check parseInt(symexWalkerVersion) >= 308
   test "(j) a tail branch on a ref param's nil-ness decides; native agrees":
-    let r = symexFind(sutTailRefNil, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(sutTailRefNil, tLabel("hit"), pinSettingsConst)
     checkpoint show(r.errors)
     check r.status == sxSat
     # Never undecided: the branch follows the witness's own `p`.
@@ -354,7 +354,7 @@ suite "W3-z int2: a string-backed seq[byte] parameter is pinned":
     defer:
       delEnv("NELLI_WALK_UNITS_LOG")
       removeFile(log)
-    let r = symexFind(sutTailByteScan, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(sutTailByteScan, tLabel("hit"), pinSettingsConst)
     checkpoint show(r.errors)
     checkpoint $r.soundness
     check r.status == sxSat

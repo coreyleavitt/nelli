@@ -82,10 +82,10 @@ suite "PRC-03: a witness pointer aimed at a global":
     check gValue == 7
     gValue = 1
   test "a hit the aimed global contradicts is never sat":
-    let r = symexFind(hOther, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(hOther, tLabel("hit"), pinSettingsConst)
     checkpoint $r.status & " " & show(r.errors)
     check not (r.status == sxSat and r.trusted)
   test "a store of the value already there hits nowhere":
-    let r = symexFind(hSame, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(hSame, tLabel("hit"), pinSettingsConst)
     checkpoint $r.status & " " & show(r.errors)
     check not (r.status == sxSat and r.trusted)

@@ -126,7 +126,7 @@ suite "RFC-0016 K7c -- a converted cap halt is a cut, not a clean unsat":
     pinCap(k7cHeap, "ckHeapDepth", tLabel("k7c_heap"), depthTwo)
 
   test "the same heap SUT within its budget is reached":
-    check symexFind(k7cHeap, tLabel("k7c_heap")).status == sxSat
+    check pinFind(k7cHeap, tLabel("k7c_heap")).status == sxSat
 
   test "RED: pinCap fails on a run that these caps did not cut":
     expect PinFailure:

@@ -462,7 +462,8 @@ suite "RFC-0016 PRC-53e: a packed object":
       discard pinExact(pkB, uk, domain = du)
       discard pinExact(pkBSat, uk, domain = du)
   test "a packed formal of one `case` part is admitted":
-    let r = pinFind(pkParam, tLabel("hit"))
+    let r = symexFind(pkParam, tLabel("hit"))
+    # k9d-witness: the parameter is a {.packed.} case object; the toolchain sizes it 6 in Nim but 9 in C, so any native seq of it overflows the heap and no native replay of it can run (pinned by tsymex_0016_pkdom_packed_variant_domain until the patched toolchain ships)
     check r.status == sxSat
     check symexFind(pkParamWrong, tLabel("hit")).status == sxUnsat
   test "a plain packed object is admitted (PRC-53f)":

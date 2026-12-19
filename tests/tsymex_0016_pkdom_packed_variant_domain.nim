@@ -1,8 +1,21 @@
-## The generated native domain of a `{.packed.}` variant object (the domain
-## `pinFind` builds for a formal of that type) is built without corrupting
-## the heap, and holds one value per discriminator arm.
-import std/[unittest, strutils]
-import ./s8cu_helpers
+## PKDOM: the toolchain defect that keeps a `{.packed.}` variant object out
+## of native replay.
+##
+## Nim's C codegen emits a packed variant as
+## `struct __attribute__((packed)) Pk { NU8 k; union { .. }; }` and leaves the
+## anonymous union of the `case` part unpacked. Nim's own `sizeof(Pk)` is the
+## packed 6, C's is 9. The seq runtime (`seqs_v2`) allocates `sizeof(T) * n`
+## by Nim's figure while C indexes `data[i]` at a stride of 9, so every
+## `seq[Pk]` of more than a few elements writes past its block. The native
+## judge (`pinFind`) must build a `seq` of a formal's type for its generated
+## domain, so a packed-variant formal cannot be replayed natively: the
+## prc53c/d/e overlays decline those checks (`# k9d-witness:`) and cite this
+## pin.
+##
+## This suite is a tripwire. When it fails, Nim and C agree on the size: the
+## patched toolchain has shipped, and the prc53c/d/e declines must be
+## converted to `pinFind`.
+import std/unittest
 
 type
   K = enum kA, kB, kC
@@ -14,34 +27,20 @@ type
       c: uint32
     of kC: discard
 
-# The child form of the runtime-defect pin below: the plain reproducer, no
-# nelli code. Growing a `seq` of a `{.packed.}` variant corrupts the heap.
-crashForms:
-  case crashForm()
-  of "packedSeqGrowth":
-    var s: seq[Pk]
-    for i in 0 ..< 1280: system.setLen(s, s.len + 1)
-  else: discard
+proc cSizeof[T](x: T): int =
+  ## C's `sizeof` of `T`, read through a value so no mangled name is spelled.
+  {.emit: [result, " = (NI)sizeof(", x, ");"].}
 
-suite "PKDOM: the domain of a packed variant":
-  test "boundaryOf(Pk) builds, with every arm":
-    for round in 0 ..< 200:
-      let d = boundaryOf(Pk)
-      var seen: array[K, bool]
-      for v in d.values: seen[v.k] = true
-      check seen[kA] and seen[kB] and seen[kC]
-      var junk: seq[string]          # churn the allocator after the build
-      for i in 0 ..< 64: junk.add newString(40 + i)
-
-  test "packed variant seq growth corrupts the heap (Nim runtime defect, toolchain)":
-    # The reason `boundaryOf` builds every object domain at its final size.
-    # This pins the defect itself: when it passes the toolchain is fixed, so
-    # this assertion goes red, and the pin is flipped (and `domFlatten` may
-    # go back to growing).
-    let (rc, output, timedOut) = runCrashForm("packedSeqGrowth")
-    check not timedOut
-    check rc != 0 and "NELLI_CRASH_FORM_RETURNED" notin output
-    if rc == 0:
-      checkpoint "the Nim runtime defect (growing a seq of a packed variant " &
-        "corrupts the heap) no longer reproduces: the toolchain is fixed; " &
-        "flip this pin and revisit domFlatten"
+suite "PKDOM: the packed variant size defect (Nim codegen, pinned)":
+  test "Nim and C disagree on sizeof of a packed variant (the unpacked " &
+       "anonymous union; pinned until the patched toolchain ships)":
+    var v = Pk(k: kA, i: 1)
+    let nimSize = sizeof(Pk)
+    let cSize = cSizeof(v)
+    checkpoint "Nim sizeof(Pk) = " & $nimSize & ", C sizeof = " & $cSize
+    check nimSize == 6
+    check cSize == 9
+    if cSize == nimSize:
+      checkpoint "Nim codegen defect fixed: C now packs the anonymous union " &
+        "of a packed variant, so the toolchain is patched. Flip this pin and " &
+        "convert the prc53c/d/e k9d-witness declines to pinFind"

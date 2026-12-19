@@ -32,7 +32,11 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status == sxSat: $r.witness else: "-")
   r
 
-from ./s8cu_helpers import nativeHits
+template note(r: untyped; label: string) =
+  checkpoint label & ": " & $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status == sxSat: $r.witness else: "-")
+
+from ./s8cu_helpers import nativeHits, pinFind
 
 type E4 = enum e0, e1, e2, e3
 
@@ -114,30 +118,40 @@ suite "S8bv (1): for x in a builtin set":
     check verdict(itInt8First, "bv_it_int8_first").status == sxUnsat
   test "a set variable is re-read at every step, as items does":
     check "bv_it_mutate_sym" in nativeHits(itMutateSym())
-    let r = verdict(itMutateSym, "bv_it_mutate_sym")
+    let r = pinFind(itMutateSym, tLabel("bv_it_mutate_sym"))
+    note(r, "bv_it_mutate_sym")
     check r.status == sxSat
     check r.errors.len == 0
   test "a set expression is evaluated once":
     check "bv_it_mutate_temp" in nativeHits(itMutateTemp())
-    let r = verdict(itMutateTemp, "bv_it_mutate_temp")
+    let r = pinFind(itMutateTemp, tLabel("bv_it_mutate_temp"))
+    note(r, "bv_it_mutate_temp")
     check r.status == sxSat
     check r.errors.len == 0
   test "a range set binds values of the range":
     check verdict(itRange, "bv_it_range").status == sxUnsat
-    check verdict(itRange, "bv_it_range_sum").status == sxSat
+    let r_bv_it_range_sum = pinFind(itRange, tLabel("bv_it_range_sum"))
+    note(r_bv_it_range_sum, "bv_it_range_sum")
+    check r_bv_it_range_sum.status == sxSat
     check "bv_it_range_sum" in nativeHits(itRange({8, 9}))
   test "a bool set: false first":
-    check verdict(itBool, "bv_it_bool").status == sxSat
+    let r_bv_it_bool = pinFind(itBool, tLabel("bv_it_bool"))
+    note(r_bv_it_bool, "bv_it_bool")
+    check r_bv_it_bool.status == sxSat
     check verdict(itBool, "bv_it_bool_rev").status == sxUnsat
     check "bv_it_bool" in nativeHits(itBool({false, true}))
   test "the empty set runs no iteration":
     check verdict(itEmpty, "bv_it_empty").status == sxUnsat
   test "a literal with a variable element":
-    check verdict(itLit, "bv_it_lit").status == sxSat
+    let r_bv_it_lit = pinFind(itLit, tLabel("bv_it_lit"))
+    note(r_bv_it_lit, "bv_it_lit")
+    check r_bv_it_lit.status == sxSat
     check verdict(itLit, "bv_it_lit_rev").status == sxUnsat
     check "bv_it_lit" in nativeHits(itLit(e0))
   test "a domain past the cap declines, scoped":
     let r = verdict(itCap, "bv_it_cap")
     check r.status == sxUnknown
     check r.errors.hasMsg(feUnsupportedStmtKind, "maxBitSetIterDomain")
-    check verdict(itCap, "bv_it_cap_other").status == sxSat
+    let r_bv_it_cap_other = pinFind(itCap, tLabel("bv_it_cap_other"))
+    note(r_bv_it_cap_other, "bv_it_cap_other")
+    check r_bv_it_cap_other.status == sxSat

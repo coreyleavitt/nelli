@@ -32,7 +32,11 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status == sxSat: $r.witness else: "-")
   r
 
-from ./s8cu_helpers import nativeHits
+template note(r: untyped; label: string) =
+  checkpoint label & ": " & $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status == sxSat: $r.witness else: "-")
+
+from ./s8cu_helpers import nativeHits, pinFind
 
 proc itInt8First(s: set[int8]) =
   var first = 0'i8
@@ -50,5 +54,7 @@ suite "S8bv: walker version":
 
 suite "S8bv (1): for x in a builtin set":
   test "a signed set starts at its low bound":
-    check verdict(itInt8First, "bv_it_int8_min").status == sxSat
+    let r_bv_it_int8_min = pinFind(itInt8First, tLabel("bv_it_int8_min"))
+    note(r_bv_it_int8_min, "bv_it_int8_min")
+    check r_bv_it_int8_min.status == sxSat
     check "bv_it_int8_min" in nativeHits(itInt8First({-128'i8, 3}))

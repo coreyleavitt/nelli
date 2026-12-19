@@ -22,6 +22,10 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status == sxSat: $r.witness else: "-")
   r
 
+template note(r: untyped; label: string) =
+  checkpoint label & ": " & $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status == sxSat: $r.witness else: "-")
+
 proc itCharCount(s: set[char]) =
   var k = 0
   for c in s: inc k
@@ -33,4 +37,6 @@ suite "S8bv: walker version":
 
 suite "S8bv (1): for x in a builtin set":
   test "a set[char]: a count":
-    check verdict(itCharCount, "bv_it_char_count").status == sxSat
+    let r = pinFind(itCharCount, tLabel("bv_it_char_count"))
+    note(r, "bv_it_char_count")
+    check r.status == sxSat

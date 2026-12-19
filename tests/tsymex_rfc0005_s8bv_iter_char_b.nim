@@ -26,7 +26,11 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status == sxSat: $r.witness else: "-")
   r
 
-from ./s8cu_helpers import nativeHits
+template note(r: untyped; label: string) =
+  checkpoint label & ": " & $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status == sxSat: $r.witness else: "-")
+
+from ./s8cu_helpers import nativeHits, pinFind
 
 proc itCharFirst(s: set[char]) =
   var first = '\0'
@@ -40,7 +44,8 @@ proc itCharFirst(s: set[char]) =
 
 suite "S8bv (1): for x in a builtin set":
   test "a set[char]: its only member":
-    let r = verdict(itCharFirst, "bv_it_char_one")
+    let r = pinFind(itCharFirst, tLabel("bv_it_char_one"))
+    note(r, "bv_it_char_one")
     check r.status == sxSat
     check r.errors.len == 0
     check "bv_it_char_one" in nativeHits(itCharFirst({'q'}))

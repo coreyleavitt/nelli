@@ -35,7 +35,11 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status == sxSat: $r.witness else: "-")
   r
 
-from ./s8cu_helpers import nativeHits
+template note(r: untyped; label: string) =
+  checkpoint label & ": " & $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status == sxSat: $r.witness else: "-")
+
+from ./s8cu_helpers import nativeHits, pinFind
 
 type
   E4 = enum e0, e1, e2, e3
@@ -137,23 +141,34 @@ suite "S8bv (2): no set conversion between domains":
 suite "S8bv (2): enum subranges":
   test "a subrange parameter":
     check verdict(subParam, "bv_sub_param_out").status == sxUnsat
-    let r = verdict(subParam, "bv_sub_param")
+    let r = pinFind(subParam, tLabel("bv_sub_param"))
+    note(r, "bv_sub_param")
     check r.status == sxSat
     check r.errors.len == 0
     check $r.witness == "(e2,)"
     check "bv_sub_param" in nativeHits(subParam(e2))
   test "assigning the enum to a subrange local is range-checked":
-    check verdict(subAssign, "bv_sub_assign_raise").status == sxSat
+    let r_bv_sub_assign_raise = pinFind(subAssign, tLabel("bv_sub_assign_raise"))
+    note(r_bv_sub_assign_raise, "bv_sub_assign_raise")
+    check r_bv_sub_assign_raise.status == sxSat
     check verdict(subAssign, "bv_sub_assign_bad").status == sxUnsat
     check verdict(subAssign, "bv_sub_assign_out").status == sxUnsat
     check "bv_sub_assign_raise" in nativeHits(subAssign(e3))
   test "a conversion to the subrange is range-checked":
-    check verdict(subConv, "bv_sub_conv").status == sxSat
-    check verdict(subConv, "bv_sub_conv_raise").status == sxSat
+    let r_bv_sub_conv = pinFind(subConv, tLabel("bv_sub_conv"))
+    note(r_bv_sub_conv, "bv_sub_conv")
+    check r_bv_sub_conv.status == sxSat
+    let r_bv_sub_conv_raise = pinFind(subConv, tLabel("bv_sub_conv_raise"))
+    note(r_bv_sub_conv_raise, "bv_sub_conv_raise")
+    check r_bv_sub_conv_raise.status == sxSat
     check verdict(subConv, "bv_sub_conv_bad").status == sxUnsat
     check "bv_sub_conv_raise" in nativeHits(subConv(e0))
   test "an enum argument to a subrange parameter is range-checked":
-    check verdict(subArg, "bv_sub_arg").status == sxSat
-    check verdict(subArg, "bv_sub_arg_raise").status == sxSat
+    let r_bv_sub_arg = pinFind(subArg, tLabel("bv_sub_arg"))
+    note(r_bv_sub_arg, "bv_sub_arg")
+    check r_bv_sub_arg.status == sxSat
+    let r_bv_sub_arg_raise = pinFind(subArg, tLabel("bv_sub_arg_raise"))
+    note(r_bv_sub_arg_raise, "bv_sub_arg_raise")
+    check r_bv_sub_arg_raise.status == sxSat
     check verdict(subArg, "bv_sub_arg_bad").status == sxUnsat
     check "bv_sub_arg_raise" in nativeHits(subArg(e3))

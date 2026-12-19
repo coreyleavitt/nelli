@@ -13,6 +13,7 @@ import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
 import nelli/engine/markers
+from nelli/smt/admission import cellKey, Scope
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -35,7 +36,11 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status == sxSat: $r.witness else: "-")
   r
 
-from ./s8cu_helpers import nativeHits
+template note(r: untyped; label: string) =
+  checkpoint label & ": " & $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status == sxSat: $r.witness else: "-")
+
+from ./s8cu_helpers import nativeHits, pinFind, pinExact, sampled
 
 type
   E4 = enum e0, e1, e2, e3
@@ -43,6 +48,13 @@ type
   SubHolder = object
     f: SE
     n: int
+
+const seDom = sampled([set[SE]({}), set[SE]({e1}), set[SE]({e2}),
+                         set[SE]({e1, e2})])
+  ## `pinFind` has no domain for a set over a subrange (its `incl` of the
+  ## range elements does not type), so these pins carry an explicit one.
+
+const setKey = "k9d/tsymex_rfc0005_s8bv_subrange_sets/"
 
 proc takeSE(s: set[SE]): int = card(s)
 
@@ -88,13 +100,17 @@ suite "S8bv: walker version":
 suite "S8bv (2): enum subranges":
   test "a subrange field":
     check verdict(subField, "bv_sub_field_out").status == sxUnsat
-    let r = verdict(subField, "bv_sub_field")
+    let r = pinFind(subField, tLabel("bv_sub_field"))
+    note(r, "bv_sub_field")
     check r.status == sxSat
     check r.errors.len == 0
     check "bv_sub_field" in nativeHits(subField(SubHolder(f: e2, n: 4)))
   test "a set over a subrange":
     check verdict(subSetParam, "bv_sub_set_out").status == sxUnsat
-    let r = verdict(subSetParam, "bv_sub_set")
+    let r = pinExact(subSetParam,
+                     cellKey(faGeneric, setKey & "subSetParam/bv_sub_set"),
+                     tLabel("bv_sub_set"), seDom)
+    note(r, "bv_sub_set")
     check r.status == sxSat
     check r.errors.len == 0
     check $r.witness == "({e2},)"
@@ -102,18 +118,32 @@ suite "S8bv (2): enum subranges":
   test "set operators over a subrange":
     check verdict(subSetOps, "bv_sub_set_union").status == sxUnsat
     check verdict(subSetOps, "bv_sub_set_diff").status == sxUnsat
-    check verdict(subSetOps, "bv_sub_set_inter").status == sxSat
+    let r_bv_sub_set_inter = pinExact(subSetOps,
+                     cellKey(faGeneric, setKey & "subSetOps/bv_sub_set_inter"),
+                     tLabel("bv_sub_set_inter"), seDom)
+    note(r_bv_sub_set_inter, "bv_sub_set_inter")
+    check r_bv_sub_set_inter.status == sxSat
     check "bv_sub_set_inter" in nativeHits(subSetOps({e1, e2}, {e1, e2}))
   test "iterating a set over a subrange":
-    check verdict(subSetIter, "bv_sub_set_iter").status == sxSat
+    let r_bv_sub_set_iter = pinExact(subSetIter,
+                     cellKey(faGeneric, setKey & "subSetIter/bv_sub_set_iter"),
+                     tLabel("bv_sub_set_iter"), seDom)
+    note(r_bv_sub_set_iter, "bv_sub_set_iter")
+    check r_bv_sub_set_iter.status == sxSat
     check verdict(subSetIter, "bv_sub_set_iter_rev").status == sxUnsat
     check "bv_sub_set_iter" in nativeHits(subSetIter({e1, e2}))
   test "a literal's element converts to the subrange":
-    check verdict(subSetElem, "bv_sub_set_elem").status == sxSat
-    check verdict(subSetElem, "bv_sub_set_elem_raise").status == sxSat
+    let r_bv_sub_set_elem = pinFind(subSetElem, tLabel("bv_sub_set_elem"))
+    note(r_bv_sub_set_elem, "bv_sub_set_elem")
+    check r_bv_sub_set_elem.status == sxSat
+    let r_bv_sub_set_elem_raise = pinFind(subSetElem, tLabel("bv_sub_set_elem_raise"))
+    note(r_bv_sub_set_elem_raise, "bv_sub_set_elem_raise")
+    check r_bv_sub_set_elem_raise.status == sxSat
     check verdict(subSetElem, "bv_sub_set_elem_bad").status == sxUnsat
     check "bv_sub_set_elem_raise" in nativeHits(subSetElem(e3))
   test "incl range-checks a subrange element":
-    check verdict(subSetIncl, "bv_sub_set_incl_raise").status == sxSat
+    let r_bv_sub_set_incl_raise = pinFind(subSetIncl, tLabel("bv_sub_set_incl_raise"))
+    note(r_bv_sub_set_incl_raise, "bv_sub_set_incl_raise")
+    check r_bv_sub_set_incl_raise.status == sxSat
     check verdict(subSetIncl, "bv_sub_set_incl_bad").status == sxUnsat
     check "bv_sub_set_incl_raise" in nativeHits(subSetIncl(e0))

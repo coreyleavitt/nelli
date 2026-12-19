@@ -108,9 +108,20 @@ proc sutHog(k: int) =
   w2Hog(k)
   symexTarget("h")
 
+proc setG() {.symexOpaque.} =
+  gG = 0
+
+proc gGet(): int =
+  ## RFC-0016 K9d-gN6: `gG`'s entry value is now carried by the witness, so the
+  ## replay no longer ends the way the host's `gG` does. The opaque write makes
+  ## the read the havoc of a call the replay reproduces (`gG` is 0 there), which
+  ## keeps the path the control needs.
+  setG()
+  gG
+
 proc quitBefore(k: int) =
   ## WA-7's control: a replay that ends the same way on every run.
-  if gG == 0:
+  if gGet() == 0:
     quit(7)
   symexTarget("q")
 

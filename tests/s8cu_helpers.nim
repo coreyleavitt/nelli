@@ -18,7 +18,7 @@ import ./s0016_nativechild
 export nativeChildActive, nativeBoundMs
 from nelli/smt/dsl_parser import calleeOuterSyms   ## RFC-0016 PRC-03
 from nelli/smt/scoped_names import isModuleGlobal, globalIRName
-from nelli/smt/runtime import ptrAimsAt
+from nelli/smt/runtime import ptrAimsAt, ptrAimPath, ptrAimInto
 import ./k9d_regex
 export admission, probe_build, k9d_regex
 
@@ -2575,6 +2575,12 @@ macro pinFind*(fn: typed; target: untyped;
     var globals: seq[NimNode]
     for g in calleeOuterSyms(fn):
       if isModuleGlobal(g) and g.symKind == nskVar: globals.add g
+    # RFC-0016 K9d-gN6: the witness's entry values are set BEFORE a pointer
+    # is aimed into a global (as the replay child does): a carried by-value
+    # global is assigned its witness value, which would move a pointer taken
+    # into its buffer earlier.
+    wbody.add quote do:
+      if `res`.entryApply.apply != nil: `res`.entryApply.apply()
     for i in 0 ..< types.len:
       let a = wcall[i + 1]
       for g in globals:
@@ -2583,6 +2589,12 @@ macro pinFind*(fn: typed; target: untyped;
           when typeof(`a`) is ptr:
             when typeof(addr `g`) is typeof(`a`):
               if ptrAimsAt(cast[pointer](`a`), `nm`): `a` = addr `g`
+          # a part of it (`ptrAimPath`), as the replay's splat does
+          when typeof(`a`) is ptr:
+            block:
+              let pa = ptrAimPath(cast[pointer](`a`), `nm`)
+              if pa.hit:
+                `a` = ptrAimInto[typeof(`g`), typeof(`a`[])](`g`, pa.path, 0)
   # RFC-0016 PRC-15f. A `ref`/`ptr` argument that is the witness cell of a
   # `let` global the entry applies (`entryApply.alias`) is handed that
   # global's own pointer, as the replay's splat does.
@@ -2602,9 +2614,6 @@ macro pinFind*(fn: typed; target: untyped;
   # read is set while the witness runs, and put back after (a native run that
   # leaves a global set would leak into the next replay of this process).
   let nrId = genSym(nskLet, "nrWit")
-  let applyIt = quote do:
-    if `res`.entryApply.apply != nil: `res`.entryApply.apply()
-  wbody.add applyIt
   wbody.add newLetStmt(nrId, newCall(bindSym("nativeRun", brOpen), used(wcall)))
   wbody.add quote do:
     if `res`.entryApply.restore != nil: `res`.entryApply.restore()

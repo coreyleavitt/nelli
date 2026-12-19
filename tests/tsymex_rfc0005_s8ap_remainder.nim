@@ -36,6 +36,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -142,26 +143,31 @@ proc hStr(p: RNode) =
 
 suite "S8ap (1): compound-sort fields of a ref object are heap cells":
 
+  template judged(r: untyped, lbl: string, want: SymexStatusKind) =
+    checkpoint lbl & " " & $r.status & " " & show(r.errors)
+    check r.status == want
+    check not r.errors.hasKind(weInternalWalkerFault)
+    check not r.errors.hasKind(seUnsupportedCompoundSortLeaf)
+    check not r.errors.hasKind(heUnsupportedPointeeRead)
+    check not r.errors.hasKind(heNewFieldZeroUnsupported)
+
   template run(fn: typed, lbl: string, want: SymexStatusKind): untyped =
     block:
-      let r = symexFind(fn, tLabel(lbl))
-      checkpoint lbl & " " & $r.status & " " & show(r.errors)
-      check r.status == want
-      check not r.errors.hasKind(weInternalWalkerFault)
-      check not r.errors.hasKind(seUnsupportedCompoundSortLeaf)
-      check not r.errors.hasKind(heUnsupportedPointeeRead)
-      check not r.errors.hasKind(heNewFieldZeroUnsupported)
+      let r = pinFind(fn, tLabel(lbl))
+      judged(r, lbl, want)
       r
 
   test "a seq field written then read (p.s = @[v])":
-    let r = run(hAssign, "h_assign", sxSat)
+    let r = pinFind(hAssign, tLabel("h_assign"))
+    judged(r, "h_assign", sxSat)
     if r.status == sxSat:
       check r.witness[1] == 7
       check reproduces(hAssign(r.witness[0], r.witness[1]), "h_assign")
     discard run(hAssign, "h_assign_dead", sxUnsat)
 
   test "a seq field of a param read from the input heap; the witness renders it":
-    let r = run(hRead, "h_read", sxSat)
+    let r = pinFind(hRead, tLabel("h_read"))
+    judged(r, "h_read", sxSat)
     if r.status == sxSat:
       check r.witness[0] != nil
       check r.witness[0].s.len == 2
@@ -171,18 +177,21 @@ suite "S8ap (1): compound-sort fields of a ref object are heap cells":
     discard run(hRead, "h_read_bigLen_dead", sxUnsat)
 
   test "the witness is the input cell, not the end-of-path value":
-    let r = run(hReadAfterWrite, "h_raw", sxSat)
+    let r = pinFind(hReadAfterWrite, tLabel("h_raw"))
+    judged(r, "h_raw", sxSat)
     if r.status == sxSat:
       check r.witness[0].s.len == 3
       check reproduces(hReadAfterWrite(r.witness[0], r.witness[1]), "h_raw")
 
   test "aliasing: a write through p is read through q when p == q":
-    let r = run(hAlias, "h_alias", sxSat)
+    let r = pinFind(hAlias, tLabel("h_alias"))
+    judged(r, "h_alias", sxSat)
     if r.status == sxSat:
       check r.witness[0] == r.witness[1]
       check reproduces(hAlias(r.witness[0], r.witness[1], r.witness[2]), "h_alias")
     discard run(hAlias, "h_alias_dead", sxUnsat)
-    let r2 = run(hAlias, "h_noalias", sxSat)
+    let r2 = pinFind(hAlias, tLabel("h_noalias"))
+    judged(r2, "h_noalias", sxSat)
     if r2.status == sxSat:
       check r2.witness[0] != r2.witness[1]
       check reproduces(hAlias(r2.witness[0], r2.witness[1], r2.witness[2]), "h_noalias")
@@ -191,7 +200,8 @@ suite "S8ap (1): compound-sort fields of a ref object are heap cells":
     let r = symexFind(hNil, tNilAccess())
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxRaised
-    let r1 = run(hNil, "h_nil_after", sxSat)
+    let r1 = pinFind(hNil, tLabel("h_nil_after"))
+    judged(r1, "h_nil_after", sxSat)
     if r1.status == sxSat: check r1.witness[0] != nil
     let r2 = symexFind(hNilRead, tNilAccess())
     checkpoint $r2.status & " " & show(r2.errors)
@@ -202,17 +212,20 @@ suite "S8ap (1): compound-sort fields of a ref object are heap cells":
     discard run(hNewDead, "h_new_dead", sxUnsat)
 
   test "a constructor's seq and string field values are stored":
-    let r = run(hNewSeq, "h_newseq", sxSat)
+    let r = pinFind(hNewSeq, tLabel("h_newseq"))
+    judged(r, "h_newseq", sxSat)
     if r.status == sxSat: check r.witness[0] == 5
     discard run(hNewSeq, "h_newseq_dead", sxUnsat)
 
   test "new(p) zero-initialises a seq field (p.s.add after new)":
-    let r = run(hNewRef, "h_newref", sxSat)
+    let r = pinFind(hNewRef, tLabel("h_newref"))
+    judged(r, "h_newref", sxSat)
     if r.status == sxSat: check r.witness[0] == 8
     discard run(hNewRef, "h_newref_dead", sxUnsat)
 
   test "a string field is read from the heap and rendered":
-    let r = run(hStr, "h_str", sxSat)
+    let r = pinFind(hStr, tLabel("h_str"))
+    judged(r, "h_str", sxSat)
     if r.status == sxSat:
       check r.witness[0].name == "hi"
       check reproduces(hStr(r.witness[0]), "h_str")

@@ -12,6 +12,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -88,16 +89,20 @@ proc fWholeIn(p: PtRef) =
 
 
 suite "S8ar (5, 6): tuple, object, array and distinct fields of a heap cell":
+  template judged(r: untyped, lbl: string, want: SymexStatusKind) =
+    checkpoint lbl & " " & $r.status & " " & show(r.errors)
+    check r.status == want
+    check not r.errors.hasKind(weInternalWalkerFault)
+
   template run(fn: typed, lbl: string, want: SymexStatusKind): untyped =
     block:
-      let r = symexFind(fn, tLabel(lbl))
-      checkpoint lbl & " " & $r.status & " " & show(r.errors)
-      check r.status == want
-      check not r.errors.hasKind(weInternalWalkerFault)
+      let r = pinFind(fn, tLabel(lbl))
+      judged(r, lbl, want)
       r
 
   test "writes of whole tree values":
-    let r = run(fWrite, "f_write", sxSat)
+    let r = pinFind(fWrite, tLabel("f_write"))
+    judged(r, "f_write", sxSat)
     if r.status == sxSat:
       check reproduces(fWrite(r.witness[0], r.witness[1]), "f_write")
     discard run(fWrite, "f_write_dead", sxUnsat)
@@ -105,7 +110,8 @@ suite "S8ar (5, 6): tuple, object, array and distinct fields of a heap cell":
     discard run(fWrite, "f_write_dist_dead", sxUnsat)
 
   test "two refs to one cell share its tree value":
-    let r = run(fAlias, "f_alias", sxSat)
+    let r = pinFind(fAlias, tLabel("f_alias"))
+    judged(r, "f_alias", sxSat)
     if r.status == sxSat:
       check reproduces(fAlias(r.witness[0], r.witness[1]), "f_alias")
     discard run(fAlias, "f_alias_dead", sxUnsat)
@@ -124,5 +130,6 @@ suite "S8ar (5, 6): tuple, object, array and distinct fields of a heap cell":
     discard run(fWhole, "f_whole_read_dead", sxUnsat)
     discard run(fWhole, "f_whole_write", sxSat)
     discard run(fWhole, "f_whole_write_dead", sxUnsat)
-    let r = run(fWholeIn, "f_whole_in", sxSat)
+    let r = pinFind(fWholeIn, tLabel("f_whole_in"))
+    judged(r, "f_whole_in", sxSat)
     if r.status == sxSat: check reproduces(fWholeIn(r.witness[0]), "f_whole_in")

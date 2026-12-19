@@ -36,6 +36,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -125,54 +126,64 @@ proc hBare(p: ref seq[int]) =
 
 suite "S8ap (1): compound-sort fields of a ref object are heap cells":
 
+  template judged(r: untyped, lbl: string, want: SymexStatusKind) =
+    checkpoint lbl & " " & $r.status & " " & show(r.errors)
+    check r.status == want
+    check not r.errors.hasKind(weInternalWalkerFault)
+    check not r.errors.hasKind(seUnsupportedCompoundSortLeaf)
+    check not r.errors.hasKind(heUnsupportedPointeeRead)
+    check not r.errors.hasKind(heNewFieldZeroUnsupported)
+
   template run(fn: typed, lbl: string, want: SymexStatusKind): untyped =
     block:
-      let r = symexFind(fn, tLabel(lbl))
-      checkpoint lbl & " " & $r.status & " " & show(r.errors)
-      check r.status == want
-      check not r.errors.hasKind(weInternalWalkerFault)
-      check not r.errors.hasKind(seUnsupportedCompoundSortLeaf)
-      check not r.errors.hasKind(heUnsupportedPointeeRead)
-      check not r.errors.hasKind(heNewFieldZeroUnsupported)
+      let r = pinFind(fn, tLabel(lbl))
+      judged(r, lbl, want)
       r
 
   test "a string field written, appended through the ref, and read":
-    let r = run(hStrWrite, "h_strwrite", sxSat)
+    let r = pinFind(hStrWrite, tLabel("h_strwrite"))
+    judged(r, "h_strwrite", sxSat)
     if r.status == sxSat: check char(r.witness[1]) == 'x'
     discard run(hStrWrite, "h_strwrite_dead", sxUnsat)
 
   test "a Table field: []= through the ref, then read":
-    let r = run(hTable, "h_tab", sxSat)
+    let r = pinFind(hTable, tLabel("h_tab"))
+    judged(r, "h_tab", sxSat)
     if r.status == sxSat: check r.witness[1] == 3
     discard run(hTable, "h_tab_dead", sxUnsat)
 
   test "a Table field of a param: rendered, and its size is tied to its content":
-    let r = run(hTableRead, "h_tabread", sxSat)
+    let r = pinFind(hTableRead, tLabel("h_tabread"))
+    judged(r, "h_tabread", sxSat)
     if r.status == sxSat:
       check r.witness[0].t.getOrDefault("k", 0) == 9
       check reproduces(hTableRead(r.witness[0]), "h_tabread")
     discard run(hTableRead, "h_tabread_dead", sxUnsat)
 
   test "a HashSet field: incl through the ref, then read":
-    let r = run(hSet, "h_set", sxSat)
+    let r = pinFind(hSet, tLabel("h_set"))
+    judged(r, "h_set", sxSat)
     if r.status == sxSat: check r.witness[1] == 4
     discard run(hSet, "h_set_dead", sxUnsat)
 
   test "a HashSet field of a param: rendered, and its size is tied to its content":
-    let r = run(hSetRead, "h_setread", sxSat)
+    let r = pinFind(hSetRead, tLabel("h_setread"))
+    judged(r, "h_setread", sxSat)
     if r.status == sxSat:
       check 4 in r.witness[0].hs
       check reproduces(hSetRead(r.witness[0]), "h_setread")
     discard run(hSetRead, "h_setread_dead", sxUnsat)
 
   test "a float seq field renders":
-    let r = run(hFloatBool, "h_fb", sxSat)
+    let r = pinFind(hFloatBool, tLabel("h_fb"))
+    judged(r, "h_fb", sxSat)
     if r.status == sxSat:
       check r.witness[0].fs == @[1.5]
       check reproduces(hFloatBool(r.witness[0]), "h_fb")
 
   test "a seq-of-ref field renders its elements as heap positions":
-    let r = run(hKids, "h_kids", sxSat)
+    let r = pinFind(hKids, tLabel("h_kids"))
+    judged(r, "h_kids", sxSat)
     if r.status == sxSat:
       check r.witness[0].kids.len == 2
       check r.witness[0].kids[1] != nil
@@ -183,7 +194,8 @@ suite "S8ap (1): compound-sort fields of a ref object are heap cells":
     discard run(hMerge, "h_merge_dead", sxUnsat)
 
   test "a bare ref seq pointee is a heap cell too":
-    let r = run(hBare, "h_bare", sxSat)
+    let r = pinFind(hBare, tLabel("h_bare"))
+    judged(r, "h_bare", sxSat)
     if r.status == sxSat:
       check r.witness[0] != nil
       check reproduces(hBare(r.witness[0]), "h_bare")
@@ -204,13 +216,16 @@ proc dVDelOob(i: int) =
 
 suite "S8ap (2): del/insert/incl/excl/[]= on a dotted field":
 
+  template judged(r: untyped, lbl: string, want: SymexStatusKind) =
+    checkpoint lbl & " " & $r.status & " " & show(r.errors)
+    check r.status == want
+    check not r.errors.hasKind(weInternalWalkerFault)
+    check not r.errors.anyIt("N49" in it.msg)
+
   template run(fn: typed, lbl: string, want: SymexStatusKind): untyped =
     block:
-      let r = symexFind(fn, tLabel(lbl))
-      checkpoint lbl & " " & $r.status & " " & show(r.errors)
-      check r.status == want
-      check not r.errors.hasKind(weInternalWalkerFault)
-      check not r.errors.anyIt("N49" in it.msg)
+      let r = pinFind(fn, tLabel(lbl))
+      judged(r, lbl, want)
       r
 
   test "value path: o.s.del(i)":

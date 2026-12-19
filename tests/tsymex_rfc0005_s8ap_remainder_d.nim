@@ -91,13 +91,16 @@ proc dRSet(p: RNode, v: int) =
 
 suite "S8ap (2): del/insert/incl/excl/[]= on a dotted field":
 
+  template judged(r: untyped, lbl: string, want: SymexStatusKind) =
+    checkpoint lbl & " " & $r.status & " " & show(r.errors)
+    check r.status == want
+    check not r.errors.hasKind(weInternalWalkerFault)
+    check not r.errors.anyIt("N49" in it.msg)
+
   template run(fn: typed, lbl: string, want: SymexStatusKind): untyped =
     block:
-      let r = symexFind(fn, tLabel(lbl))
-      checkpoint lbl & " " & $r.status & " " & show(r.errors)
-      check r.status == want
-      check not r.errors.hasKind(weInternalWalkerFault)
-      check not r.errors.anyIt("N49" in it.msg)
+      let r = pinFind(fn, tLabel(lbl))
+      judged(r, lbl, want)
       r
 
   test "ref path: p.hs.incl / p.hs.excl":
@@ -128,27 +131,33 @@ proc sRChar(p: RNode, c: char) =
 
 suite "S8ap (3): add on a dotted string field":
 
+  template judged(r: untyped, lbl: string, want: SymexStatusKind) =
+    checkpoint lbl & " " & $r.status & " " & show(r.errors)
+    check r.status == want
+    check not r.errors.hasKind(weInternalWalkerFault)
+    check not r.errors.anyIt("N49" in it.msg)
+
   template run(fn: typed, lbl: string, want: SymexStatusKind): untyped =
     block:
-      let r = symexFind(fn, tLabel(lbl))
-      checkpoint lbl & " " & $r.status & " " & show(r.errors)
-      check r.status == want
-      check not r.errors.hasKind(weInternalWalkerFault)
-      check not r.errors.anyIt("N49" in it.msg)
+      let r = pinFind(fn, tLabel(lbl))
+      judged(r, lbl, want)
       r
 
   test "value path, a char argument":
-    let r = run(sVChar, "sv_char", sxSat)
+    let r = pinFind(sVChar, tLabel("sv_char"))
+    judged(r, "sv_char", sxSat)
     if r.status == sxSat: check char(r.witness[0]) == 'z'
     discard run(sVChar, "sv_char_dead", sxUnsat)
 
   test "value path, a string argument":
-    let r = run(sVStr, "sv_str", sxSat)
+    let r = pinFind(sVStr, tLabel("sv_str"))
+    judged(r, "sv_str", sxSat)
     if r.status == sxSat: check r.witness[0] == "rs"
     discard run(sVStr, "sv_str_dead", sxUnsat)
 
   test "ref path, a char argument":
-    let r = run(sRChar, "sr_char", sxSat)
+    let r = pinFind(sRChar, tLabel("sr_char"))
+    judged(r, "sr_char", sxSat)
     if r.status == sxSat:
       check char(r.witness[1]) == 'n'
       check reproduces(sRChar(r.witness[0], char(r.witness[1])), "sr_char")

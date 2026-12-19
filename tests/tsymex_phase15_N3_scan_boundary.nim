@@ -129,12 +129,30 @@ iterator iterLambdaReturn(n: int): int {.closure.} =
     inc i
 
 # Contrast baseline: a genuine top-level `return` in the iterator's OWN
-# flow — MUST still degrade (proves the mechanism is not vacuously
-# "always sxSat"; mirrors T4 of tsymex_a3_closure_iterators.nim).
+# flow. It once degraded; since PRC-ITER it is modelled and pinned natively
+# (mirrors T4 of tsymex_a3_closure_iterators.nim). The degrading negative
+# case is now `iterTopLevelDefer` below.
 iterator iterTopLevelReturn(n: int): int {.closure.} =
   if n < 0:
     return
   yield 42
+
+# The scan boundary's remaining negative case. The top-level `return` above
+# is modelled since RFC-0016 PRC-ITER (3f8006bf, walker 532), but a closure
+# iterator's OWN top-level `defer` still declines: its scope end is not
+# modelled in an iterator body. `hasDeferShallow` stops at the same
+# `nestedRoutineScanBoundary`, so the degrade proves the scan sees a
+# top-level node and the boundary is not vacuously "always sxSat".
+iterator iterTopLevelDefer(n: int): int {.closure.} =
+  defer: discard
+  if n < 0:
+    return
+  yield 42
+
+proc sutTopLevelDeferDegrades(n: int) =
+  for elem in iterTopLevelDefer(n):
+    if elem == 42:
+      symexTarget("topLevelDeferGot42")
 
 # hasKindShallow (via hasBreakContinueShallow) pin: `hasBreakContinueShallow`
 # scans the FOR-LOOP's CALLER body (`bodyNode`, the code written inside
@@ -170,6 +188,13 @@ proc sutTopLevelReturnDegrades(n: int) =
   for elem in iterTopLevelReturn(n):
     if elem == 42:
       symexTarget("topLevelReturnGot42")
+
+# The refuting twin: native reaches the label only for `n >= 0` (the
+# `n < 0` return ends the iterator before its one yield).
+proc sutTopLevelReturnNo(n: int) =
+  for elem in iterTopLevelReturn(n):
+    if elem == 42 and n < 0:
+      symexTarget("topLevelReturnNo")
 
 # T-lambda-break: nested lambda's OWN break must not leak into the
 # for-body's hasBreakContinueShallow scan. `helper()` always returns 99
@@ -209,10 +234,19 @@ suite "symex N3 — nestedRoutineScanBoundary characterization (RFC-parser-norma
     check r.status == sxSat
     check r.witness[0] == 3
 
-  test "hasReturnShallow contrast: a real top-level iterator return still degrades — sxUnknown":
-    let r = symexFind(sutTopLevelReturnDegrades, tLabel("topLevelReturnGot42"))
-    check r.status == sxUnknown
-    check r.errors.named(feUnsupportedStmtKind)
+  test "hasReturnShallow contrast: a real top-level iterator return is exact — sxSat, native agrees":
+    ## This once declined (`feUnsupportedStmtKind`). A `return` in a closure
+    ## iterator a `for` calls leaves the expansion (RFC-0016 PRC-ITER,
+    ## 3f8006bf, walker 532): `n < 0` yields nothing, any other `n` yields
+    ## 42. Native plain-Nim run (c and cpp): `n3(0)` true, `n3(-1)` false,
+    ## the twin false for every n tried. Native
+    ## (c and cpp, through `pinFind`) agrees, and refutes the twin that needs
+    ## `n < 0` and a yield together.
+    let r = pinFind(sutTopLevelReturnDegrades, tLabel("topLevelReturnGot42"))
+    check r.status == sxSat
+    check r.errors.len == 0
+    let no = pinFind(sutTopLevelReturnNo, tLabel("topLevelReturnNo"))
+    check no.status == sxUnsat
 
   test "hasKindShallow/hasBreakContinueShallow: nested lambda's own break does not leak — sxSat":
     let r = symexFind(sutLambdaBreakBoundary, tLabel("lambdaBreakSum3"))
@@ -231,6 +265,11 @@ suite "symex N3 — nestedRoutineScanBoundary characterization (RFC-parser-norma
                        target = tLabel("topLevelBreakSum3"),
                        domain = sampled([0, 1, 2, 3, -1, 5]))
       check r.status == sxSat
+
+  test "hasDeferShallow contrast: a real top-level iterator defer still degrades — sxUnknown":
+    let r = symexFind(sutTopLevelDeferDegrades, tLabel("topLevelDeferGot42"))
+    check r.status == sxUnknown
+    check r.errors.named(feUnsupportedStmtKind)
 
   test "walker version floor: symexWalkerVersion >= 71 (N3 is behavior-identical, no bump)":
     check parseInt(symexWalkerVersion) >= 71

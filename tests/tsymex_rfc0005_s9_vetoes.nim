@@ -419,6 +419,8 @@ suite "RFC-0005 S9 (e) -- reach undecidable: an unplaced decline blocks sat and 
 
   test "control: the clean SUTs are sxSat / sxUnsat":
     check runSymex(progOf(s9Clean), tLabel("s9_clean")).status == sxSat
+    let nat = pinFind(s9Clean, tLabel("s9_clean"))
+    check nat.status == sxSat
     check runSymex(progOf(s9CleanDead), tLabel("s9_clean_dead")).status == sxUnsat
 
   test "an unplaced sevError suppresses a clean hit (reach unknown -> sxUnknown)":

@@ -164,13 +164,13 @@ suite "W3 WA-5: a statement-position opaque call reads its arguments in order":
     check native(sForeignExc(5)) == "hit"
     decides(sForeignExc, sxSat)         # was sxUnsat (feOpaqueEffectHavoc)
     check native(sForeignAfter(5)) == "hit"
-    let r = symexFind(sForeignAfter, tLabel("hit"))
+    let r = pinFind(sForeignAfter, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status in {sxSat, sxUnknown}
 
   test "the symexTransparent fallback (guard: it declines)":
     check native(sTrExc(5)) == "hit"
-    let r1 = symexFind(sTrExc, tLabel("hit"))
+    let r1 = pinFind(sTrExc, tLabel("hit"))
     checkpoint show(r1.errors)
     check r1.status in {sxSat, sxUnknown}
     check native(sTrAfter(5)) == "DivByZeroDefect"

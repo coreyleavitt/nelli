@@ -13,6 +13,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -28,6 +29,7 @@ template reproduces(call: untyped; label: string): bool =
 
 template expectSat(r: untyped) =
   checkpoint($r.status & " " & show(r.errors))
+  # k9d-witness: every call site passes a pinFind result, natively replayed at its binding
   check r.status == sxSat
 
 template expectUnsat(r: untyped) =
@@ -36,6 +38,7 @@ template expectUnsat(r: untyped) =
 
 template expectExactSat(r: untyped) =
   checkpoint($r.status & " " & show(r.errors))
+  # k9d-witness: every call site passes a pinFind result, natively replayed at its binding
   check r.status == sxSat
   check r.errors.len == 0
 
@@ -62,18 +65,18 @@ suite "S8z (1) array reads with a nonzero low bound":
     check "s8z_ls" in hits
 
   test "a[1] of array[1..3, int] is its first element (was a false sxUnsat)":
-    let r = symexFind(lowLit, tLabel("s8z_lb"))
+    let r = pinFind(lowLit, tLabel("s8z_lb"))
     expectSat(r)
     expectUnsat(symexFind(lowLit, tLabel("s8z_lb_dead")))
 
   test "an array[1..3, int] param's witness drives the real code":
-    let r = symexFind(lowParam, tLabel("s8z_lp"))
+    let r = pinFind(lowParam, tLabel("s8z_lp"))
     expectSat(r)
     if r.status == sxSat:
       check reproduces(lowParam(r.witness[0]), "s8z_lp")
 
   test "a symbolic index into array[1..3, int]":
-    let r = symexFind(lowSym, tLabel("s8z_ls"))
+    let r = pinFind(lowSym, tLabel("s8z_ls"))
     expectSat(r)
     if r.status == sxSat:
       check reproduces(lowSym(r.witness[0], r.witness[1]), "s8z_ls")
@@ -103,7 +106,7 @@ suite "S8z (2) an enum result with no ordinal 0":
     check "s8z_ez" in hits
 
   test "an untouched enum field holds ordinal 0 (was a false sxUnsat)":
-    expectSat(symexFind(callR, tLabel("s8z_ez")))
+    expectSat(pinFind(callR, tLabel("s8z_ez")))
     expectUnsat(symexFind(callR, tLabel("s8z_ez_dead")))
 
 # ---- (3) an array type alias -------------------------------------------------------
@@ -121,7 +124,7 @@ suite "S8z (3) an array type alias":
     check "s8z_al" in hits
 
   test "an alias of array[3, int] is the array (was uninterp)":
-    let r = symexFind(aliasParam, tLabel("s8z_al"))
+    let r = pinFind(aliasParam, tLabel("s8z_al"))
     expectExactSat(r)
     if r.status == sxSat:
       check reproduces(aliasParam(r.witness[0]), "s8z_al")
@@ -146,7 +149,7 @@ suite "S8z (4) an inline anonymous range discriminator":
     check "s8z_rd" in hits
 
   test "compiles, and is modelled":
-    let r = symexFind(rangeDisc, tLabel("s8z_rd"))
+    let r = pinFind(rangeDisc, tLabel("s8z_rd"))
     expectSat(r)
     if r.status == sxSat:
       check reproduces(rangeDisc(r.witness[0]), "s8z_rd")

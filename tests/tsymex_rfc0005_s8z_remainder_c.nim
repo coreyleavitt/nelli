@@ -13,6 +13,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -32,6 +33,7 @@ template expectUnsat(r: untyped) =
 
 template expectExactSat(r: untyped) =
   checkpoint($r.status & " " & show(r.errors))
+  # k9d-witness: every call site passes a pinFind result, natively replayed at its binding
   check r.status == sxSat
   check r.errors.len == 0
 
@@ -140,28 +142,28 @@ suite "S8z (7) container shapes":
       check l in hits
 
   test "Table[string, int32] param (was seUnsupportedTableValType)":
-    let r = symexFind(tabI32, tLabel("s8z_ti32"))
+    let r = pinFind(tabI32, tLabel("s8z_ti32"))
     expectExactSat(r)
     if r.status == sxSat:
       check reproduces(tabI32(r.witness[0]), "s8z_ti32")
 
   test "Table[string, enum] local":
-    expectExactSat(symexFind(tabEnum, tLabel("s8z_ten")))
+    expectExactSat(pinFind(tabEnum, tLabel("s8z_ten")))
     expectUnsat(symexFind(tabEnum, tLabel("s8z_ten_dead")))
 
   test "HashSet[uint16] param (was seUnsupportedSetCharInterop)":
-    let r = symexFind(setU16, tLabel("s8z_su16"))
+    let r = pinFind(setU16, tLabel("s8z_su16"))
     expectExactSat(r)
     if r.status == sxSat:
       check reproduces(setU16(r.witness[0]), "s8z_su16")
 
   test "HashSet[int8] local: a negative element is one cell":
-    let r = symexFind(setI8, tLabel("s8z_si8"))
+    let r = pinFind(setI8, tLabel("s8z_si8"))
     expectExactSat(r)
     expectUnsat(symexFind(setI8, tLabel("s8z_si8_dead")))
 
   test "HashSet[enum] param: the size is bounded by the enum's domain":
-    let r = symexFind(setEnumFull, tLabel("s8z_se"))
+    let r = pinFind(setEnumFull, tLabel("s8z_se"))
     expectExactSat(r)
     if r.status == sxSat:
       check reproduces(setEnumFull(r.witness[0]), "s8z_se")
@@ -169,14 +171,14 @@ suite "S8z (7) container shapes":
     expectUnsat(symexFind(setEnumOver, tLabel("s8z_se4_dead")))
 
   test "Table[string, bool] param, HashSet[bool] bounded by its two values":
-    let r = symexFind(tabBool, tLabel("s8z_tb"))
+    let r = pinFind(tabBool, tLabel("s8z_tb"))
     expectExactSat(r)
     if r.status == sxSat:
       check reproduces(tabBool(r.witness[0]), "s8z_tb")
     expectUnsat(symexFind(setBoolOver, tLabel("s8z_sb_dead")))
 
   test "HashSet[char] local is modelled":
-    let r = symexFind(setCharLocal, tLabel("s8z_sc"))
+    let r = pinFind(setCharLocal, tLabel("s8z_sc"))
     expectExactSat(r)
     ## RFC-0005 S8am: `r.witness[0]` is the `c: char` PARAMETER (not the
     ## local `HashSet[char]`), and now renders Nim's own `char` (was
@@ -185,7 +187,7 @@ suite "S8z (7) container shapes":
     if r.status == sxSat: check r.witness[0] == 'a'
 
   test "HashSet[char] parameter witness is modelled (RFC-0005 S8am; was feUnsupportedWitnessType)":
-    let r = symexFind(setCharParam, tLabel("s8z_scp"))
+    let r = pinFind(setCharParam, tLabel("s8z_scp"))
     expectExactSat(r)
     if r.status == sxSat: check 'a' in r.witness[0]
 
@@ -198,7 +200,7 @@ suite "S8z (7) container shapes":
     checkpoint($rv.status & " " & show(rv.errors))
     check rv.status == sxUnknown
     check seUnsupportedTableValType in errKinds(rv)
-    let rs = symexFind(setStr, tLabel("s8z_ss"))
+    let rs = pinFind(setStr, tLabel("s8z_ss"))
     checkpoint($rs.status & " " & show(rs.errors))
     # RFC-0016 HRV-81h: a seq element the program builds is backed now.
     check rs.status == sxSat

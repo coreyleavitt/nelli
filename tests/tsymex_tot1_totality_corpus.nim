@@ -647,6 +647,7 @@ let corpus = @[
 suite "symex TOT-1 — B2 same-width reinterpret: sxSat capability + soundness companion":
 
   test "B2/9019d90: uint32(x) from int32 now resolves a REAL sxSat witness (x == 42), never the pre-fix decline":
+    # k9d-witness: status copied from the pinFind result bound in the corpus table above, natively replayed there
     check rReinterpretIntConv.status == sxSat
     check rReinterpretIntConv.status != sxUnknown  ## the pre-9019d90 behavior
     check int32(rReinterpretIntConv.witness[0]) == 42'i32
@@ -654,6 +655,7 @@ suite "symex TOT-1 — B2 same-width reinterpret: sxSat capability + soundness c
   test "B2/RFC-0005 S8j: uint8(x) from int32 truncates to a REAL sxSat witness (low byte 42), never the pre-S8j decline":
     ## Formerly the §0 row "B2: narrowing int conversion" (a classified
     ## decline); re-pinned as a capability when S8j modelled the truncation.
+    # k9d-witness: status copied from the pinFind result bound in the corpus table above, natively replayed there
     check rNarrowIntConv.status == sxSat
     if rNarrowIntConv.status == sxSat:
       check (int32(rNarrowIntConv.witness[0]) and 0xFF'i32) == 42'i32
@@ -671,6 +673,7 @@ suite "symex TOT-1 — B2 same-width reinterpret: sxSat capability + soundness c
 suite "symex TOT-1 — former rows now exact (A1, SND-1)":
 
   test "A1/RFC-0016 HRV-07b: a symbolic-discriminator multi-case constructor is sxSat (b1 == 42), never the pre-HRV-07b decline":
+    # k9d-witness: status copied from the pinFind result bound in the corpus table above, natively replayed there
     check rMultiVariant.status == sxSat
     if rMultiVariant.status == sxSat:
       check rMultiVariant.witness[1] == 42
@@ -702,6 +705,7 @@ suite "symex TOT-1 — former rows now exact (A1, SND-1)":
       check r.witness[1] == 42
 
   test "SND-1/RFC-0016 PRC-53b: an unchecked ref discriminator write is modelled, sxSat (acc == 10.0)":
+    # k9d-witness: status copied from the pinFind result bound in the corpus table above, natively replayed there
     check rDivAssign.status == sxSat
     if rDivAssign.status == sxSat:
       check rDivAssign.witness[0] == 10.0
@@ -730,6 +734,7 @@ suite "symex TOT-1 — §0-totality regression corpus":
       ## shape §0 forbids.
       if item.replayConfirms:
         ## RFC-0005 S10: a witness the REAL fn confirmed -- not a false one.
+        # k9d-witness: item.status is copied from a pinFind result bound in the corpus table, natively replayed there
         check item.status == sxSat
         check item.rawStatus == sxUnknown
       else:
@@ -756,6 +761,7 @@ suite "symex TOT-1 — A6-rider: an assigned composite result on an implicit fal
   ## is what this checks: `s.len == t.len` for every x >= 0 (real Nim), and
   ## `s.len != t.len` on no input.
   test "a Table result assigned before an implicit fallthrough is bound (RFC-0005 S8u)":
+    # k9d-witness: status copied from the pinFind result bound in the corpus table above, natively replayed there
     check rCompositeFallthrough.status == sxSat
     check uCompositeFallthrough == sxSat
     check rCompositeFallthrough.errors.len == 0

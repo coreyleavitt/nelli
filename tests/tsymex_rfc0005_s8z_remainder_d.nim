@@ -13,6 +13,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -32,6 +33,7 @@ template expectUnsat(r: untyped) =
 
 template expectExactSat(r: untyped) =
   checkpoint($r.status & " " & show(r.errors))
+  # k9d-witness: every call site passes a pinFind result, natively replayed at its binding
   check r.status == sxSat
   check r.errors.len == 0
 
@@ -127,26 +129,26 @@ suite "S8z (8) pairs loops and uninitialised composite locals":
     check "s8z_lbp_dead" notin hits
 
   test "for i, x in pairs(array[3..5, T]): i runs 3..5 (was a false sxSat)":
-    expectExactSat(symexFind(lbPairs, tLabel("s8z_lbp")))
+    expectExactSat(pinFind(lbPairs, tLabel("s8z_lbp")))
     expectUnsat(symexFind(lbPairsDead, tLabel("s8z_lbp_dead")))
 
   test "for k, x in pairs(array[Enum, T]) and pairs(seq[T])":
-    expectExactSat(symexFind(enumPairs, tLabel("s8z_ep")))
-    let r = symexFind(seqPairs, tLabel("s8z_sp"))
+    expectExactSat(pinFind(enumPairs, tLabel("s8z_ep")))
+    let r = pinFind(seqPairs, tLabel("s8z_sp"))
     expectExactSat(r)
     if r.status == sxSat:
       check reproduces(seqPairs(r.witness[0]), "s8z_sp")
 
   test "an uninitialised array local is zero (was weInternalWalkerFault)":
-    expectExactSat(symexFind(uninitArr, tLabel("s8z_ua")))
+    expectExactSat(pinFind(uninitArr, tLabel("s8z_ua")))
     expectUnsat(symexFind(uninitArr, tLabel("s8z_ua_dead")))
 
   test "an uninitialised object local is zero, an enum field ordinal 0":
-    expectExactSat(symexFind(uninitObj, tLabel("s8z_uo")))
+    expectExactSat(pinFind(uninitObj, tLabel("s8z_uo")))
     expectUnsat(symexFind(uninitObj, tLabel("s8z_uo_dead")))
 
   test "an uninitialised variant local is its first arm, zero":
-    expectExactSat(symexFind(uninitVariant, tLabel("s8z_uv")))
+    expectExactSat(pinFind(uninitVariant, tLabel("s8z_uv")))
 
 # ---- walker version ---------------------------------------------------------------
 

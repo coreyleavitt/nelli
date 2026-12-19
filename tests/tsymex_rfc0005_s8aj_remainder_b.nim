@@ -132,42 +132,55 @@ suite "S8aj (1): a local aggregate is zero-initialised":
       check not r.errors.hasKind(weInternalWalkerFault)
       r
 
+  template verify(r: untyped, lbl: string, want: SymexStatusKind) =
+    checkpoint lbl & " " & $r.status & " " & show(r.errors)
+    check r.status == want
+    check not r.errors.hasKind(weInternalWalkerFault)
+
   test "an object holding an array":
-    let r = run(zObjArr, "objarr", sxSat)
+    let r = pinFind(zObjArr, tLabel("objarr"))
+    verify(r, "objarr", sxSat)
     if r.status == sxSat: check r.witness[0] == 6 and r.witness[1] == 1
     discard run(zObjArr, "objarr_dead", sxUnsat)
 
   test "an object holding an array of objects":
-    let r = run(zObjArrObj, "nest", sxSat)
+    let r = pinFind(zObjArrObj, tLabel("nest"))
+    verify(r, "nest", sxSat)
     if r.status == sxSat: check r.witness[0] == 3
     discard run(zObjArrObj, "nest_dead", sxUnsat)
 
   test "a seq field is empty":
-    let r0 = run(zSeqEmpty, "seq0", sxSat)
+    let r0 = pinFind(zSeqEmpty, tLabel("seq0"))
+    verify(r0, "seq0", sxSat)
     if r0.status == sxSat: check r0.witness[0] == 1
     discard run(zSeqEmpty, "seq0_dead", sxUnsat)
-    let r = run(zSeqField, "seq", sxSat)
+    let r = pinFind(zSeqField, tLabel("seq"))
+    verify(r, "seq", sxSat)
     if r.status == sxSat: check r.witness[0] == 8
     discard run(zSeqField, "seq_dead", sxUnsat)
 
   test "a local seq is empty":
-    let r = run(zSeqLocal, "seql", sxSat)
+    let r = pinFind(zSeqLocal, tLabel("seql"))
+    verify(r, "seql", sxSat)
     if r.status == sxSat: check r.witness[0] == 2
     discard run(zSeqLocal, "seql_dead", sxUnsat)
 
   test "an array of a distinct type":
-    let r = run(zDistinct, "dist", sxSat)
+    let r = pinFind(zDistinct, tLabel("dist"))
+    verify(r, "dist", sxSat)
     if r.status == sxSat: check r.witness[0] == 0
     discard run(zDistinct, "dist_dead", sxUnsat)
 
   test "an array of arrays":
-    let r = run(zMatrix, "mat", sxSat)
+    let r = pinFind(zMatrix, tLabel("mat"))
+    verify(r, "mat", sxSat)
     if r.status == sxSat:
       check r.witness[0] == 9 and r.witness[1] == 1 and r.witness[2] == 0
     discard run(zMatrix, "mat_dead", sxUnsat)
 
   test "a variant object":
-    let r = run(zVariant, "var", sxSat)
+    let r = pinFind(zVariant, tLabel("var"))
+    verify(r, "var", sxSat)
     if r.status == sxSat: check r.witness[0] == 1
     discard run(zVariant, "var_dead", sxUnsat)
 

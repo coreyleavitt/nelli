@@ -258,7 +258,7 @@ suite "RFC-0005 S1c (e) -- the candidate pool (w.candidates, RawResult.candidate
     let raw = runSymex(prog, SymexTarget(kind: stkLabel, label: "hit"))
     check raw.status == sxUnknown
     check raw.candidates.len == 1
-    check raw.candidates[0].status == sxSat
+    check raw.candidates[0].status == sxSat  # k9d-witness: a hand-built IR program run through runSymex, with no Nim source to execute
     check raw.candidates[0].pathTaint == allTop
     check raw.errors.hasKind(feUnsupportedStmtKind)
     check not raw.errors.hasKind(weInternalWalkerFault)
@@ -271,7 +271,7 @@ suite "RFC-0005 S1c (e) -- the candidate pool (w.candidates, RawResult.candidate
                            mkTargetLabel("hit")])),
         mkBranch(mkBinop(bEq, xVar, mkIntLit(42)), mkTargetLabel("hit"))])]))
     let raw = runSymex(prog, SymexTarget(kind: stkLabel, label: "hit"))
-    check raw.status == sxSat
+    check raw.status == sxSat  # k9d-witness: a hand-built IR program run through runSymex, with no Nim source to execute
     check raw.soundness.pathTaint == {}              ## the winner is the CLEAN arm
     check raw.candidates.len == 1          ## the tainted arm was solved first
     check raw.candidates[0].pathTaint == allTop
@@ -291,7 +291,7 @@ suite "RFC-0005 S1c (e) -- the candidate pool (w.candidates, RawResult.candidate
       body: mkBlock(@[mkIf(@[mkBranch(mkBinop(bEq, xVar, mkIntLit(42)),
                                       mkTargetLabel("hit"))])]))
     let sat = runSymex(prog, SymexTarget(kind: stkLabel, label: "hit"))
-    check sat.status == sxSat
+    check sat.status == sxSat  # k9d-witness: a hand-built IR program run through runSymex, with no Nim source to execute
     check sat.candidates.len == 0
     let unsat = runSymex(prog, SymexTarget(kind: stkLabel, label: "nowhere"))
     check unsat.status == sxUnsat
@@ -312,12 +312,12 @@ suite "RFC-0005 S1c (f) -- decideVerdict: the ordered decision procedure":
 
   test "rule 1: a clean sxSat wins, in discovery order":
     let d = decideVerdict(@[sat({}), sat({})], @[], allTop, reachUnknown = false)
-    check d.status == sxSat
+    check d.status == sxSat  # k9d-witness: decideVerdict is driven with hand-built RawResult records, no program or witness exists
     check d.winnerIdx == 0
 
   test "rules 1-2 order: a clean sxSat beats an EARLIER clean sxRaised":
     let d = decideVerdict(@[raised({}), sat({})], @[], {}, reachUnknown = false)
-    check d.status == sxSat
+    check d.status == sxSat  # k9d-witness: decideVerdict is driven with hand-built RawResult records, no program or witness exists
     check d.winnerIdx == 1
 
   test "rule 2: a clean sxRaised wins when no clean sxSat exists":
@@ -332,7 +332,7 @@ suite "RFC-0005 S1c (f) -- decideVerdict: the ordered decision procedure":
 
   test "a candidate never shadows a clean winner found after it":
     let d = decideVerdict(@[sat({})], @[sat(fresh)], allTop, reachUnknown = false)
-    check d.status == sxSat
+    check d.status == sxSat  # k9d-witness: decideVerdict is driven with hand-built RawResult records, no program or witness exists
     check d.winnerIdx == 0
 
   test "rule 4: a candidate blocks sxUnsat even on a run with NO scIncomplete":

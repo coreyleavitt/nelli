@@ -305,8 +305,9 @@ suite "RFC-0005 S7 (b) -- closure descent and cross-path sinks":
     checkpoint(show(r))
     # RFC-0016 K9d-12: the same SUT and target through the public entry,
     # pinned natively, agree with the raw verdict
-    check pinFind(s7CloHeap, tLabel("s7_clo_heap")).status == r.status
-    check r.status == sxSat
+    let p309 = pinFind(s7CloHeap, tLabel("s7_clo_heap"))
+    check p309.status == r.status
+    check p309.status == sxSat
     check r.candidates.len == 0
 
   test "a raise predicate deposited before a closure call survives the descent (was a false sxUnsat)":
@@ -332,8 +333,9 @@ suite "RFC-0005 S7 (b) -- closure descent and cross-path sinks":
     checkpoint(show(r))
     # RFC-0016 K9d-12: the same SUT and target through the public entry,
     # pinned natively, agree with the raw verdict
-    check pinFind(s7ParseCross, tLabel("s7_parse_cross")).status == r.status
-    check r.status == sxSat
+    let p336 = pinFind(s7ParseCross, tLabel("s7_parse_cross"))
+    check p336.status == r.status
+    check p336.status == sxSat
     check r.candidates.len == 0
 
 # =============================================================================
@@ -347,8 +349,9 @@ suite "RFC-0005 S7 (c) -- clean closures stay exact":
     checkpoint(show(r))
     # RFC-0016 K9d-12: the same SUT and target through the public entry,
     # pinned natively, agree with the raw verdict
-    check pinFind(s7CleanLive, tLabel("s7_clean_live")).status == r.status
-    check r.status == sxSat
+    let p351 = pinFind(s7CleanLive, tLabel("s7_clean_live"))
+    check p351.status == r.status
+    check p351.status == sxSat
     check r.candidates.len == 0
 
   test "a clean closure's dead label is sxUnsat":

@@ -96,34 +96,44 @@ suite "S8ad (1): a local distinct value is modelled":
       check not r.errors.hasKind(weInternalWalkerFault)
       r
 
+  template verify(r: untyped, lbl: string, want: SymexStatusKind) =
+    checkpoint lbl & " " & $r.status & " " & show(r.errors)
+    check r.status == want
+    check not r.errors.hasKind(weInternalWalkerFault)
+
   test "a borrowed sum of a local distinct value":
     ## RED: `weInternalWalkerFault` (reboxDistinct: distinct sort `Meters`
     ## not allocated), both targets.
-    let r = run(dLine, "line", sxSat)
+    let r = pinFind(dLine, tLabel("line"))
+    verify(r, "line", sxSat)
     if r.status == sxSat: check r.witness[0] == 3
     discard run(dLine, "line_dead", sxUnsat)
 
   test "a borrowed sum on one branch":
     ## RED: `weInternalWalkerFault`, both targets.
-    let r = run(dJoin, "join", sxSat)
+    let r = pinFind(dJoin, tLabel("join"))
+    verify(r, "join", sxSat)
     if r.status == sxSat: check r.witness[0] > 0
     discard run(dJoin, "join_dead", sxUnsat)
 
   test "a borrowed sum in a loop":
     ## RED: `weInternalWalkerFault`, both targets.
-    let r = run(dLoop, "loop", sxSat)
+    let r = pinFind(dLoop, tLabel("loop"))
+    verify(r, "loop", sxSat)
     if r.status == sxSat: check r.witness[0] == 3
     discard run(dLoop, "loop_dead", sxUnsat)
 
   test "a borrowed sum in a short-circuit operand":
     ## RED: `weInternalWalkerFault`.
-    let r = run(dOr, "or", sxSat)
+    let r = pinFind(dOr, tLabel("or"))
+    verify(r, "or", sxSat)
     if r.status == sxSat: check r.witness[0] <= 3
 
   test "a boxed element beside bare ones, read at a symbolic index":
     ## RED: `weInternalWalkerFault` (the re-box), then, with only the sort
     ## allocated, `iteSV: kind mismatch svBV64 vs svDistinct`.
-    let r = run(dArr, "arr", sxSat)
+    let r = pinFind(dArr, tLabel("arr"))
+    verify(r, "arr", sxSat)
     if r.status == sxSat: check r.witness[0] in [0, 2]
     discard run(dArr, "arr_dead", sxUnsat)
 

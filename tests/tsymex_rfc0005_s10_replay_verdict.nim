@@ -29,7 +29,7 @@
 ##   (d) candidacy is unspellable as sat: `SatCandidate` exposes no witness
 ##       (compile-time pin) and `runSymex` is emitted from exactly one place
 ##       in `symex.nim`, the settle emitter (structural pin).
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils, os, options, unicode]
 import nelli
 import nelli/symex
@@ -224,7 +224,7 @@ suite "RFC-0005 S10 (a) -- symexFind: rule 3, the replay-gated SAT relaxation":
 
   test "a witness on a dcFreshSymbol-tainted path reports sxSat, replay confirmed":
     runsAtStart = replayExecutions()
-    let r = symexFind(s10Confirm, tLabel("s10_confirm"))
+    let r = pinFind(s10Confirm, tLabel("s10_confirm"))
     check r.status == sxSat
     check r.witness[1] == 42
     ## The path is tainted -- by a dcFreshSymbol kind only -- so rules 1-2
@@ -272,14 +272,14 @@ suite "RFC-0005 S10 (a) -- symexFind: rule 3, the replay-gated SAT relaxation":
 
   test "a clean witness is reported without running fn":
     runsAtStart = replayExecutions()
-    let r = symexFind(s10Clean, tLabel("s10_clean"))
+    let r = pinFind(s10Clean, tLabel("s10_clean"))
     check r.status == sxSat
     check runsSince() == 0
 
   test "replay inside a user's active capture leaves that capture intact":
     symexCaptureBegin()
     symexTarget("userBefore")
-    let r = symexFind(s10Confirm, tLabel("s10_confirm"))
+    let r = pinFind(s10Confirm, tLabel("s10_confirm"))
     symexTarget("userAfter")
     let hits = symexCaptureEnd()
     check r.status == sxSat
@@ -288,7 +288,7 @@ suite "RFC-0005 S10 (a) -- symexFind: rule 3, the replay-gated SAT relaxation":
 
   test "a converted witness (Rune rendered as int) confirms on a hit":
     runsAtStart = replayExecutions()
-    let r = symexFind(s10RuneConfirm, tLabel("s10_rune_confirm"))
+    let r = pinFind(s10RuneConfirm, tLabel("s10_rune_confirm"))
     check r.status == sxSat
     check runsSince() == 1
 
@@ -301,7 +301,7 @@ suite "RFC-0005 S10 (a) -- symexFind: rule 3, the replay-gated SAT relaxation":
 
   test "a non-void fn is replayed with its result discarded":
     runsAtStart = replayExecutions()
-    let r = symexFind(s10NonVoid, tLabel("s10_nonvoid"))
+    let r = pinFind(s10NonVoid, tLabel("s10_nonvoid"))
     check r.status == sxSat
     check r.witness[1] == 42
     check runsSince() == 1

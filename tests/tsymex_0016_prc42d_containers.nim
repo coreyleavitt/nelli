@@ -271,7 +271,7 @@ suite "PRC-42d: OrderedTable parameters":
 suite "PRC-42d: what stays declined":
   test "OrderedTable iteration of a local is exact since PRC-42h":
     # keys 3 then 1 read 31: the insertion order, no replay gate
-    let f = symexFind(x7, tLabel("hit"))
+    let f = pinFind(x7, tLabel("hit"))
     checkpoint show(f.errors)
     check f.status == sxSat
     check "feTableIterOrder" notin show(f.errors)

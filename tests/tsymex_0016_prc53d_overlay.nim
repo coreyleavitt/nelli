@@ -197,6 +197,7 @@ template ubOnly(fn: untyped) =
   check r.status != sxSat
   check not (r.status == sxUnsat and r.trusted)
   check not r.errors.named(feUncheckedDiscBytes)
+  # k9d-witness: a tUndefined witness is undefined behaviour, which no native run can confirm (K10 pins UB cells with pinUndefined, never by replay)
   check symexFind(fn, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
 
 const dom = sampled([0xAABBCCDD'u32, 0, 1, 0xDD, 0x1DD, 9, 7, 101, 200])

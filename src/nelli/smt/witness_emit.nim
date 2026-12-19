@@ -1313,7 +1313,13 @@ proc emitWitnessTuple*(params: seq[IRParam]; witId: NimNode;
       pVal = newTree(nnkIfExpr,
         nnkElifExpr.newTree(
           newCall(stdName("witnessHasEntry"), witId, newLit(p.name)), pVal),
-        nnkElseExpr.newTree(newCall(ident"default", copyNimTree(pTy))))
+        nnkElseExpr.newTree(block:
+          # a declared-but-unset `var` is the type's default for any type
+          # node (`default(<node>)` mis-resolves some node shapes).
+          let dId = genSym(nskVar, "dflt")
+          newStmtList(
+            nnkVarSection.newTree(newIdentDefs(dId, copyNimTree(pTy))),
+            dId)))
     if i >= nPlain:
       tupleTy.add nnkTupleConstr.newTree(stdName("bool"), pTy)
       tup.add nnkTupleConstr.newTree(

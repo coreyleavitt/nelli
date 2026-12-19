@@ -23,6 +23,7 @@
 ## Walker version: 313 (from 312).
 import std/[unittest, strutils]
 import nelli/symex
+import ./s8cu_helpers
 import nelli/smt/canonicalize
 
 proc show(errs: seq[SymexErrorInfo]): string =
@@ -105,7 +106,7 @@ template verdicts(fn: typed; live, dead: static string) =
       if dead in h: d = true
     check l
     check not d
-    let a = symexFind(fn, tLabel(live))
+    let a = pinFind(fn, tLabel(live))
     checkpoint live & " " & $a.status & "\n" & show(a.errors)
     check a.status == sxSat
     let b = symexFind(fn, tLabel(dead))

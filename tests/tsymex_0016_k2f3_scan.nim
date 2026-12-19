@@ -27,6 +27,7 @@
 ## Walker version: 313 (from 312).
 import std/[unittest, strutils, tables]
 import nelli/symex
+import ./s8cu_helpers
 import nelli/smt/canonicalize
 from nelli/smt/replayproc import replayForks
 
@@ -51,7 +52,7 @@ template notUnsat(fn: typed; lbl: static string) =
 
 template confirmed(fn: typed; lbl: static string) =
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & "\n" & show(r.errors)
     check r.status == sxSat
 
@@ -165,7 +166,7 @@ suite "K2F-3: scanOpaqueEffects reads a call through a proc value":
     confirmedOnFork(sutPassCb, "lcb", "gCb")
   test "precision: no proc value, the summary stays empty":
     check "ncb" in hits(sutNoCb(1))
-    check symexFind(sutNoCb, tLabel("ncb")).status == sxSat
+    check pinFind(sutNoCb, tLabel("ncb")).status == sxSat
     check symexFind(sutNoCb, tLabel("ncb_dead")).status == sxUnsat
 
 suite "K2F-3: scanOpaqueDefects reads an object down-conversion":

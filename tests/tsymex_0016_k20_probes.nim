@@ -301,7 +301,7 @@ suite "RFC-0016 K2-0: crashes and faults (CRH-06, INT-11, W-19b)":
     check "hit" notin nativeRun(opqNonzero(3)).hits
     # The walker must not claim the stale value (x == v, nonzero) as a trusted
     # hit of opqNonzero, nor refute opqZero.
-    let nz = symexFind(opqNonzero, tLabel("hit"), pinSettingsConst)
+    let nz = pinFind(opqNonzero, tLabel("hit"), pinSettingsConst)
     checkpoint $nz.status & show(nz.errors)
     check not (nz.status == sxSat and nz.errors.len == 0)
     check nz.errors.named(feGlobalHavoc)
@@ -313,7 +313,7 @@ suite "RFC-0016 K2-0: soundness (SND-13)":
   test "a macro-built push whose pop is macro-built too":
     # Natively the fieldChecks are off, so the discriminant write is silent.
     check native(macPair(4)) == "hit"
-    let r = symexFind(macPair, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(macPair, tLabel("hit"), pinSettingsConst)
     checkpoint $r.status & " " &
       (if r.status == sxRaised: r.raisedTypeId else: "") & " " & show(r.errors)
     when compilerCheckOptions:
@@ -404,7 +404,7 @@ suite "RFC-0016 K2-0: CRH-09 items":
   test "HRV-43 (N35): a guard-shaped callee in a while guard no longer crashes":
     check "hit" in nativeRun(n35a(3)).hits
     for fn in [0, 1]:
-      let r = if fn == 0: symexFind(n35a, tLabel("hit"), pinSettingsConst)
+      let r = if fn == 0: pinFind(n35a, tLabel("hit"), pinSettingsConst)
               else: symexFind(n35b, tLabel("hit"), pinSettingsConst)
       checkpoint $r.status & show(r.errors)
       check r.status in {sxSat, sxUnknown}
@@ -413,7 +413,7 @@ suite "RFC-0016 K2-0: CRH-09 items":
 
   test "HRV-51: thirty sequential symexFind calls in one binary do not run out of Z3 memory":
     for i in 1 .. 30:
-      let r = symexFind(small, tLabel("hit"), pinSettingsConst)
+      let r = pinFind(small, tLabel("hit"), pinSettingsConst)
       checkpoint "call " & $i & ": " & $r.status & show(r.errors)
       check r.status == sxSat
       check r.errors.len == 0
@@ -463,7 +463,7 @@ suite "RFC-0016 K2-0: probes this build cannot run":
     check "hit" notin nativeRun(opqNonzero(3)).hits
     # The walker must not claim the stale value (x == v, nonzero) as a trusted
     # hit of opqNonzero, nor refute opqZero.
-    let nz = symexFind(opqNonzero, tLabel("hit"), pinSettingsConst)
+    let nz = pinFind(opqNonzero, tLabel("hit"), pinSettingsConst)
     checkpoint $nz.status & show(nz.errors)
     check not (nz.status == sxSat and nz.errors.len == 0)
     check nz.errors.named(feGlobalHavoc)
@@ -475,7 +475,7 @@ suite "RFC-0016 K2-0: soundness (SND-13)":
   test "a macro-built push whose pop is macro-built too":
     # Natively the fieldChecks are off, so the discriminant write is silent.
     check native(macPair(4)) == "hit"
-    let r = symexFind(macPair, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(macPair, tLabel("hit"), pinSettingsConst)
     checkpoint $r.status & " " &
       (if r.status == sxRaised: r.raisedTypeId else: "") & " " & show(r.errors)
     when compilerCheckOptions:
@@ -566,7 +566,7 @@ suite "RFC-0016 K2-0: CRH-09 items":
   test "HRV-43 (N35): a guard-shaped callee in a while guard no longer crashes":
     check "hit" in nativeRun(n35a(3)).hits
     for fn in [0, 1]:
-      let r = if fn == 0: symexFind(n35a, tLabel("hit"), pinSettingsConst)
+      let r = if fn == 0: pinFind(n35a, tLabel("hit"), pinSettingsConst)
               else: symexFind(n35b, tLabel("hit"), pinSettingsConst)
       checkpoint $r.status & show(r.errors)
       check r.status in {sxSat, sxUnknown}
@@ -575,7 +575,7 @@ suite "RFC-0016 K2-0: CRH-09 items":
 
   test "HRV-51: thirty sequential symexFind calls in one binary do not run out of Z3 memory":
     for i in 1 .. 30:
-      let r = symexFind(small, tLabel("hit"), pinSettingsConst)
+      let r = pinFind(small, tLabel("hit"), pinSettingsConst)
       checkpoint "call " & $i & ": " & $r.status & show(r.errors)
       check r.status == sxSat
       check r.errors.len == 0

@@ -59,7 +59,7 @@ suite "K4c W-47: stdlib generic objects are rows":
   # PRC-42c: `deques.Deque` is a modelled row too (`tests/tsymex_0016_prc42c_deque.nim`);
   # a Deque PARAMETER is decided since PRC-42f (its seq witness).
   test "a Deque parameter is decided (PRC-42f)":
-    let f = symexFind(sDq, tLabel("hit"))
+    let f = pinFind(sDq, tLabel("hit"))
     check f.status == sxSat
     check f.trusted
 

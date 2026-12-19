@@ -107,6 +107,7 @@ suite "RFC-0016 K2c: the pointer and view kinds":
 
   test "a ptr to an UncheckedArray is still a modelled ptr (the demotion is for a value)":
     let r = symexFind(pptruc, tLabel("hit"), pinSettingsConst)
+    # k9d-witness: pinFind has no generated domain for ptr UncheckedArray[int], and a raw address to unchecked storage has no meaningful explicit domain to pin with
     check r.status == sxSat
     check r.trusted
 

@@ -60,7 +60,7 @@
 ## float value, so this file's poison tables (`Table[int, string]`,
 ## `Table[string, string]`) became modelled. Each was swapped for a shape
 ## still unbacked: a `float` key and a `seq[int]` value.
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils, tables, sets]
 import nelli/symex
 import nelli/smt/canonicalize
@@ -277,7 +277,7 @@ suite "symex N40 -- family 4/5: lambda with an unallocatable param/return type":
     symexCaptureBegin()
     n40ClosureRetBlock(0)
     check "n40_closure_ret_block" in symexCaptureEnd()
-    let r = symexFind(n40ClosureRetBlock, tLabel("n40_closure_ret_block"))
+    let r = pinFind(n40ClosureRetBlock, tLabel("n40_closure_ret_block"))
     checkpoint("status: " & $r.status)
     for e in r.errors: checkpoint($e.kind & ": " & e.msg)
     check r.status == sxSat
@@ -298,7 +298,7 @@ suite "symex N40 -- companion: param-boundary decline unchanged":
 suite "symex N40 -- companion: ordinary fully-backed SUTs are unaffected":
 
   test "N40-9: a plain, fully-backed SAT SUT is unaffected (no over-degrade)":
-    let r = symexFind(n40PlainSat, tLabel("n40_plain_sat"))
+    let r = pinFind(n40PlainSat, tLabel("n40_plain_sat"))
     check r.status == sxSat
 
   test "N40-10: a plain, fully-backed UNSAT SUT is unaffected (no over-degrade)":

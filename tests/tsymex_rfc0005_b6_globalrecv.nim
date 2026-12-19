@@ -20,6 +20,7 @@ import std/[unittest, strutils, sets]
 import nelli/symex
 import nelli/smt/canonicalize
 import nelli/engine/markers
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -36,7 +37,7 @@ template candidate(fn: typed, lbl: string) =
   ## of the global, which the replay does not set, so the path carries
   ## `feGlobalHavoc`.
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & " " & show(r.errors)
     check r.status in {sxSat, sxUnknown}
     check r.errors.hasKind(feGlobalHavoc)

@@ -21,7 +21,7 @@
 ## whole file took 99 s). The three tests from `cross-slice shapes: nim` on
 ## stay together: the last reads `gPr` as the first leaves it.
 
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils, sets, re, tables]
 import nelli/symex
 import nelli/smt/types
@@ -35,7 +35,7 @@ proc show(errs: seq[SymexErrorInfo]): string =
 
 template clean(fn: typed, lbl: string, want: SymexStatusKind): untyped =
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & " " & show(r.errors)
     check r.status == want
     for e in r.errors: check e.severity == sevHint
@@ -122,11 +122,16 @@ suite "RFC-0005 batch 10: integration":
     check "pc_method_dead" notin hits
 
   test "procCall: every form is a static call (PRC-21)":
-    check symexFind(pcStmt, tLabel("pc_stmt")).status == sxSat
-    check symexFind(pcStmt, tLabel("pc_stmt_dead")).status == sxUnsat
-    check symexFind(pcValue, tLabel("pc_value")).status == sxSat
-    check symexFind(pcMethod, tLabel("pc_method")).status == sxSat
-    check symexFind(pcMethod, tLabel("pc_method_dead")).status == sxUnsat
+    let r_pc_stmt = pinFind(pcStmt, tLabel("pc_stmt"))
+    check r_pc_stmt.status == sxSat
+    let r_pc_stmt_dead = pinFind(pcStmt, tLabel("pc_stmt_dead"))
+    check r_pc_stmt_dead.status == sxUnsat
+    let r_pc_value = pinFind(pcValue, tLabel("pc_value"))
+    check r_pc_value.status == sxSat
+    let r_pc_method = pinFind(pcMethod, tLabel("pc_method"))
+    check r_pc_method.status == sxSat
+    let r_pc_method_dead = pinFind(pcMethod, tLabel("pc_method_dead"))
+    check r_pc_method_dead.status == sxUnsat
 
   test "proc-value results: nim":
     symexCaptureBegin()

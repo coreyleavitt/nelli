@@ -24,6 +24,7 @@ import nelli/smt/canonicalize
 import nelli/smt/replayproc
 import nelli/engine/markers
 import s8ct_platform
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -141,7 +142,7 @@ suite "batch 11: host state a re-executed replay child does not have":
       check "feReplayRefuted" in show(r.errors)
 
   test "no hook set: the same SUT replays on either path":
-    let r = symexFind(sutRaise, tLabel("t"))
+    let r = pinFind(sutRaise, tLabel("t"))
     checkpoint show(r.errors)
     check r.status == sxSat
     check r.soundness.replay == rsConfirmed

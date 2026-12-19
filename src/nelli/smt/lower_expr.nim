@@ -4920,7 +4920,7 @@ proc unwrittenKind*(part: string): SymexErrorKind =
   if glPartHavoc.getOrDefault(part, false): feGlobalHavoc
   else: feGlobalReadUnmodelled
 
-func unwrittenAmbient*(part: string): bool =
+proc unwrittenAmbient*(part: string): bool =
   ## RFC-0016 K9d-gN. Whether observing the unwritten part `part` reads the
   ## ENTRY value of a module-level global that no write on the path set, a
   ## value a replay forked from the host takes from the host's process and

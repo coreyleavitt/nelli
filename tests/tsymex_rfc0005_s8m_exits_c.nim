@@ -26,6 +26,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 import nelli/smt/runtime
 
 proc show(errs: seq[SymexErrorInfo]): string =
@@ -168,7 +169,7 @@ suite "S8m (3) ref locals and same-type casts":
     check "s8m_refcast_dead" notin hits
 
   test "a ref local assigned from a param keeps its identity (was weInternalWalkerFault)":
-    let r = symexFind(refAssign, tLabel("s8m_refassign"))
+    let r = pinFind(refAssign, tLabel("s8m_refassign"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -180,7 +181,7 @@ suite "S8m (3) ref locals and same-type casts":
     check d.status == sxUnsat
 
   test "a write through the local is a write through the param":
-    let r = symexFind(refAlias, tLabel("s8m_refalias"))
+    let r = pinFind(refAlias, tLabel("s8m_refalias"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -190,7 +191,7 @@ suite "S8m (3) ref locals and same-type casts":
     check d.status == sxUnsat
 
   test "a same-type ref cast is the identity (was weInternalWalkerFault)":
-    let r = symexFind(refCast, tLabel("s8m_refcast"))
+    let r = pinFind(refCast, tLabel("s8m_refcast"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -215,7 +216,7 @@ suite "S8m (4) an uninitialised ref local is nil":
     check "s8m_uninit_new" in hits
 
   test "the local is nil (was feUnsupportedStmtKind)":
-    let r = symexFind(uninitNil, tLabel("s8m_uninit_nil"))
+    let r = pinFind(uninitNil, tLabel("s8m_uninit_nil"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -233,7 +234,7 @@ suite "S8m (4) an uninitialised ref local is nil":
       check r.raisedWitness[0] == 2
 
   test "assigned a fresh cell on one branch, nil on the other":
-    let r = symexFind(uninitNew, tLabel("s8m_uninit_new"))
+    let r = pinFind(uninitNew, tLabel("s8m_uninit_new"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -252,7 +253,7 @@ suite "S8m (5) a closure's bare return":
     check "s8m_closret_dead" notin hits
 
   test "the bare-return guard is not an axiom of the run (was a false sxUnsat)":
-    let r = symexFind(closRet, tLabel("s8m_closret_seven"))
+    let r = pinFind(closRet, tLabel("s8m_closret_seven"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:
@@ -260,7 +261,7 @@ suite "S8m (5) a closure's bare return":
       check reproduces(closRet(r.witness[0]), "s8m_closret_seven")
 
   test "the bare return returns zero":
-    let r = symexFind(closRet, tLabel("s8m_closret_zero"))
+    let r = pinFind(closRet, tLabel("s8m_closret_zero"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxSat
     if r.status == sxSat:

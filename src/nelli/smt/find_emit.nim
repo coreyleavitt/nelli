@@ -43,7 +43,21 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
   # holds them (one `RefWitness`, so a cell a global and a parameter share is
   # one object), and `entryApply` sets them for a native run of the witness.
   let egs = entryGlobals(fn)
-  let extId = genSym(nskLet, "extWit")
+  # RFC-0016 K9d-int1. Two names for the extended witness: `extBound` is the
+  # `let` in the `sxSat` block the witness tuple is read from; `extId` is the
+  # PARAMETER of the maker proc the `entryApply` closures are built in (see
+  # `entryDecl` below), so the closures own a copy that lives as long as they
+  # do. A closure built directly over the block's `let` is unsound: when the
+  # macro expands at module top level (every `unittest` body does), that `let`
+  # is a global the closure names directly (no environment is lifted for a
+  # global), and the block's exit runs its destructor -- `apply` then reads a
+  # freed string payload (a carried `string`, `seq`, or a variant arm holding
+  # one), and `restore` copies into a destroyed `entryOld`.
+  # Captured names are plain idents, not gensyms: a gensym'd symbol keeps the
+  # owner it was made under, and lambda lifting then finds no environment for
+  # it inside the maker ("environment misses"; INT-22 met the same).
+  let extId = ident"nelliExtWit"
+  let extBound = genSym(nskLet, "extWit")
   var witnessExpr = witnessTup
   var entryApplyExpr: NimNode = newCall(bindSym"noEntryApply")
   var extBind = newStmtList()
@@ -54,7 +68,7 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
     let (_, extTup) = emitWitnessTuple(allParams, witId, egs.len)
     witnessExpr = newTree(nnkTupleConstr)
     for i in 0 ..< parsed.params.len:
-      witnessExpr.add nnkBracketExpr.newTree(extId, newLit(i))
+      witnessExpr.add nnkBracketExpr.newTree(extBound, newLit(i))
     var olds = newStmtList()
     var sets = newStmtList()
     var restores = newStmtList()
@@ -63,7 +77,7 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
     for i, e in egs:
       let g = e.g
       let pos = newLit(parsed.params.len + i)
-      let old = genSym(nskVar, "entryOld")
+      let old = ident("nelliEntryOld" & $i)   # K9d-int1: captured, not a genSym
       if e.fixed:
         # RFC-0016 PRC-15e: a `let` ref is never rebound; the witness cell's
         # fields are written through it and put back.
@@ -121,12 +135,20 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
           if `extId`[`pos`][0] and not `extId`[`pos`][1].isNil:
             `fixes`
     sets.add fixSets
-    let applyId = genSym(nskLet, "entryApplyP")
-    let restoreId = genSym(nskLet, "entryRestoreP")
-    let aliasId = genSym(nskLet, "entryAliasP")
-    entryApplyExpr = quote do:
-      (apply: `applyId`, restore: `restoreId`, alias: `aliasId`)
-    entryDecl = quote do:
+    # K9d-int1: declared inside the maker, so plain idents (see `extId`).
+    let applyId = ident"nelliEntryApplyP"
+    let restoreId = ident"nelliEntryRestoreP"
+    let aliasId = ident"nelliEntryAliasP"
+    let entryApplyId = genSym(nskLet, "entryApply")
+    entryApplyExpr = entryApplyId
+    # RFC-0016 K9d-int1 (see `extId` above). The three closures are built
+    # inside a proc that takes the extended witness BY VALUE: its parameter
+    # and the `entryOld` locals are lifted into the closures' environment,
+    # which the result's `entryApply` keeps alive wherever the result is
+    # copied or moved to, and however late `apply` runs. The proc names no
+    # local of the expansion site (the globals it sets are module-level or
+    # routine-level storage), so it is sound at module top level too.
+    let makerBody = quote do:
       `olds`
       let `applyId`: proc () {.closure.} = proc () = `sets`
       let `restoreId`: proc () {.closure.} = proc () = `restores`
@@ -134,12 +156,18 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
         proc (`aliasP`: pointer): pointer =
           `aliases`
           nil
+      (apply: `applyId`, restore: `restoreId`, alias: `aliasId`)
+    let maker = newProc(
+      params = [bindSym"EntryApply",
+                newIdentDefs(extId, newCall(ident"typeof", extBound))],
+      body = makerBody, procType = nnkLambda)
+    entryDecl = newLetStmt(entryApplyId, newCall(maker, extBound))
     # RFC-0016 K9d-gN8: a routine's `{.global.}` is defined where its routine's
     # body is generated; name the owner first (see `forceRoutineGlobalOwners`).
     var egNodes: seq[NimNode]
     for e in egs: egNodes.add e.g
     extBind = newStmtList(forceRoutineGlobalOwners(egNodes),
-                          newLetStmt(extId, extTup), entryDecl)
+                          newLetStmt(extBound, extTup), entryDecl)
   # ADR-0012 D2: a SEPARATE gensym for the per-diagnostic RawWitness
   # binding inside the diagnostics loop. Using a distinct name avoids any
   # shadowing concern with the outer `witId` binding.

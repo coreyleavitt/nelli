@@ -84,7 +84,7 @@ proc entryValueCarriable*(ty: IRType): bool =
   ## cell) and the replay can assign it back: the scalar leaves, a string, a
   ## seq or array of such, a plain tuple or object of such. A type the reader
   ## renders as a different carrier (a `distinct`, an enum, a `Rune`), a
-  ## table, set, bit set or variant, or one holding a `ref`/`ptr`, is not:
+  ## table, set or bit set, a variant with an uncarriable field, or one holding a `ref`/`ptr`, is not:
   ## its global's entry value stays ambient (`rsAmbient`).
   if ty == nil: return false
   case ty.kind
@@ -99,6 +99,21 @@ proc entryValueCarriable*(ty: IRType): bool =
       return false
     for f in ty.fields:
       if not entryValueCarriable(f): return false
+    true
+  of itVariant:
+    # RFC-0016 K9d-gN9. A case object: the discriminator plus the active
+    # arm's fields, rendered as a variant parameter's. The replay assigns the
+    # whole object (`g = v`), which legally switches the discriminator. Every
+    # plain field and every arm field must itself be carriable; a layout
+    # pragma or an inheritance chain is not carried.
+    if ty.vArms.len == 0 or ty.vLayoutPragma.len > 0 or
+       ty.vInheritChain.len > 0:
+      return false
+    for f in ty.vPlainFieldTypes:
+      if not entryValueCarriable(f): return false
+    for arm in ty.vArms:
+      for f in arm.fieldTypes:
+        if not entryValueCarriable(f): return false
     true
   else: false
 

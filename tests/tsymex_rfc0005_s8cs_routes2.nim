@@ -5,6 +5,7 @@ import nelli/symex
 import nelli/engine/markers
 import s8cs_hooks_fixture
 import s8ct_platform
+from ./s8cu_helpers import pinFind
 
 var nh: HashSet[string]
 template nat(call: untyped) =
@@ -26,7 +27,7 @@ template notUnsat(fn: typed, lbl: string, kind: SymexErrorKind) =
   ## The opaque call's havoc reaches the global, so the hit is a candidate. A
   ## store the summary missed left the global as it was: `sxUnsat`, false.
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & " " & show(r.errors)
     check r.status in {sxSat, sxUnknown}
     check r.errors.hasKind(kind)
@@ -40,7 +41,7 @@ template declined(fn: typed, lbl: string) =
 
 template exactSat(fn: typed, lbl: string) =
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(feGlobalRouteUnproved)

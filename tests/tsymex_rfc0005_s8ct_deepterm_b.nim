@@ -27,6 +27,7 @@ import nelli/smt/runtime
 import nelli/smt/types
 import nelli/smt/canonicalize
 import z3
+import ./s8cu_helpers
 
 macro deepened(t: untyped; s: string; times: static int): untyped =
   ## `var t = s`, then `t = t & ""` `times` times: the value of `s`, as a term
@@ -103,15 +104,20 @@ suite "S8ct: a term past the limit costs the merge, not the verdict":
         check not reproduces(deepUnsat(w, k), "unsat")
 
   test "SAT: confirmed, with the term measured past the limit":
-    let m = measured(symexFind(deepSat, tLabel("sat")))
-    check m.depths.len > 0
-    for d in m.depths: check d > termWalkMaxDepth
-    check m.r.status == sxSat
-    if m.r.status == sxSat:
-      check reproduces(deepSat(m.r.witness[0], m.r.witness[1]), "sat")
+    # `measured`, unrolled so the result is bound from the pin itself.
+    deepTermsLeftAlone = @[]
+    let r = pinFind(deepSat, tLabel("sat"))
+    for d in deepTermsLeftAlone: checkpoint "left alone at depth " & $d
+    for e in r.errors: checkpoint $e.kind & ": " & e.msg
+    let depths = deepTermsLeftAlone
+    check depths.len > 0
+    for d in depths: check d > termWalkMaxDepth
+    check r.status == sxSat
+    if r.status == sxSat:
+      check reproduces(deepSat(r.witness[0], r.witness[1]), "sat")
 
   test "UNSAT: the verdict, with the term measured past the limit":
-    let m = measured(symexFind(deepUnsat, tLabel("unsat")))
+    let m = measured(pinFind(deepUnsat, tLabel("unsat")))
     check m.depths.len > 0
     for d in m.depths: check d > termWalkMaxDepth
     # Z3 5.1 proves it within the query's budget. Z3 4.13.4 (the Windows

@@ -27,6 +27,7 @@ import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
 import nelli/smt/replayproc
+from ./s8cu_helpers import pinFind
 
 proc hasKind(errs: seq[SymexErrorInfo]; k: SymexErrorKind): bool =
   for e in errs:
@@ -322,6 +323,7 @@ suite "S8ct: a replay cannot end the host":
   test "a label hit before the quit is reached: a confirmed sxSat":
     let r = symexFind(labelThenQuit, tLabel("t"))
     checkpoint(show(r.errors))
+    # k9d-witness: SUT calls quit, which pinFind refuses at compile time; the replay is the engine's own child, and nativeRun below runs it natively in a child
     check r.status == sxSat
     check r.soundness.replay == rsConfirmed
     let n = nativeRun("labelThenQuit", 3)
@@ -354,7 +356,7 @@ suite "S8ct: a replay cannot end the host":
     check not n.hit
 
   test "B18b: a var ptr global the witness sets: confirmed on its assignment, or a crash":
-    let r = symexFind(nilDerefVarPtr, tLabel("t"))
+    let r = pinFind(nilDerefVarPtr, tLabel("t"))
     checkpoint(show(r.errors))
     check r.status in {sxSat, sxUnknown}
     if r.status == sxSat:

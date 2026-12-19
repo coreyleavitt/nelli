@@ -280,6 +280,7 @@ suite "RFC-0005 S8cp (2): a plain object":
       verdict(multiAxis, tFieldDefect(), sxUnknown)
       verdict(multiAxis, tLabel("diff"), sxUnknown)
       let ub = symexFind(multiAxis, tUndefined({UbKind(ubInactiveVariantField)}))
+      # k9d-witness: the target is undefined behaviour (tUndefined), so pinFind refuses it (K10) and the program has no defined native result to replay
       check ub.status == sxSat
       check not hasKind(ub.errors, feUncheckedDiscBytes)
     else:

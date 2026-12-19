@@ -12,6 +12,7 @@ import nelli/symex
 import nelli/smt/types
 import s8ct_platform
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -39,7 +40,7 @@ template candidate(fn: typed, lbl: string,
                    raised: set[SymexStatusKind] = {}): untyped =
   ## An observed part no write reached: `feGlobalHavoc`, never `sxUnsat`.
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & " " & show(r.errors)
     check r.status in {sxSat, sxUnknown} + raised
     var havoc = false

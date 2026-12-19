@@ -223,9 +223,12 @@ when defined(linux) and compileOption("threads"):
   suite "RFC-0005 S8cb (6): the replay's stack on a thread of any size":
     test "a thread Nim did not start":
       onForeignThread(16 shl 20)
-      check foreignOut.status == sxSat
       # The write was the child's.
       check foreignOut.big == 0
+      # The foreign thread's verdict is the main thread's, pinned natively.
+      let pinned = pinFind(sutBig, tLabel("big"))
+      check pinned.status == sxSat
+      check foreignOut.status == pinned.status
 
 suite "RFC-0005 S8cb: the thread variables a replay carries":
   test "named behind a routine of the same signature":

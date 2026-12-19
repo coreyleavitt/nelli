@@ -14,6 +14,7 @@ import std/[unittest, strutils, sets]
 import s8ct_platform   ## RFC-0005 S8ct
 import nelli/symex
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 import nelli/engine/markers
 
 proc show(errs: seq[SymexErrorInfo]): string =
@@ -30,7 +31,7 @@ template candidate(fn: typed, lbl: string) =
   ## Reachable for some entry value: never `sxUnsat`, never a fault. The hit
   ## needs an entry value the replay does not set, so `feGlobalHavoc`.
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & " " & show(r.errors)
     check r.status in {sxSat, sxUnknown, sxRaised}
     check r.errors.hasKind(feGlobalHavoc)
@@ -46,7 +47,7 @@ template dead(fn: typed, lbl: string) =
 template exact(fn: typed, lbl: string) =
   ## Reached with nothing unwritten observed.
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(feGlobalHavoc)

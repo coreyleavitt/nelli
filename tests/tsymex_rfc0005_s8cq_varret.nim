@@ -33,6 +33,22 @@ template pin(fn: typed; lbl: static string; nativeHit: bool;
     check not (nativeHit and r.status == sxUnsat)
     check not (not nativeHit and r.status == sxSat)
 
+template pinRaisedEntry(fn: typed; lbl: static string; nativeHit: bool) =
+  ## RFC-0016 K9d-gN: `getVar()` increments `gNn`, an int global the witness now
+  ## carries; the replay and `pinFind`'s native judge assign it from the
+  ## witness. With `gNn == int.high` the `inc` overflows while the actual
+  ## `getVar().x` is evaluated, before `glob`'s unmodelled write-back or its
+  ## read of `gTb` runs, so the raise is real, trusted, and Nim confirms it.
+  ## The unmodelled declines the walk also records belong to the other paths:
+  ## the shape's decline pin is `p03q`, which never touches `gNn`.
+  block:
+    let r = pinFind(fn, tLabel(lbl))
+    checkpoint lbl & " " & $r.status & " " & r.raisedTypeId
+    check (lbl in natHits) == nativeHit
+    check r.status == sxRaised
+    check r.trusted
+    check r.raisedTypeId.endsWith("OverflowDefect")
+
 template pinFree(fn: typed; lbl: static string; want: SymexStatusKind) =
   ## As `pin`, for a shape Nim gives no one answer on: only the decline holds.
   block:
@@ -51,6 +67,7 @@ var gy: int
 var gNn: int
 proc at(s: var seq[int]): var int = (inc gNn; s[0])
 proc getVar(): var V = (inc gNn; gV)
+proc getVarQ(): var V = gV
 proc rab(a: var int; t: var Table[string, int]; k: string): int =
   t[k] = 50
   a
@@ -97,6 +114,12 @@ proc p03(x: int) =   # var-return of a user routine, field
   let r = glob(getVar().x)
   if r == x: symexTarget("p03_rx")
   else: symexTarget("p03_ne")
+proc p03q(x: int) =  # p03 through a var-return that touches no global
+  if x == 50: return
+  gV.x = x
+  let r = glob(getVarQ().x)
+  if r == x: symexTarget("p03q_rx")
+  else: symexTarget("p03q_ne")
 proc p04(x: int) =   # table bracket alone
   if x == 50: return
   var t = mk(x)
@@ -144,6 +167,7 @@ for x in [1, 2]:
   nat(p01(x))
   nat(p02(x))
   nat(p03(x))
+  nat(p03q(x))
   nat(p04(x))
   nat(p05(x))
   nat(p06(x))
@@ -160,8 +184,10 @@ suite "tsymex_rfc0005_s8cq_varret":
     pin(p01, "p01_rx", false, sxUnknown)
     pin(p02, "p02_r50", true, sxUnknown)
     pin(p02, "p02_rx", false, sxUnknown)
-    pin(p03, "p03_rx", true, sxUnknown)
-    pin(p03, "p03_ne", false, sxUnknown)
+    pinRaisedEntry(p03, "p03_rx", true)
+    pinRaisedEntry(p03, "p03_ne", false)
+    pin(p03q, "p03q_rx", true, sxUnknown)
+    pin(p03q, "p03q_ne", false, sxUnknown)
     pin(p04, "p04_one", true, sxSat)   # PRC-52: exact now
     pin(p04, "p04_ne", false, sxRaised)   # x == int.high: the bump overflows
     pin(p05, "p05_once", true, sxUnknown)
@@ -181,7 +207,7 @@ suite "tsymex_rfc0005_s8cq_varret":
     let k = cellKey(faCallShape, "varReturnActual")
     pinDecline(p01, k, feUnsupportedOp, tLabel("p01_r50"))
     pinDecline(p02, k, feUnsupportedOp, tLabel("p02_r50"))
-    pinDecline(p03, k, feUnsupportedOp, tLabel("p03_rx"))
+    pinDecline(p03q, k, feUnsupportedOp, tLabel("p03q_rx"))
     pinDecline(p05, k, feUnsupportedStmtKind, tLabel("p05_once"))
     pinDecline(p06, k, feUnsupportedOp, tLabel("p06_once"))
     pinDecline(p07, k, feUnsupportedOp, tLabel("p07_once"))

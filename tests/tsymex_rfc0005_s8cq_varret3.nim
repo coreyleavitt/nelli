@@ -33,6 +33,21 @@ template pin(fn: typed; lbl: static string; nativeHit: bool;
     check not (nativeHit and r.status == sxUnsat)
     check not (not nativeHit and r.status == sxSat)
 
+template pinRaisedEntry(fn: typed; lbl: static string; nativeHit: bool) =
+  ## RFC-0016 K9d-gN: the walk's `inc gNn` reads the entry value of `gNn`, an
+  ## int global the witness now carries, and the replay (and `pinFind`'s native
+  ## judge, run on this very witness) assigns it. `gNn == int.high` overflows
+  ## in the routine before anything modelled-or-not follows, so the raise is
+  ## real, trusted, and Nim confirms it. Nim itself never reaches `lbl` on the
+  ## input loop above (`gNn` starts 0), which is why the verdict is a raise.
+  block:
+    let r = pinFind(fn, tLabel(lbl))
+    checkpoint lbl & " " & $r.status & " " & r.raisedTypeId
+    check (lbl in natHits) == nativeHit
+    check r.status == sxRaised
+    check r.trusted
+    check r.raisedTypeId.endsWith("OverflowDefect")
+
 template pinFree(fn: typed; lbl: static string; want: SymexStatusKind) =
   ## As `pin`, for a shape Nim gives no one answer on: only the decline holds.
   block:
@@ -116,7 +131,7 @@ suite "tsymex_rfc0005_s8cq_varret3":
     pin(p19, "p19_once", true, sxUnknown)
     pin(p19, "p19_ne", false, sxUnknown)
     pin(p20, "p20_copy", true, sxSat)
-    pin(p20, "p20_ne", false, sxUnknown)
+    pinRaisedEntry(p20, "p20_ne", false)
     pin(p21, "p21_one", true, sxSat)
     pin(p21, "p21_ne", false, sxRaised)
     pin(p22, "p22_one", true, sxSat)

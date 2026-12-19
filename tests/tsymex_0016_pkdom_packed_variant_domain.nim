@@ -1,7 +1,7 @@
 ## The generated native domain of a `{.packed.}` variant object (the domain
 ## `pinFind` builds for a formal of that type) is built without corrupting
 ## the heap, and holds one value per discriminator arm.
-import std/unittest
+import std/[unittest, strutils]
 import ./s8cu_helpers
 
 type

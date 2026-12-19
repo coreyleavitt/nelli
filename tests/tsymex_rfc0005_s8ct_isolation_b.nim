@@ -45,6 +45,17 @@ proc show(errs: seq[SymexErrorInfo]): string =
 # candidate, on which the model may take `gG != 0`. It really holds 0.
 
 var gG: int
+
+proc setgG() {.symexOpaque.} =
+  gG = 0
+
+proc getgG(): int =
+  ## RFC-0016 K9d-gN7: `gG`'s entry value is carried by the witness, so a
+  ## bare read is a clean path and the replay would set it. The opaque write
+  ## makes the read the havoc of a call the replay reproduces (gG is 0 there),
+  ## which keeps the replay candidate this file needs.
+  setgG()
+  gG
 var gN: ptr int
 var gV: proc (k: int) {.nimcall.}
 
@@ -52,23 +63,23 @@ proc bye(c: int) = quit(c)
 
 # B17: `quit`, directly and through a callee, before and after the label.
 proc quitDirect(k: int) =
-  if gG == 0:
+  if getgG() == 0:
     quit(7)
   symexTarget("t")
 
 proc quitCallee(k: int) =
-  if gG == 0:
+  if getgG() == 0:
     bye(7)
   symexTarget("t")
 
 proc quitOnInput(k: int) =
-  if gG == 0 and k == 3:
+  if getgG() == 0 and k == 3:
     quit(7)
   symexTarget("t")
 
 proc labelThenQuit(k: int) =
   if k == 3:
-    let a = gG
+    let a = getgG()
     symexTarget("t")
     quit(7 + a)
 
@@ -87,14 +98,14 @@ proc registerExitProc() {.symexOpaque.} =
   addExitProc(sutExitProc)
 
 proc quitWithExitProc(k: int) =
-  if gG == 0:
+  if getgG() == 0:
     registerExitProc()
     quit(7)
   symexTarget("t")
 
 # B18, B19.
 proc nilDeref(k: int) =
-  if gG == 0:
+  if getgG() == 0:
     gN[] = 1
   symexTarget("t")
 
@@ -107,7 +118,7 @@ proc recur(n: int): int =
   recur(n + 1) + pad[n and 7]
 
 proc unboundedRecursion(k: int) =
-  if gG == 0:
+  if getgG() == 0:
     discard recur(k)
   symexTarget("t")
 
@@ -135,7 +146,7 @@ proc abortCall(k: int) =
   symexTarget("t")
 
 proc raiseDefect(k: int) =
-  if gG == 0:
+  if getgG() == 0:
     raise newException(IndexDefect, "s8ct")
   symexTarget("t")
 
@@ -143,12 +154,12 @@ proc writesWild(k: int) {.symexOpaque.} =
   cast[ptr int](0x10)[] = k
 
 proc wildWrite(k: int) =
-  if gG == 0:
+  if getgG() == 0:
     writesWild(k)
   symexTarget("t")
 
 proc doubleDealloc(k: int) =
-  if gG == 0:
+  if getgG() == 0:
     let p = alloc(64)
     dealloc(p)
     dealloc(p)
@@ -170,17 +181,17 @@ proc writesThenLabel(k: int) =
 
 # §2.3 rule 3 still holds: confirmed is `rsConfirmed`, refuted stays unknown.
 proc confirmed(k: int) =
-  if gG == 0 and k == 42:
+  if getgG() == 0 and k == 42:
     symexTarget("t")
 
 proc refuted(k: int) =
-  if gG != 0 and k == 42:
+  if getgG() != 0 and k == 42:
     symexTarget("t")
 
 # State the re-executed child cannot be handed: a routine's `{.global.}`.
 proc routineGlobal(k: int) =
   var calls {.global.} = 0
-  if gG == 0 and calls == 0 and k == 3:
+  if getgG() == 0 and calls == 0 and k == 3:
     symexTarget("t")
 
 # ---- native runs -------------------------------------------------------------

@@ -13,6 +13,17 @@ import nelli/smt/canonicalize
 
 var gG: int
 
+proc setgG() {.symexOpaque.} =
+  gG = 0
+
+proc getgG(): int =
+  ## RFC-0016 K9d-gN7: `gG`'s entry value is carried by the witness, so a
+  ## bare read is a clean path and the replay would set it. The opaque write
+  ## makes the read the havoc of a call the replay reproduces (gG is 0 there),
+  ## which keeps the replay candidate this file needs.
+  setgG()
+  gG
+
 proc recurB19(n: int): int =
   ## The sort's row B19, exactly: a 4096-int frame in an unbounded recursion.
   var pad: array[4096, int]
@@ -20,7 +31,7 @@ proc recurB19(n: int): int =
   recurB19(n + 1) + pad[n and 7]
 
 proc sutB19(k: int) =
-  if gG == 0:
+  if getgG() == 0:
     discard recurB19(k)
   symexTarget("t")
 

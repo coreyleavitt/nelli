@@ -114,11 +114,22 @@ suite "WA-1 -- symexFindAllWitnesses sees the user exception hierarchy":
 
 var gW1: int   ## nothing writes it: a fresh symbol to the walker, really 0
 
+proc setgW1() {.symexOpaque.} =
+  gW1 = 0
+
+proc getgW1(): int =
+  ## RFC-0016 K9d-gN7: `gW1`'s entry value is carried by the witness, so a
+  ## bare read is a clean path and the replay would set it. The opaque write
+  ## makes the read the havoc of a call the replay reproduces (gW1 is 0 there),
+  ## which keeps the replay candidate this file needs.
+  setgW1()
+  gW1
+
 proc w1QuitFirst(k: int) =
   ## The model reaches the label only with `gW1 != 0`; the real fn quits
   ## before it. Replay ends its child: `feReplayCrashed` (or, where a child
   ## cannot be handed this state, `feReplayDeclined`).
-  if gW1 == 0:
+  if getgW1() == 0:
     quit(7)
   symexTarget("w1_quit")
 
@@ -126,7 +137,7 @@ proc w1Refuted(k: int) =
   ## The model reaches the label only with `gW1 != 0`; the real fn runs to
   ## completion without it: `feReplayRefuted`. Harmless to run, so the
   ## property phase of `symexForAll` can call it.
-  if gW1 != 0:
+  if getgW1() != 0:
     symexTarget("w1_refuted")
 
 proc w1SiblingOverflow(n: int) =

@@ -161,12 +161,22 @@ suite "S8an (3): a module-level var reached from a callee":
       check not r.errors.hasKind(feGlobalReadUnmodelled)
     verdict(sutGlobalUnset, "gu", sxSat)
 
-  test "a var or addr actual that is a global the callee reaches declines":
-    ## RED: `ga_dead` `sxSat`, `errors` empty. Probe: `setAlG(gCount, 8)`
-    ## leaves `gCount == 5` (the callee's direct write is the later one).
-    pinDecline(sutGlobalAlias, declKey, feUnsupportedOp, tLabel("ga"), "gCount")
-    pinDecline(sutGlobalAlias, declKey, feUnsupportedOp, tLabel("ga_dead"), "gCount")
-    pinDecline(sutGlobalAliasRead, declKey, feUnsupportedOp, tLabel("gar"), "gCount")
+  test "a var actual that is a global the callee reaches is that global; an addr actual declines":
+    ## S8an declined all four (`feUnsupportedOp`, "gCount"). RFC-0016 HRV-85h
+    ## (walker 794, commit 3d93d717) specialises the callee with the `var`
+    ## formal spelled as the global (`varGlobalAliasBinds`): Nim passes the
+    ## global's address, so the formal IS the global and the two names are one
+    ## location, in the callee's order. Probe: `setAlG(gCount, 8)` leaves
+    ## `gCount == 5` (the callee's direct write is the later one), so `ga` is
+    ## reached for every `v` and `ga_dead` (`gCount == v and v != 5`) never;
+    ## `readAlG(gCount, v)` returns `v`, so `gar` needs `v == 7`. Each SUT
+    ## writes `gCount = 0` first: the verdict does not depend on the entry
+    ## state. Each is a native-judged `pinFind` (trusted `sxSat`; `sxUnsat`
+    ## only when the domain is refuted by a native run). The `ptr` actual
+    ## (`addr gCount`) is not a `var` formal and still declines.
+    verdict(sutGlobalAlias, "ga", sxSat)
+    verdict(sutGlobalAlias, "ga_dead", sxUnsat)
+    verdict(sutGlobalAliasRead, "gar", sxSat)
     pinDecline(sutGlobalAddr, declKey, feUnsupportedOp, tLabel("gaddr"), "gCount")
 
   test "a var actual whose index another argument writes declines":

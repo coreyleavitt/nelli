@@ -4,13 +4,20 @@
 ## parameter's), the witness renders it so, and the replay child assigns the
 ## whole object (`g = v`, which legally switches the discriminator). A read of
 ## its entry value is then not ambient: the hit stays a trusted `rsConfirmed`.
-## A variant with an arm the witness cannot carry (a `ref` field) stays
-## ambient.
+## A variant with an arm the witness cannot carry (a `distinct` field, which
+## the reader renders as its base, as `GDist` in `s8cd_globals`) stays
+## ambient: the child runs with the host's value and confirms a witness that
+## does not set it.
 import std/[unittest, strutils]
 import nelli/symex
 import nelli/smt/canonicalize
 import nelli/smt/soundness
-from ./s8cu_helpers import pinFind
+from ./s8cu_helpers import pinFind, show
+
+proc hasKind(errs: seq[SymexErrorInfo]; k: SymexErrorKind): bool =
+  for e in errs:
+    if e.kind == k: return true
+  false
 
 type
   VK = enum vkA, vkB
@@ -19,9 +26,10 @@ type
     case kind: VK
     of vkA: a: int
     of vkB: b: string
+  VD = distinct int
   VR = object
     case kind: VK
-    of vkA: r: ref int
+    of vkA: d: VD   # not carriable: `entryValueCarriable` is false for a distinct
     of vkB: s: string
 
 var gV: VG
@@ -35,9 +43,9 @@ proc variantA(k: int) =
   if gV.kind == vkA and gV.a == 41 and k == 3:
     symexTarget("k9v_a")
 
-proc variantRef(k: int) =
+proc variantDistinct(k: int) =
   if gR.kind == vkB and gR.s == "hi" and k == 3:
-    symexTarget("k9v_ref")
+    symexTarget("k9v_dist")
 
 suite "K9d-gN9: a variant global's entry value is carried":
   test "the kB arm with a string is carried: trusted, replay-confirmed":
@@ -73,13 +81,15 @@ suite "K9d-gN9: a variant global's entry value is carried":
     check gV.kind == vkB
     check gV.b == "zz"
 
-  test "a variant with a ref arm stays ambient, not trusted":
+  test "a variant with a distinct-field arm stays ambient, not trusted":
     gR = VR(kind: vkB, s: "hi")   # the host's value is what the child holds
-    let r = pinFind(variantRef, tLabel("k9v_ref"))
-    checkpoint $r.status & " " & $r.soundness.replay
+    let r = pinFind(variantDistinct, tLabel("k9v_dist"))
+    checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
     check r.status == sxSat
     check r.soundness.replay == rsAmbient
     check not r.trusted
+    check r.errors.hasKind(feGlobalHavoc)
+    gR = VR(kind: vkA, d: VD(0))
 
 suite "K9d-gN9":
   test "walker floor":

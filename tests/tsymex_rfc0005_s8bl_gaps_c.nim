@@ -13,6 +13,7 @@ import std/[unittest, strutils, tables, hashes]
 import nelli
 import nelli/symex
 import nelli/smt/types
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -55,20 +56,20 @@ proc longNested(s: seq[LW]) =
 
 suite "S8bl (4): mpairs / mvalues / length change":
   test "a length change raises AssertionDefect (was a decline)":
-    let r = symexFind(lenChange, tLabel("len_change"))
+    let r = pinFind(lenChange, tLabel("len_change"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(lenChange(r.witness[0]), "len_change")
 
 suite "S8bl (4): witnesses":
   test "a seq element with a ref part renders":
-    let r = symexFind(refElem, tLabel("ref_elem"))
+    let r = pinFind(refElem, tLabel("ref_elem"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(refElem(r.witness[0]), "ref_elem")
 
   test "an element's nested seq longer than 1024 renders":
-    let r = symexFind(longNested, tLabel("long_nested"))
+    let r = pinFind(longNested, tLabel("long_nested"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(longNested(r.witness[0]), "long_nested")

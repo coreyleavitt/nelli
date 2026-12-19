@@ -13,6 +13,7 @@ import std/[unittest, strutils, tables, hashes]
 import nelli
 import nelli/symex
 import nelli/smt/types
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -69,7 +70,7 @@ type RW = object
 
 suite "S8bl (3): add to a seq of an unbacked element":
   test "a placeholder decline, not a walker fault":
-    let r = symexFind(addUnbacked, tLabel("add_unbacked"))
+    let r = pinFind(addUnbacked, tLabel("add_unbacked"))
     checkpoint $r.status & " " & show(r.errors)
     check not r.errors.hasKind(weInternalWalkerFault)
     check r.status in {sxSat, sxUnknown}
@@ -82,7 +83,7 @@ suite "S8bl (4): plain alias, array literal loop":
     check not r.errors.hasKind(weInternalWalkerFault)
 
   test "a user alias param":
-    let r = symexFind(aliasParam, tLabel("alias_param"))
+    let r = pinFind(aliasParam, tLabel("alias_param"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(aliasParam(r.witness[0]), "alias_param")
@@ -90,7 +91,7 @@ suite "S8bl (4): plain alias, array literal loop":
     check d.status == sxUnsat
 
   test "for x in [a, b] (was a walker fault)":
-    let r = symexFind(forLit, tLabel("for_lit"))
+    let r = pinFind(forLit, tLabel("for_lit"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:

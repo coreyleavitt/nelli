@@ -32,6 +32,13 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status in {sxSat, sxRaised}: $r.witness else: "-")
   r
 
+template judged(r: SymexResult; label: string) =
+  ## The log and checkpoint of `verdict`, for a result bound at the call site
+  ## by `pinFind`.
+  echo "  ", label, ": ", r.status
+  checkpoint $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status in {sxSat, sxRaised}: $r.witness else: "-")
+
 proc commitFind(s: string) =
   # `a(*COMMIT)b|.`: an `a` not followed by `b` ends the search.
   if s.len == 2 and s.find(re"a(*COMMIT)b|.") == -1:
@@ -86,7 +93,8 @@ proc replaceVerb(s: string) =
 suite "S8bj: walker verdicts":
 
   test "COMMIT ends the search: sxSat, std/re's witness":
-    let r = verdict(commitFind, "bj_commit_find")
+    let r = pinFind(commitFind, tLabel("bj_commit_find"))
+    judged(r, "bj_commit_find")
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0].len == 2 and r.witness[0].find(re"a(*COMMIT)b|.") == -1
@@ -95,19 +103,22 @@ suite "S8bj: walker verdicts":
     check verdict(skipFind, "bj_skip_find").status == sxUnsat
 
   test "THEN's catcher: sxSat, std/re's witness":
-    let r = verdict(thenLen, "bj_then_len")
+    let r = pinFind(thenLen, tLabel("bj_then_len"))
+    judged(r, "bj_then_len")
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0].matchLen(re"(?:a(*THEN)c|ab)") == 2
 
   test "(?m)^ after a newline: sxSat":
-    let r = verdict(multiStart, "bj_multi_start")
+    let r = pinFind(multiStart, tLabel("bj_multi_start"))
+    judged(r, "bj_multi_start")
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0].find(re"(?m)^a") == 2
 
   test "UTF: an invalid subject is -10: sxSat":
-    let r = verdict(utfInvalid, "bj_utf_invalid")
+    let r = pinFind(utfInvalid, tLabel("bj_utf_invalid"))
+    judged(r, "bj_utf_invalid")
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0].find(re"(*UTF).") == -10
@@ -117,7 +128,8 @@ suite "S8bj: walker verdicts":
 
   test "LIMIT_MATCH=0: the error iff an attempt is made":
     check verdict(limitZero, "bj_limit_zero").status == sxUnsat
-    let r = verdict(limitZeroHit, "bj_limit_zero_hit")
+    let r = pinFind(limitZeroHit, tLabel("bj_limit_zero_hit"))
+    judged(r, "bj_limit_zero_hit")
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0].matchLen(re"(*LIMIT_MATCH=0)ab") == -8
@@ -125,7 +137,8 @@ suite "S8bj: walker verdicts":
   test "the CRLF start skip: modelled on the interpreter":
     # RFC-0005 S8bt: and on PCRE 8.37's JIT (`pcre_jit.nim`), which the
     # walker now models rather than declining.
-    let r = verdict(crlfSkip, "bj_crlf_skip")
+    let r = pinFind(crlfSkip, tLabel("bj_crlf_skip"))
+    judged(r, "bj_crlf_skip")
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0].find(re"(*CRLF)[\x09-\x0b]\z") == 1

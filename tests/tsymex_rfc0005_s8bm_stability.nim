@@ -39,29 +39,35 @@ proc targetQuery(stats: seq[SymexQueryStat]): SymexQueryStat =
   for q in stats:
     if q.decisions > result.decisions: result = q
 
-proc walkB11(factsFirst: bool): tuple[status: SymexStatusKind,
-                                      stats: seq[SymexQueryStat]] =
-  ## B1-1's walk, recorded, with or without the facts-first check.
+template walkB11Begin(factsFirst: bool) =
+  ## B1-1's walk, recorded, with or without the facts-first check: the setup
+  ## half. The walk itself is `pinFind` at each call site.
   symexQueryStats = @[]
   symexFactsFirstOff = not factsFirst
-  let r = pinFind(opDataStyleSlice, tLabel("opdata_slice_sat"))
+
+proc walkB11End(factsFirst: bool): seq[SymexQueryStat] =
+  ## The recording half: the walk's query stats.
   symexFactsFirstOff = false
   checkpoint (if factsFirst: "with" else: "without") &
     " facts-first:\n" & symexQueryStatsSummary()
-  result = (r.status, symexQueryStats)
+  result = symexQueryStats
   symexQueryStats = @[]
 
 suite "S8bm (1): step 1 is independent of the facts-first check":
 
   test "B1-1's target query searches the same with and without it":
-    let a = walkB11(factsFirst = true)
-    let b = walkB11(factsFirst = false)
+    walkB11Begin(true)
+    let a = pinFind(opDataStyleSlice, tLabel("opdata_slice_sat"))
+    let aStats = walkB11End(true)
+    walkB11Begin(false)
+    let b = pinFind(opDataStyleSlice, tLabel("opdata_slice_sat"))
+    let bStats = walkB11End(false)
     check a.status == sxSat and b.status == sxSat
-    check a.stats.len > 0 and b.stats.len > 0
-    if a.stats.len > 0 and b.stats.len > 0:
+    check aStats.len > 0 and bStats.len > 0
+    if aStats.len > 0 and bStats.len > 0:
       # The target query, SAT at step 1: the same text, the same search.
-      let qa = targetQuery(a.stats)
-      let qb = targetQuery(b.stats)
+      let qa = targetQuery(aStats)
+      let qb = targetQuery(bStats)
       check qa.status == "sat" and qb.status == "sat"
       check qa.query == qb.query
       check qa.decisions == qb.decisions
@@ -81,25 +87,29 @@ suite "S8bm (1): step 1 is independent of the facts-first check":
     ## target query, SAT at step 1. (RFC-0005 S8bp: every search is now in
     ## a context of its own, and the reading is `ownContextUnits` alone.)
     symexTargetSolveStats = (budgetOut: 0, declined: 0, slowSat: 0, units: 0)
-    let w = walkB11(factsFirst = true)
+    walkB11Begin(true)
+    let w = pinFind(opDataStyleSlice, tLabel("opdata_slice_sat"))
+    let wStats = walkB11End(true)
     check w.status == sxSat
-    if w.stats.len > 0:
+    if wStats.len > 0:
       checkpoint "hit units " & $symexTargetSolveStats.units & ", query " &
-        $targetQuery(w.stats).rlimitDelta
-      check symexTargetSolveStats.units >= targetQuery(w.stats).rlimitDelta
+        $targetQuery(wStats).rlimitDelta
+      check symexTargetSolveStats.units >= targetQuery(wStats).rlimitDelta
 
 suite "S8bm (2): B1-1 under a tight unit ceiling":
 
   test "B1-1's byte test on a slice element is in character form":
-    let w = walkB11(factsFirst = true)
+    walkB11Begin(true)
+    let w = pinFind(opDataStyleSlice, tLabel("opdata_slice_sat"))
+    let wStats = walkB11End(true)
     check w.status == sxSat
     var units = 0
-    for q in w.stats: units += q.rlimitDelta
+    for q in wStats: units += q.rlimitDelta
     checkpoint "units=" & $units
-    if w.stats.len > 0:
+    if wStats.len > 0:
       # The target query decides the byte test as a one-character string
       # equality, not as `int2bv(str.to_code(..)) == 42`.
-      check "str.to_code" notin targetQuery(w.stats).query
+      check "str.to_code" notin targetQuery(wStats).query
     ## A ceiling per linked Z3, about 2x the measurement on 621af8f + S8bm:
     ## 46,533 units on 5.1 and 79,494 on 4.13.4 (the same as the process's
     ## first walk and as its third). Before S8bm: 3,383,332 on 5.1 (and

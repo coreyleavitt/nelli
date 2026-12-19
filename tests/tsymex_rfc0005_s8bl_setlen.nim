@@ -2,7 +2,7 @@
 ## seq element, `new` on a field, and the magics that decline by name.
 ## Before S8bl a string's `setLen` and `s[0].add c` were dropped (the magic
 ## registered with an empty body): a false sxSat.
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -114,12 +114,12 @@ suite "S8bl (1): setLen":
       let d = symexFind(slStr, tLabel("sl_str_keep_dead"))
       checkpoint "sl_str_keep_dead" & " " & $d.status & " " & show(d.errors)
       check d.status == sxUnsat
-    let r = symexFind(slStr, tLabel("sl_str"))
+    let r = pinFind(slStr, tLabel("sl_str"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
       check reproduces(slStr(r.witness[0], r.witness[1]), "sl_str")
-    let p = symexFind(slStr, tLabel("sl_str_pad"))
+    let p = pinFind(slStr, tLabel("sl_str_pad"))
     checkpoint $p.status & " " & show(p.errors)
     check p.status == sxSat
     if p.status == sxSat:
@@ -134,7 +134,7 @@ suite "S8bl (1): setLen":
       let d = symexFind(slSeq, tLabel("sl_seq_pad_dead"))
       checkpoint "sl_seq_pad_dead" & " " & $d.status & " " & show(d.errors)
       check d.status == sxUnsat
-    let r = symexFind(slSeq, tLabel("sl_seq"))
+    let r = pinFind(slSeq, tLabel("sl_seq"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -144,7 +144,7 @@ suite "S8bl (1): setLen":
     check t.status == sxUnsat
 
   test "a negative length raises RangeDefect":
-    let r = symexFind(slNeg, tLabel("sl_neg"))
+    let r = pinFind(slNeg, tLabel("sl_neg"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(slNeg(r.witness[0]), "sl_neg")
@@ -175,7 +175,7 @@ suite "S8bl (1): add to a seq element, new on a field, `+=` as a call":
     let d = symexFind(addElem, tLabel("ae_dead"))
     checkpoint $d.status & " " & show(d.errors)
     check d.status == sxUnsat
-    let r = symexFind(addElem, tLabel("ae"))
+    let r = pinFind(addElem, tLabel("ae"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(addElem(r.witness[0]), "ae")
@@ -184,7 +184,7 @@ suite "S8bl (1): add to a seq element, new on a field, `+=` as a call":
     let d = symexFind(newField, tLabel("nf_dead"))
     checkpoint $d.status & " " & show(d.errors)
     check d.status == sxUnsat
-    let r = symexFind(newField, tLabel("nf"))
+    let r = pinFind(newField, tLabel("nf"))
     check r.status == sxSat
 
   test "`+=`(a[1], 5) spelled as a call":

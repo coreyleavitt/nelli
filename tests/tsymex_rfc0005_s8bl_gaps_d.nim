@@ -12,6 +12,7 @@ import std/[unittest, strutils, tables, hashes]
 import nelli
 import nelli/symex
 import nelli/smt/types
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -62,7 +63,7 @@ suite "S8bl (4): mpairs / mvalues / length change":
       check d.status == sxUnsat
 
   test "two iterations of one table (was a false sxUnsat on C)":
-    let r = symexFind(twoIters, tLabel("two_iters"))
+    let r = pinFind(twoIters, tLabel("two_iters"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(twoIters(r.witness[0]), "two_iters")

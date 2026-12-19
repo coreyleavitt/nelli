@@ -18,6 +18,7 @@ import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
 import s8ct_platform   ## RFC-0005 S8ct
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -51,7 +52,7 @@ template candidate(fn: typed, lbl: string,
   ## may refute the hit; `raised` admits `sxRaised` where Nim raises on that
   ## value (the "nim" tests show it).
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & " " & show(r.errors)
     check r.status in {sxSat, sxUnknown} + raised
     var havoc = false

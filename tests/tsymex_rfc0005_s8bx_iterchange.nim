@@ -21,6 +21,7 @@
 import std/[unittest, strutils, tables]
 import nelli
 import nelli/symex
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -127,7 +128,7 @@ suite "S8bx (4): a key removed while iterating, the length kept":
     check hasKind(r.errors, feUnsupportedOp)
 
   test "a value write keeps the enumeration exact":
-    let r = symexFind(valueWrite, tLabel("value_live"))
+    let r = pinFind(valueWrite, tLabel("value_live"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:

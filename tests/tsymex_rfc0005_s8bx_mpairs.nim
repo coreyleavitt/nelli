@@ -18,6 +18,7 @@
 import std/[unittest, strutils, tables]
 import nelli
 import nelli/symex
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -155,7 +156,7 @@ proc sHolder(t0: Table[string, int]) =
 suite "S8bx (3): an mpairs view and its Table in one call":
 
   test "the callee reads the table after a write through the view":
-    let r = symexFind(sBump, tLabel("bump_live"))
+    let r = pinFind(sBump, tLabel("bump_live"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(sBump(r.witness[0]), "bump_live")
@@ -164,7 +165,7 @@ suite "S8bx (3): an mpairs view and its Table in one call":
     check d.status == sxUnsat
 
   test "the view reads a write through the table":
-    let r = symexFind(sTabWrite, tLabel("tabw_live"))
+    let r = pinFind(sTabWrite, tLabel("tabw_live"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(sTabWrite(r.witness[0]), "tabw_live")
@@ -173,7 +174,7 @@ suite "S8bx (3): an mpairs view and its Table in one call":
     check d.status == sxUnsat
 
   test "writes through both, in order":
-    let r = symexFind(sBoth, tLabel("both_live"))
+    let r = pinFind(sBoth, tLabel("both_live"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(sBoth(r.witness[0]), "both_live")
@@ -182,7 +183,7 @@ suite "S8bx (3): an mpairs view and its Table in one call":
     check d.status == sxUnsat
 
   test "a by-value scalar view is a copy":
-    let r = symexFind(sByVal, tLabel("byval_live"))
+    let r = pinFind(sByVal, tLabel("byval_live"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(sByVal(r.witness[0]), "byval_live")
@@ -191,7 +192,7 @@ suite "S8bx (3): an mpairs view and its Table in one call":
     check d.status == sxUnsat
 
   test "the pair passed on by the callee":
-    let r = symexFind(sNested, tLabel("nested_live"))
+    let r = pinFind(sNested, tLabel("nested_live"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(sNested(r.witness[0]), "nested_live")
@@ -200,7 +201,7 @@ suite "S8bx (3): an mpairs view and its Table in one call":
     check d.status == sxUnsat
 
   test "a Table reached through a field path":
-    let r = symexFind(sField, tLabel("field_live"))
+    let r = pinFind(sField, tLabel("field_live"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(sField(r.witness[0]), "field_live")
@@ -209,7 +210,7 @@ suite "S8bx (3): an mpairs view and its Table in one call":
     check d.status == sxUnsat
 
   test "mvalues":
-    let r = symexFind(sValues, tLabel("values_live"))
+    let r = pinFind(sValues, tLabel("values_live"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(sValues(r.witness[0]), "values_live")

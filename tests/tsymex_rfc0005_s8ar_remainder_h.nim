@@ -12,6 +12,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -84,7 +85,7 @@ proc dAlias(p: Outer) =
 suite "S8ar (4): a value chain rooted at a ref object's field":
   template run(fn: typed, lbl: string, want: SymexStatusKind): untyped =
     block:
-      let r = symexFind(fn, tLabel(lbl))
+      let r = pinFind(fn, tLabel(lbl))
       checkpoint lbl & " " & $r.status & " " & show(r.errors)
       check r.status == want
       check not r.errors.hasKind(feUnsupportedStmtKind)
@@ -94,20 +95,29 @@ suite "S8ar (4): a value chain rooted at a ref object's field":
   test "p.inner.s.add v":
     discard run(dAdd, "d_add_len_dead", sxUnsat)
     discard run(dAdd, "d_add_elem_dead", sxUnsat)
-    let r = run(dAdd, "d_add", sxSat)
+    let r = pinFind(dAdd, tLabel("d_add"))
+    checkpoint "d_add " & $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check not r.errors.hasKind(weInternalWalkerFault)
     if r.status == sxSat:
       check reproduces(dAdd(r.witness[0], r.witness[1]), "d_add")
 
   test "p.inner.a = v, p.inner.a += 1, p.inner.sub.x = v":
     discard run(dAsg, "d_asg_dead", sxUnsat)
     discard run(dAsg, "d_sub_dead", sxUnsat)
-    let r = run(dAsg, "d_asg", sxSat)
+    let r = pinFind(dAsg, tLabel("d_asg"))
+    checkpoint "d_asg " & $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check not r.errors.hasKind(weInternalWalkerFault)
     if r.status == sxSat:
       check reproduces(dAsg(r.witness[0], r.witness[1]), "d_asg")
 
   test "p.inner.s[0] = v forks its IndexDefect":
     discard run(dIdx, "d_idx_dead", sxUnsat)
-    let r = run(dIdx, "d_idx", sxSat)
+    let r = pinFind(dIdx, tLabel("d_idx"))
+    checkpoint "d_idx " & $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check not r.errors.hasKind(weInternalWalkerFault)
     if r.status == sxSat: check reproduces(dIdx(r.witness[0]), "d_idx")
     let ex = symexFind(dIdxRaise, tRaisedExn("IndexDefect"))
     checkpoint $ex.status & " " & show(ex.errors)

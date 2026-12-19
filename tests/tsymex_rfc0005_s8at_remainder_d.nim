@@ -12,6 +12,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -96,14 +97,14 @@ proc dsBorrow(d: DSq) =
 
 suite "S8at (5): a distinct over a composite base":
   test "a field read":
-    let r = symexFind(dsRead, tLabel("ds_read"))
+    let r = pinFind(dsRead, tLabel("ds_read"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(heUnsupportedPointeeRead)
     if r.status == sxSat: check reproduces(dsRead(r.witness[0]), "ds_read")
 
   test "a field write":
-    let r = symexFind(dsWrite, tLabel("ds_write"))
+    let r = pinFind(dsWrite, tLabel("ds_write"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     let d = symexFind(dsWrite, tLabel("ds_write_dead"))
@@ -111,7 +112,7 @@ suite "S8at (5): a distinct over a composite base":
     check d.status == sxUnsat
 
   test "construction zeroes it":
-    let r = symexFind(dsNew, tLabel("ds_new"))
+    let r = pinFind(dsNew, tLabel("ds_new"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     let d = symexFind(dsNew, tLabel("ds_new_dead"))
@@ -119,13 +120,13 @@ suite "S8at (5): a distinct over a composite base":
     check d.status == sxUnsat
 
   test "a parameter":
-    let r = symexFind(dsParam, tLabel("ds_param"))
+    let r = pinFind(dsParam, tLabel("ds_param"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(dsParam(r.witness[0]), "ds_param")
 
   test "a distinct tuple field write":
-    let r = symexFind(dtWrite, tLabel("dt_write"))
+    let r = pinFind(dtWrite, tLabel("dt_write"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -135,7 +136,7 @@ suite "S8at (5): a distinct over a composite base":
     check d.status == sxUnsat
 
   test "a distinct object field":
-    let r = symexFind(doRead, tLabel("do_read"))
+    let r = pinFind(doRead, tLabel("do_read"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(doRead(r.witness[0]), "do_read")
@@ -145,7 +146,7 @@ suite "S8at (5): a distinct over a composite base":
     # an operator had the borrowed symbol as its body
     # (`feUnsupportedStmtKind`). RFC-0005 S8bc (item 2) lowers it as the base
     # routine on the unwrapped argument.
-    let r = symexFind(dsBorrow, tLabel("ds_borrow"))
+    let r = pinFind(dsBorrow, tLabel("ds_borrow"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(feUnsupportedStmtKind)
@@ -180,6 +181,7 @@ suite "S8at (6): a value object recurring through a seq":
   test "a path that does not read the seq is exact":
     let r = symexFind(vrKids, tLabel("vr_v"))
     checkpoint $r.status & " " & show(r.errors)
+    # k9d-witness: the parameter type is a recursive value object (seq of itself); pinFind's showArg ($) cannot compile for it
     check r.status == sxSat
     check not r.errors.hasKind(weInternalWalkerFault)
 
@@ -192,8 +194,11 @@ suite "S8at (6): a value object recurring through a seq":
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(weInternalWalkerFault)
-    if r.status == sxSat: check reproduces(vrKids(r.witness[0]), "vr_kids")
-    let f = symexFind(vrFlat, tLabel("vr_flat"))
+    if r.status == sxSat:
+      symexCaptureBegin()
+      vrKids(r.witness[0])
+      check "vr_kids" in symexCaptureEnd()
+    let f = pinFind(vrFlat, tLabel("vr_flat"))
     checkpoint $f.status & " " & show(f.errors)
     check f.status == sxSat
     if f.status == sxSat: check reproduces(vrFlat(f.witness[0]), "vr_flat")
@@ -223,7 +228,7 @@ proc tfNanTwice(x: int) =
 
 suite "S8at (7): Table float keys and container values":
   test "-0.0 and 0.0 are one key":
-    let r = symexFind(tfZero, tLabel("tf_zero"))
+    let r = pinFind(tfZero, tLabel("tf_zero"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     let d = symexFind(tfZero, tLabel("tf_zero_dead"))
@@ -231,7 +236,7 @@ suite "S8at (7): Table float keys and container values":
     check d.status == sxUnsat
 
   test "a NaN key is never found":
-    let r = symexFind(tfNan, tLabel("tf_nan"))
+    let r = pinFind(tfNan, tLabel("tf_nan"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     let d = symexFind(tfNan, tLabel("tf_nan_dead"))
@@ -239,7 +244,7 @@ suite "S8at (7): Table float keys and container values":
     check d.status == sxUnsat
 
   test "each NaN insert is an entry, and del(NaN) removes none":
-    let r = symexFind(tfNanTwice, tLabel("tf_nan2"))
+    let r = pinFind(tfNanTwice, tLabel("tf_nan2"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     let d = symexFind(tfNanTwice, tLabel("tf_nan2_dead"))

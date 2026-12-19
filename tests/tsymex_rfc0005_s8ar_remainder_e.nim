@@ -12,6 +12,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -49,7 +50,7 @@ proc tOdd(p: OddHolder) =
 
 suite "S8ar (7): a container a ref pointee holds no longer demotes the parameter":
   test "a HashSet[string] and an unbacked Table field beside an int field":
-    let r = symexFind(tOdd, tLabel("t_odd"))
+    let r = pinFind(tOdd, tLabel("t_odd"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(feUnsupportedWitnessType)
@@ -101,7 +102,7 @@ proc wfWritten(p: WHolder, v: int) =
 suite "S8ar (10): every read of a cell asserts its well-formedness":
   template run(fn: typed, lbl: string, want: SymexStatusKind): untyped =
     block:
-      let r = symexFind(fn, tLabel(lbl))
+      let r = pinFind(fn, tLabel(lbl))
       checkpoint lbl & " " & $r.status & " " & show(r.errors)
       check r.status == want
       check not r.errors.hasKind(weInternalWalkerFault)
@@ -112,13 +113,19 @@ suite "S8ar (10): every read of a cell asserts its well-formedness":
     discard run(wfTree, "wf_a2_dead", sxUnsat)
     discard run(wfTree, "wf_tt_dead", sxUnsat)
     discard run(wfTree, "wf_hs_dead", sxUnsat)
-    let r = run(wfTree, "wf_tree", sxSat)
+    let r = pinFind(wfTree, tLabel("wf_tree"))
+    checkpoint "wf_tree " & $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check not r.errors.hasKind(weInternalWalkerFault)
     if r.status == sxSat: check reproduces(wfTree(r.witness[0]), "wf_tree")
 
   test "a ref variant's arm cells":
     discard run(wfArm, "wf_arm_dead", sxUnsat)
     discard run(wfArm, "wf_arm_set_dead", sxUnsat)
-    let r = run(wfArm, "wf_arm", sxSat)
+    let r = pinFind(wfArm, tLabel("wf_arm"))
+    checkpoint "wf_arm " & $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check not r.errors.hasKind(weInternalWalkerFault)
     if r.status == sxSat: check reproduces(wfArm(r.witness[0]), "wf_arm")
 
   test "a written cell is the value the program built":

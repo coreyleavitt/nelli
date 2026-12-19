@@ -12,6 +12,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -78,7 +79,7 @@ proc bvTuple(p: BVT) =
 
 suite "S8at (4): a by-value case object field of a ref object":
   test "a read of the discriminator and the active branch":
-    let r = symexFind(bvRead, tLabel("bv_read"))
+    let r = pinFind(bvRead, tLabel("bv_read"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(heUnsupportedPointeeRead)
@@ -100,7 +101,7 @@ suite "S8at (4): a by-value case object field of a ref object":
         check f.raisedWitness[0].bv.kind == wkA
 
   test "construction zeroes the field":
-    let r = symexFind(bvNew, tLabel("bv_new"))
+    let r = pinFind(bvNew, tLabel("bv_new"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(heNewFieldZeroUnsupported)
@@ -114,7 +115,7 @@ suite "S8at (4): a by-value case object field of a ref object":
       check d.status == sxUnsat
 
   test "a store of a case object value":
-    let r = symexFind(bvStore, tLabel("bv_store"))
+    let r = pinFind(bvStore, tLabel("bv_store"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -129,7 +130,7 @@ suite "S8at (4): a by-value case object field of a ref object":
       check d.status == sxUnsat
 
   test "a discriminator move within one branch keeps its field":
-    let r = symexFind(bvSameBranch, tLabel("bv_same_branch"))
+    let r = pinFind(bvSameBranch, tLabel("bv_same_branch"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -139,7 +140,7 @@ suite "S8at (4): a by-value case object field of a ref object":
     check d.status == sxUnsat
 
   test "a tuple holding a case object":
-    let r = symexFind(bvTuple, tLabel("bv_tuple"))
+    let r = pinFind(bvTuple, tLabel("bv_tuple"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(heUnsupportedPointeeRead)
@@ -199,7 +200,7 @@ proc mvField(p: MVH) =
 
 suite "S8at (4): case objects through a ref, more shapes":
   test "a whole store `p[] = v` of a ref case object":
-    let r = symexFind(bvWhole, tLabel("bv_whole"))
+    let r = pinFind(bvWhole, tLabel("bv_whole"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     let d = symexFind(bvWhole, tLabel("bv_whole_dead"))
@@ -207,7 +208,7 @@ suite "S8at (4): case objects through a ref, more shapes":
     check d.status == sxUnsat
 
   test "a whole read `p[]` of a ref case object":
-    let r = symexFind(bvWholeRead, tLabel("bv_whole_read"))
+    let r = pinFind(bvWholeRead, tLabel("bv_whole_read"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     let d = symexFind(bvWholeRead, tLabel("bv_whole_read_dead"))
@@ -224,7 +225,7 @@ suite "S8at (4): case objects through a ref, more shapes":
     check f.raisedTypeId == "FieldDefect"
 
   test "an else arm and a plain field":
-    let r = symexFind(beElse, tLabel("be_else"))
+    let r = pinFind(beElse, tLabel("be_else"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -232,7 +233,7 @@ suite "S8at (4): case objects through a ref, more shapes":
       check reproduces(beElse(r.witness[0]), "be_else")
 
   test "construction zeroes an else-armed case object":
-    let r = symexFind(beNew, tLabel("be_new"))
+    let r = pinFind(beNew, tLabel("be_new"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     let d = symexFind(beNew, tLabel("be_new_dead"))
@@ -240,7 +241,7 @@ suite "S8at (4): case objects through a ref, more shapes":
     check d.status == sxUnsat
 
   test "a multi-variant field":
-    let r = symexFind(mvField, tLabel("mv_field"))
+    let r = pinFind(mvField, tLabel("mv_field"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(heUnsupportedPointeeRead)

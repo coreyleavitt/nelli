@@ -12,6 +12,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -70,13 +71,13 @@ proc rtAlias(p, q: ref (int, int)) =
 
 suite "S8at (1): a ref to an anonymous tuple":
   test "a read of its elements":
-    let r = symexFind(rtRead, tLabel("rt_read"))
+    let r = pinFind(rtRead, tLabel("rt_read"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(rtRead(r.witness[0]), "rt_read")
 
   test "an element write":
-    let r = symexFind(rtWrite, tLabel("rt_write"))
+    let r = pinFind(rtWrite, tLabel("rt_write"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -86,7 +87,7 @@ suite "S8at (1): a ref to an anonymous tuple":
     check d.status == sxUnsat
 
   test "a whole store":
-    let r = symexFind(rtWhole, tLabel("rt_whole"))
+    let r = pinFind(rtWhole, tLabel("rt_whole"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(rtWhole(r.witness[0]), "rt_whole")
@@ -95,7 +96,7 @@ suite "S8at (1): a ref to an anonymous tuple":
     check d.status == sxUnsat
 
   test "new zeroes it":
-    let r = symexFind(rtNew, tLabel("rt_new"))
+    let r = pinFind(rtNew, tLabel("rt_new"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     let d = symexFind(rtNew, tLabel("rt_new_dead"))
@@ -103,7 +104,7 @@ suite "S8at (1): a ref to an anonymous tuple":
     check d.status == sxUnsat
 
   test "two refs may alias":
-    let r = symexFind(rtAlias, tLabel("rt_alias"))
+    let r = pinFind(rtAlias, tLabel("rt_alias"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -154,7 +155,7 @@ proc asTab(k: string) =
 
 suite "S8at (3): a symbolic index into an array of seqs":
   test "through a ref":
-    let r = symexFind(asHeap, tLabel("as_heap"))
+    let r = pinFind(asHeap, tLabel("as_heap"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(feUnsupportedOpHavoc)
@@ -165,7 +166,7 @@ suite "S8at (3): a symbolic index into an array of seqs":
     check d.status == sxUnsat
 
   test "a local array":
-    let r = symexFind(asLocal, tLabel("as_local"))
+    let r = pinFind(asLocal, tLabel("as_local"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -175,14 +176,14 @@ suite "S8at (3): a symbolic index into an array of seqs":
     check d.status == sxUnsat
 
   test "a parameter":
-    let r = symexFind(asParam, tLabel("as_param"))
+    let r = pinFind(asParam, tLabel("as_param"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
       replays(asParam(r.witness[0], r.witness[1]), "as_param")
 
   test "a mutation of an element":
-    let r = symexFind(asMut, tLabel("as_mut"))
+    let r = pinFind(asMut, tLabel("as_mut"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -192,7 +193,7 @@ suite "S8at (3): a symbolic index into an array of seqs":
     check d.status == sxUnsat
 
   test "an out-of-range element mutation raises":
-    let r = symexFind(asOob, tLabel("as_oob"))
+    let r = pinFind(asOob, tLabel("as_oob"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -202,7 +203,7 @@ suite "S8at (3): a symbolic index into an array of seqs":
     check d.status == sxUnsat
 
   test "a Table element":
-    let r = symexFind(asTab, tLabel("as_tab"))
+    let r = pinFind(asTab, tLabel("as_tab"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:

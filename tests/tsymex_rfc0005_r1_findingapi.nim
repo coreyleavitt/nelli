@@ -14,6 +14,7 @@
 ##   forgot it failed open. Its zero is now `rsUnsettled`, which nothing trusts.
 ## * R1-17. `SymexFinding` dropped the budget an `sxUnsat` is a proof under. It
 ##   now carries `bounds`, and every renderer shows them.
+from ./s8cu_helpers import pinFind
 import std/[unittest, strutils, options, json, tables, sequtils]
 import nelli
 import nelli/symex
@@ -93,7 +94,7 @@ suite "R1-10: a finding belongs to the call that made it":
 
 suite "R1-15: assertCoveredBy decides on trusted()":
   test "probe: the lossy witness is an untrusted sxSat":
-    let r = symexFind(r1LossyMiss, tLabel("lm"))
+    let r = pinFind(r1LossyMiss, tLabel("lm"))
     checkpoint $r.status & " " & $r.soundness.replay
     check r.status == sxSat
     check r.soundness.replay == rsUnconfirmed
@@ -151,7 +152,7 @@ suite "R1-16: a zero Soundness is not trusted":
     check not trusted(SymexFinding(status: sfUnsat))
 
   test "a real run still is":
-    let r = symexFind(r1Alpha, tLabel("alpha"))
+    let r = pinFind(r1Alpha, tLabel("alpha"))
     check r.status == sxSat
     check trusted(r)
     let u = symexFind(r1Never, tLabel("never"))

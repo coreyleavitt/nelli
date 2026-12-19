@@ -16,7 +16,7 @@
 ## The run-dependence now rides the result (`Soundness.runDependence`), set
 ## where the run ends and where its replays settle, and the save reads the
 ## soundness it is handed.
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils, options]
 import nelli
 import nelli/symex
@@ -73,7 +73,7 @@ suite "R1-07: a save reads the run-dependence of the verdict it is handed":
     checkpoint show(cut.errors)
     check cut.status == sxUnknown
     check cut.errors.named(beBudgetExhaustedUnmodelled)
-    let clean = symexFind(r1Shallow, tLabel("r1_shallow"))
+    let clean = pinFind(r1Shallow, tLabel("r1_shallow"))
     check clean.status == sxSat
     let db = inMemoryDatabase()
     saveSymexVerdict(db, r1ForeverSut, tLabel("r1_forever_never"), deep,
@@ -86,7 +86,7 @@ suite "R1-07: the run-dependence rides the result, and the cache":
   test "a run the stack cut carries it; a clean run does not":
     let cut = symexFind(r1ForeverSut, tLabel("r1_forever_never"), deep)
     check rdNativeStack in cut.soundness.runDependence
-    let clean = symexFind(r1Shallow, tLabel("r1_shallow"))
+    let clean = pinFind(r1Shallow, tLabel("r1_shallow"))
     check clean.soundness.runDependence == {}
     # The first result still says what its own run was.
     check rdNativeStack in cut.soundness.runDependence

@@ -34,6 +34,7 @@
 ## affected.
 import std/[unittest, options, strutils]
 import nelli/symex
+import ./s8cu_helpers
 
 type
   Node = ref object
@@ -134,7 +135,7 @@ proc plainRefIntHit(p: ref int) =
 suite "Cluster H H_witness — recursive heap-snapshot witness":
 
   test "linked-list chain: p.next renders real fields, not <object>":
-    let r = symexFind(chainHit, tLabel("chain_hit"))
+    let r = pinFind(chainHit, tLabel("chain_hit"))
     check r.status == sxSat
     let pEntry = find("p", r.heapSnapshot)
     check pEntry.pointsTo.isSome
@@ -146,7 +147,7 @@ suite "Cluster H H_witness — recursive heap-snapshot witness":
     check "val=42" in nextEntry.pointsTo.get
 
   test "one-hop alias: p.next == q renders p.next as an aliasRef to q":
-    let r = symexFind(oneHopAlias, tLabel("one_hop_alias"))
+    let r = pinFind(oneHopAlias, tLabel("one_hop_alias"))
     check r.status == sxSat
     let pEntry = find("p", r.heapSnapshot)
     check pEntry.pointsTo.isSome
@@ -157,7 +158,7 @@ suite "Cluster H H_witness — recursive heap-snapshot witness":
     check nextEntry.pointsTo.isNone
 
   test "cycle termination (LOAD-BEARING): self-loop p.next == p terminates via aliasRef":
-    let r = symexFind(selfLoop, tLabel("self_loop"))
+    let r = pinFind(selfLoop, tLabel("self_loop"))
     check r.status == sxSat
     # Boundedness: exactly 2 entries (p, p.next) — no runaway recursion.
     check r.heapSnapshot.len == 2
@@ -167,7 +168,7 @@ suite "Cluster H H_witness — recursive heap-snapshot witness":
     check nextEntry.pointsTo.isNone
 
   test "cycle termination (LOAD-BEARING): 2-node ring terminates via aliasRef":
-    let r = symexFind(ring, tLabel("ring"))
+    let r = pinFind(ring, tLabel("ring"))
     check r.status == sxSat
     # Exactly 4 entries: p, q (params) + p.next, q.next (both aliases).
     check r.heapSnapshot.len == 4
@@ -188,7 +189,7 @@ suite "Cluster H H_witness — recursive heap-snapshot witness":
     # ends because an uninterpreted sort's model universe is finite (a cycle
     # is an alias back to a cell already named). `p.next.next.next` is a hop
     # the SUT never takes: it renders the model's (free) value.
-    let r = symexFind(longChain, tLabel("long_chain"), depth3)
+    let r = pinFind(longChain, tLabel("long_chain"), depth3)
     check r.status == sxSat
     let pEntry = find("p", r.heapSnapshot)
     check "@p.next" in pEntry.pointsTo.get
@@ -207,21 +208,21 @@ suite "Cluster H H_witness — recursive heap-snapshot witness":
     check "long_chain" in symexCaptureEnd()
 
   test "container element: array[2, Node] element renders its pointee":
-    let r = symexFind(arrElemHit, tLabel("arr_elem_hit"))
+    let r = pinFind(arrElemHit, tLabel("arr_elem_hit"))
     check r.status == sxSat
     let elemEntry = find("arr[0]", r.heapSnapshot)
     check elemEntry.pointsTo.isSome
     check "val=9" in elemEntry.pointsTo.get
 
   test "container element: seq[Node] element renders its pointee":
-    let r = symexFind(seqElemHit, tLabel("seq_elem_hit"))
+    let r = pinFind(seqElemHit, tLabel("seq_elem_hit"))
     check r.status == sxSat
     let elemEntry = find("s[0]", r.heapSnapshot)
     check elemEntry.pointsTo.isSome
     check "val=7" in elemEntry.pointsTo.get
 
   test "regression: a flat (no ref-field) ref param renders real fields (was <object>)":
-    let r = symexFind(flatRefHit, tLabel("flat_ref_hit"))
+    let r = pinFind(flatRefHit, tLabel("flat_ref_hit"))
     check r.status == sxSat
     let e = find("p", r.heapSnapshot)
     check e.pointsTo.isSome
@@ -230,7 +231,7 @@ suite "Cluster H H_witness — recursive heap-snapshot witness":
     check "b=true" in e.pointsTo.get
 
   test "regression: a bare ref int param is unaffected (unchanged primitive path)":
-    let r = symexFind(plainRefIntHit, tLabel("plain_ref_int_hit"))
+    let r = pinFind(plainRefIntHit, tLabel("plain_ref_int_hit"))
     check r.status == sxSat
     check r.heapSnapshot.len == 1
     let e = r.heapSnapshot[0]

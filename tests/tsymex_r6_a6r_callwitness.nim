@@ -48,6 +48,7 @@
 ## pins.
 import std/[unittest, strutils]
 import nelli/symex
+import ./s8cu_helpers
 import nelli/smt/canonicalize
 
 type DecodeError = object of CatchableError
@@ -94,11 +95,11 @@ proc sutHeaderInline(data: seq[byte]) =
 suite "symex round-6 A6-rider -- seq[byte] witness fidelity through a helper-proc read":
 
   test "R1: proof is sound -- wireOp==259 genuinely reachable through the helper (sxSat)":
-    let r = symexFind(sutHeaderViaHelper, tLabel("wireop_259_helper"))
+    let r = pinFind(sutHeaderViaHelper, tLabel("wireop_259_helper"))
     check r.status == sxSat
 
   test "R2: witness CONTENT matches the solved model, not an all-zero default (BLOCKER #12)":
-    let r = symexFind(sutHeaderViaHelper, tLabel("wireop_259_helper"))
+    let r = pinFind(sutHeaderViaHelper, tLabel("wireop_259_helper"))
     check r.status == sxSat
     let data = r.witness[0]
     check data.len >= 2
@@ -106,13 +107,13 @@ suite "symex round-6 A6-rider -- seq[byte] witness fidelity through a helper-pro
     check data[1] == 3'u8
 
   test "R3: witness, replayed through the real helper proc, reproduces the exact found outcome":
-    let r = symexFind(sutHeaderViaHelper, tLabel("wireop_259_helper"))
+    let r = pinFind(sutHeaderViaHelper, tLabel("wireop_259_helper"))
     check r.status == sxSat
     let data = r.witness[0]
     check readU16Helper(data, 0) == 259'u16
 
   test "R4 control: the inline (no-helper) sibling already reports correct witness content":
-    let r = symexFind(sutHeaderInline, tLabel("wireop_259_inline"))
+    let r = pinFind(sutHeaderInline, tLabel("wireop_259_inline"))
     check r.status == sxSat
     let data = r.witness[0]
     check data.len >= 2
@@ -165,7 +166,7 @@ proc sutTwoCallHops(data: seq[byte]) =
 suite "symex round-6 A6-rider -- composition: two call hops":
 
   test "R6: witness content survives a helper calling ANOTHER helper":
-    let r = symexFind(sutTwoCallHops, tLabel("wireop_259_twohop"))
+    let r = pinFind(sutTwoCallHops, tLabel("wireop_259_twohop"))
     check r.status == sxSat
     let data = r.witness[0]
     check data.len >= 2
@@ -173,7 +174,7 @@ suite "symex round-6 A6-rider -- composition: two call hops":
     check data[1] == 3'u8
 
   test "R7: replayed through the real two-hop helper, reproduces the exact found outcome":
-    let r = symexFind(sutTwoCallHops, tLabel("wireop_259_twohop"))
+    let r = pinFind(sutTwoCallHops, tLabel("wireop_259_twohop"))
     check r.status == sxSat
     let data = r.witness[0]
     check readU16TwoHop(data, 0) == 259'u16
@@ -194,7 +195,7 @@ proc sutMixedInlineAndHelper(data: seq[byte]) =
 suite "symex round-6 A6-rider -- composition: mixed inlined + helper reads":
 
   test "R8: witness content is correct for BOTH the inline field and the helper-read field":
-    let r = symexFind(sutMixedInlineAndHelper, tLabel("mixed_inline_and_helper"))
+    let r = pinFind(sutMixedInlineAndHelper, tLabel("mixed_inline_and_helper"))
     check r.status == sxSat
     let data = r.witness[0]
     check data.len >= 4
@@ -202,7 +203,7 @@ suite "symex round-6 A6-rider -- composition: mixed inlined + helper reads":
     check readU16Helper(data, 2) == 5'u16
 
   test "R9: replayed through both the inline arithmetic and the real helper, reproduces the outcome":
-    let r = symexFind(sutMixedInlineAndHelper, tLabel("mixed_inline_and_helper"))
+    let r = pinFind(sutMixedInlineAndHelper, tLabel("mixed_inline_and_helper"))
     check r.status == sxSat
     let data = r.witness[0]
     let wireOp = (uint16(data[0]) shl 8) or uint16(data[1])
@@ -251,7 +252,7 @@ suite "symex round-6 A6-rider -- a constructor omitting a seq[byte] field":
     # Pinned the honest degrade (sxUnknown) until RFC-0005 S8at: a case
     # object's construction zeroes every omitted field (its arm's zeroes),
     # so the run is exact. `@[0, 3]` reaches the target in Nim.
-    let r = symexFind(sutOmittedSeqField, tLabel("omitted_seq_field"))
+    let r = pinFind(sutOmittedSeqField, tLabel("omitted_seq_field"))
     check r.status == sxSat
     check r.errors.len == 0
     if r.status == sxSat:

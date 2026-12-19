@@ -35,6 +35,7 @@
 ## `sxUnsat` below budget, or a classified decline at/above it).
 import std/[unittest, strutils]
 import nelli/symex
+import ./s8cu_helpers
 import nelli/smt/canonicalize
 import nelli/smt/types
 
@@ -193,7 +194,7 @@ proc sutBudgetExceededDead(b: byte, n: int) =
 suite "symex round-6 A3 — isVariantConstructSym tracer + soundness":
 
   test "A3-1: tracer — symbolic-disc construction, one tag's arm-field constrained -> sxSat, witness b==1":
-    let res = symexFind(sutTracer, tLabel("tracer_rrq_rq777"))
+    let res = pinFind(sutTracer, tLabel("tracer_rrq_rq777"))
     check res.status == sxSat
     check res.witness[0] == 1'u8
     check reached(sutTracer(res.witness[0], res.witness[1]), "tracer_rrq_rq777")
@@ -205,12 +206,12 @@ suite "symex round-6 A3 — isVariantConstructSym tracer + soundness":
 suite "symex round-6 A3 — fork-per-tag observable":
 
   test "A3-3a: the opRrq fork is independently reachable":
-    let res = symexFind(sutForkRrqObservable, tLabel("fork_rrq_tag10"))
+    let res = pinFind(sutForkRrqObservable, tLabel("fork_rrq_tag10"))
     check res.status == sxSat
     check res.witness[1] == 10
 
   test "A3-3b: the opWrq fork is ALSO independently reachable":
-    let res = symexFind(sutForkWrqObservable, tLabel("fork_wrq_tag20"))
+    let res = pinFind(sutForkWrqObservable, tLabel("fork_wrq_tag20"))
     check res.status == sxSat
     check res.witness[1] == 20
 
@@ -223,7 +224,7 @@ suite "symex round-6 A3 — fresh inactive-arm fields PER FORK (dedicated diverg
     check res.status == sxUnsat
 
   test "A3-4b: the SAME fork's arm field is zero":
-    let res = symexFind(sutFreshFieldZero, tLabel("fresh_rq_zero"))
+    let res = pinFind(sutFreshFieldZero, tLabel("fresh_rq_zero"))
     check res.status == sxSat
     check reached(sutFreshFieldZero(res.witness[0], res.witness[1]), "fresh_rq_zero")
 
@@ -234,12 +235,12 @@ suite "symex round-6 A3 — fresh inactive-arm fields PER FORK (dedicated diverg
 suite "symex round-6 A3 — parse-time case-branch tag-set narrowing":
 
   test "A3-5a: a 10-tag enum narrowed under `case op of wt0, wt1:` constructs (not a budget decline) — wt0 arm reachable":
-    let res = symexFind(sutNarrowedWt0Hit, tLabel("narrowed_wt0_hit"))
+    let res = pinFind(sutNarrowedWt0Hit, tLabel("narrowed_wt0_hit"))
     check res.status == sxSat
     check res.witness[1] == 5
 
   test "A3-5b: the OTHER narrowed tag (wt1) is independently reachable too":
-    let res = symexFind(sutNarrowedWt1Hit, tLabel("narrowed_wt1_hit"))
+    let res = pinFind(sutNarrowedWt1Hit, tLabel("narrowed_wt1_hit"))
     check res.status == sxSat
     check res.witness[1] == 6
 
@@ -249,7 +250,7 @@ suite "symex round-6 A3 — past maxVariantConstructorForks (RFC-0016 HRV-07c)":
   # construction past the budget is ONE value, the discriminator symbolic and
   # held to the tag set, so the run is exact.
   test "A3-6: the SAME 10-tag enum, UNNARROWED (top-level construction) -> exact":
-    let res = symexFind(sutBudgetExceeded, tLabel("budget_exceeded_reached"))
+    let res = pinFind(sutBudgetExceeded, tLabel("budget_exceeded_reached"))
     check res.status == sxSat
     check res.witness[1] == 5
     check symexFind(sutBudgetExceededDead,

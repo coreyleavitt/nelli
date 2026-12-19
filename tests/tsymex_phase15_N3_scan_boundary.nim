@@ -205,7 +205,7 @@ proc sutTopLevelBreakDegrades(n: int) =
 suite "symex N3 — nestedRoutineScanBoundary characterization (RFC-parser-normalization #146/#148/#150)":
 
   test "hasReturnShallow: nested lambda's return does not leak — sxSat, witness n==3":
-    let r = symexFind(sutLambdaReturnBoundary, tLabel("lambdaReturnSum6"))
+    let r = pinFind(sutLambdaReturnBoundary, tLabel("lambdaReturnSum6"))
     check r.status == sxSat
     check r.witness[0] == 3
 
@@ -215,7 +215,7 @@ suite "symex N3 — nestedRoutineScanBoundary characterization (RFC-parser-norma
     check r.errors.named(feUnsupportedStmtKind)
 
   test "hasKindShallow/hasBreakContinueShallow: nested lambda's own break does not leak — sxSat":
-    let r = symexFind(sutLambdaBreakBoundary, tLabel("lambdaBreakSum3"))
+    let r = pinFind(sutLambdaBreakBoundary, tLabel("lambdaBreakSum3"))
     check r.status == sxSat
 
   test "contrast: a real for-body break is modelled (W3-z P13) — exact sxSat, native agrees":

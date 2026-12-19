@@ -178,8 +178,8 @@ suite "S8ap (2): del/insert/incl/excl/[]= on a dotted field":
   test "o.s.insert takes the bare insert's IR":
     ## RFC-0005 S8ar models `insert` (it was the bare arm's lowering
     ## decline, which this pin shared): both now reach the target.
-    let rb = symexFind(bareInsert, tLabel("bare_ins"))
-    let rd = symexFind(dVInsert, tLabel("dv_ins"))
+    let rb = pinFind(bareInsert, tLabel("bare_ins"))
+    let rd = pinFind(dVInsert, tLabel("dv_ins"))
     checkpoint "bare " & $rb.status & " " & show(rb.errors)
     checkpoint "dotted " & $rd.status & " " & show(rd.errors)
     check rd.status == rb.status

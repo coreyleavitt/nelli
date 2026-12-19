@@ -418,6 +418,7 @@ suite "RFC-0005 S9 (d) -- twin declines keep one walk record each":
 suite "RFC-0005 S9 (e) -- reach undecidable: an unplaced decline blocks sat and unsat":
 
   test "control: the clean SUTs are sxSat / sxUnsat":
+    # k9d-witness: the raw runSymex result of s9Clean/"s9_clean"; the companion `nat = pinFind(s9Clean, tLabel("s9_clean"))` below replays the same SUT and label natively and is checked sxSat
     check runSymex(progOf(s9Clean), tLabel("s9_clean")).status == sxSat
     let nat = pinFind(s9Clean, tLabel("s9_clean"))
     check nat.status == sxSat

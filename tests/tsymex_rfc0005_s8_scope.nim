@@ -285,6 +285,7 @@ suite "RFC-0005 S8 (b) -- every decline names its scope; bucket 4 is the enumera
     check prog.parseErrors.len == 0
     let r = runSymex(prog, tLabel("s8_floatdiv"))
     checkpoint($r.status & " " & show(r.errors))
+    # k9d-witness: raw runSymex result of floatDivAssignS8/"s8_floatdiv"; the companion `nat = pinFind(floatDivAssignS8, tLabel("s8_floatdiv"))` below replays the same SUT and label natively and is checked sxSat
     check r.status == sxSat
     check scopesOf(r.errors, feUnsupportedStmtKind).len == 0
     # The same SUT and label, replayed natively on its witness.
@@ -373,6 +374,7 @@ suite "RFC-0005 S8 (c) -- reach joins on the anchor":
     check hinted == 1
     # ... and the clean hit is reported (was `sxUnknown` under the cap veto
     # through S8, with the unvetoed verdict already `sxSat`).
+    # k9d-witness: raw runSymex result of castDeadS8/"s8_cast_dead_live"; the companion `nat = pinFind(castDeadS8, tLabel("s8_cast_dead_live"))` below replays the same SUT and label natively and is checked sxSat
     check r.status == sxSat
     check rfc0005RawStatus == sxSat
     let nat = pinFind(castDeadS8, tLabel("s8_cast_dead_live"))

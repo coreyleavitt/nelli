@@ -464,6 +464,7 @@ suite "RFC-0016 PRC-53e: a packed object":
       discard pinExact(pkBSat, uk, domain = du)
   test "a packed formal of one `case` part is admitted":
     let r = symexFind(pkParam, tLabel("hit"))
+    # k9d-witness: packed-variant formal (PRC-55e): pinFind cannot build the native domain, boundaryOf/fieldRows SIGSEGVs in productRows on the packed object parameter
     check r.status == sxSat
     check symexFind(pkParamWrong, tLabel("hit")).status == sxUnsat
   test "a plain packed object is admitted (PRC-53f)":

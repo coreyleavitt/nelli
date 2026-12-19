@@ -87,7 +87,9 @@ suite "W-41n float arms: a bounded float lowers a bounded circuit":
     check measure(ePos).status == sxUnsat
     # k9d-witness: the verdict is the Run tuple field of `measure`, which binds it from pinFind (replayed natively there)
     check measure(ePosSat).status == sxSat
+    # k9d-witness: the verdict is the Run tuple field of `measure`, which binds it from pinFind (replayed natively there)
     check measure(gPos).status == sxSat
+    # k9d-witness: the verdict is the Run tuple field of `measure`, which binds it from pinFind (replayed natively there)
     check measure(eWide).status == sxSat
   test "units stay under the ceiling":
     for r in [measure(ePos), measure(ePosSat), measure(gPos)]:

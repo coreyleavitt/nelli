@@ -239,15 +239,27 @@ suite "S8am (4) low(a)/high(a) on an array value":
     for l in ["s8am_lo", "s8am_hi", "s8am_lo1", "s8am_hi1"]: check l in hits
 
   test "low(a)/high(a) of a zero-based array":
-    expectExactSat(rLo, arrLowHigh, "s8am_lo")
+    let rLo = pinFind(arrLowHigh, tLabel("s8am_lo"))
+    checkpoint($ rLo.status & " " & show(rLo.errors))
+    check rLo.status == sxSat
+    check rLo.errors.len == 0
     if rLo.status == sxSat: check rLo.witness[0] == 0
-    expectExactSat(rHi, arrLowHigh, "s8am_hi")
+    let rHi = pinFind(arrLowHigh, tLabel("s8am_hi"))
+    checkpoint($ rHi.status & " " & show(rHi.errors))
+    check rHi.status == sxSat
+    check rHi.errors.len == 0
     if rHi.status == sxSat: check rHi.witness[0] == 2
 
   test "low(a)/high(a) of a non-zero-based array":
-    expectExactSat(rLo, arrLowHighNonZero, "s8am_lo1")
+    let rLo = pinFind(arrLowHighNonZero, tLabel("s8am_lo1"))
+    checkpoint($ rLo.status & " " & show(rLo.errors))
+    check rLo.status == sxSat
+    check rLo.errors.len == 0
     if rLo.status == sxSat: check rLo.witness[0] == 1
-    expectExactSat(rHi, arrLowHighNonZero, "s8am_hi1")
+    let rHi = pinFind(arrLowHighNonZero, tLabel("s8am_hi1"))
+    checkpoint($ rHi.status & " " & show(rHi.errors))
+    check rHi.status == sxSat
+    check rHi.errors.len == 0
     if rHi.status == sxSat: check rHi.witness[0] == 3
 
 # ---- (5) non-zero array witness renders its declared index range -------------
@@ -291,7 +303,10 @@ suite "S8am (6a) array[bool, T]":
     check "s8am_ba_w" in hits
 
   test "array[bool, T] read at a symbolic bool index":
-    expectExactSat(r, boolArrRead, "s8am_ba_r")
+    let r = pinFind(boolArrRead, tLabel("s8am_ba_r"))
+    checkpoint($ r.status & " " & show(r.errors))
+    check r.status == sxSat
+    check r.errors.len == 0
     if r.status == sxSat: check r.witness[0] == true
 
   test "array[bool, T] write at a symbolic bool index":
@@ -324,11 +339,17 @@ suite "S8am (6b) char/byte/uint8 Table values and HashSet elements are reachable
     check "s8am_ct" in hits
 
   test "HashSet[char] parameter witness, was __unsupported_witness:":
-    expectExactSat(r, charSetParam, "s8am_cs")
+    let r = pinFind(charSetParam, tLabel("s8am_cs"))
+    checkpoint($ r.status & " " & show(r.errors))
+    check r.status == sxSat
+    check r.errors.len == 0
     if r.status == sxSat: check 'q' in r.witness[0]
 
   test "HashSet[byte] parameter witness":
-    expectExactSat(r, byteSetParam, "s8am_bs")
+    let r = pinFind(byteSetParam, tLabel("s8am_bs"))
+    checkpoint($ r.status & " " & show(r.errors))
+    check r.status == sxSat
+    check r.errors.len == 0
     if r.status == sxSat: check 200.byte in r.witness[0]
 
   test "Table[string, char] parameter witness, was __unsupported_witness:":

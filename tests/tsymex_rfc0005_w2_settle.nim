@@ -17,7 +17,7 @@
 ##
 ## The re-execution path (Windows) runs this suite through
 ## `tsymex_rfc0005_w2_settle_reexec` (`-d:nelliReplayReexec`).
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils, os, osproc, streams, strtabs, tables]
 import nelli
 import nelli/symex
@@ -221,6 +221,7 @@ suite "W2 / WA-2: a witness known to end the process never runs in the host":
   test "symexFind confirms it: the target was reached":
     let r = symexFind(labelThenQuit, tLabel("t"))
     checkpoint show(r.errors)
+    # k9d-witness: the SUT quit()s past the label; pinFind refuses it, and hostRun("native") above runs it natively in a child
     check r.status == sxSat
     check r.witness[0] == 123457
     check r.soundness.replay == rsConfirmed
@@ -234,10 +235,14 @@ suite "W2 / WA-2: a witness known to end the process never runs in the host":
 
   test "a confirmed replay that finished leaves the witness safe":
     let r = symexFind(confirmable, tLabel("c"))
+    # k9d-witness: replay-settle harness (asserts rsConfirmed); the same SUT and label is pinFind-ed natively below
     check r.status == sxSat
     check r.soundness.replay == rsConfirmed
     check not r.soundness.witnessUnsafe
     check not r.errors.hasKind(feReplayCrashed)
+    let nat = pinFind(confirmable, tLabel("c"))
+    check nat.status == sxSat
+    check nat.status == r.status
 
   test "assertCoveredBy does not run it in the host":
     let h = hostRun("coveredBy")
@@ -355,25 +360,34 @@ suite "W2 / WA-9: a lossy winner is trusted only once replay confirms it":
     let n0 = replayExecutions()
     let r = symexFind(lossyClean, tLabel("lossy"))
     checkpoint show(r.errors)
+    # k9d-witness: replay-count harness (asserts replayExecutions); the same SUT and label is pinFind-ed natively below
     check r.status == sxSat
     check rfc0005RawStatus == sxSat        # a clean winner, not a candidate
     check replayExecutions() == n0 + 1
     check r.soundness.replay == rsConfirmed
     check not r.soundness.witnessUnsafe
     check trusted(r)
+    let nat = pinFind(lossyClean, tLabel("lossy"))
+    check nat.status == sxSat
+    check nat.status == r.status
 
   test "with replay off it cannot be confirmed, so it is not trusted":
     let r = symexFind(lossyClean, tLabel("lossy"), noReplay)
     checkpoint show(r.errors)
+    # k9d-witness: no-replay harness (asserts rsUnconfirmed); the same SUT and label is pinFind-ed natively below
     check r.status == sxSat
     check r.soundness.replay == rsUnconfirmed
     check not trusted(r)
     check r.errors.hasKind(feReplayDeclined)
+    let nat = pinFind(lossyClean, tLabel("lossy"))
+    check nat.status == sxSat
+    check nat.status == r.status
     check "lossy" in msgOf(r.errors, feReplayDeclined)
 
   test "a lossy winner that ends the process is confirmed and unsafe":
     let r = symexFind(lossyThenQuit, tLabel("lq"))
     checkpoint show(r.errors)
+    # k9d-witness: the SUT quit()s past the label; pinFind refuses it, and hostRun("nativeLossy") above runs it natively in a child
     check r.status == sxSat
     check r.soundness.replay == rsConfirmed
     check r.soundness.witnessUnsafe
@@ -393,6 +407,7 @@ suite "W2 / WA-9: a lossy winner is trusted only once replay confirms it":
     check r.status == sxUnknown           # a candidate, with replay off
     check r.errors.named(feGlobalHavoc)
     let r2 = symexFind(labelThenQuitToo, tLabel("t"))
+    # k9d-witness: the SUT quit()s at the label; pinFind refuses it, and its twin labelThenQuit runs natively in hostRun("native")
     check r2.status == sxSat
     check r2.soundness.replay == rsNotNeeded
     check trusted(r2)
@@ -422,8 +437,12 @@ suite "R3 E11: the replay pass settles a spurious claim":
   test "a confirmed sxSat leaves settled":
     let r = symexFind(confirmable, tLabel("c"))
     check scSpurious in r.soundness.pathTaint
+    # k9d-witness: replay-settle harness (asserts rsConfirmed); the same SUT and label is pinFind-ed natively below
     check r.status == sxSat
     check r.soundness.replay == rsConfirmed
+    let nat = pinFind(confirmable, tLabel("c"))
+    check nat.status == sxSat
+    check nat.status == r.status
 
   test "a confirmed sxRaised leaves settled":
     let r = symexFind(raiseOnSpurious, tRaisedExn("ValueError"))

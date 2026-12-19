@@ -167,7 +167,7 @@ suite "W3 WA-3: items and pairs over a seq whose length changes":
 
   test "the assert is a raise target":
     check native(popRaise(4)) == "AssertionDefect"
-    let r = symexFind(popRaise, tAssertionViolation())
+    let r = pinFind(popRaise, tAssertionViolation())
     checkpoint show(r.errors)
     check r.status in {sxSat, sxRaised}  # was a clean sxUnsat
 

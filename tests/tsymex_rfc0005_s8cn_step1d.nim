@@ -20,7 +20,7 @@
 ## `tsymex_rfc0005_s8cn_step1d_d`, `tsymex_rfc0005_s8cn_step1d_e`,
 ## `tsymex_rfc0005_s8cn_step1d_f`. Split so that each part compiles and runs in
 ## under 60 s on the Windows legs (the whole file took 118 s).
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[re, tables]
 include s8ai_helpers
 
@@ -120,7 +120,7 @@ suite "S8cn (1): grow_pad_dead natively":
     let d = symexFind(growPad, tLabel("grow_pad_dead"))
     checkpoint show(d.errors)
     check d.status == sxUnsat
-    let l = symexFind(growPad, tLabel("grow_pad_live"))
+    let l = pinFind(growPad, tLabel("grow_pad_live"))
     check l.status == sxSat
     let g = symexFind(growStale, tLabel("grow_stale_dead"), growStaleBudget)
     checkpoint show(g.errors)

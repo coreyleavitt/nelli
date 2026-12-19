@@ -17,7 +17,7 @@
 ## `tsymex_rfc0005_s8cn_lent_e`, `tsymex_rfc0005_s8cn_lent_f`. Split so that
 ## each part compiles and runs in under 60 s on the Windows legs (the whole
 ## file took 95 s).
-from ./s8cu_helpers import named, pinDecline
+from ./s8cu_helpers import named, pinDecline, pinFind
 import std/[unittest, strutils, tables]
 import nelli/symex
 import nelli/smt/canonicalize
@@ -207,7 +207,8 @@ suite "S8cn: seq `items` with a write in the body":
     check "cp_never" in hits(cPcLive(77))
     check symexFind(cPcVar, tLabel("cp_never")).status == sxUnsat
     check symexFind(cPcLambda, tLabel("cp_never")).status == sxUnsat
-    check symexFind(cPcLive, tLabel("cp_never")).status == sxSat
+    let cpLive = pinFind(cPcLive, tLabel("cp_never"))
+    check cpLive.status == sxSat
   test "no write to the container: decided":
     decided(iNoWrite, "nw_live", sxSat); decided(iNoWrite, "nw_dead", sxUnsat)
     decided(iOther, "io_live", sxSat); decided(iOther, "io_dead", sxUnsat)

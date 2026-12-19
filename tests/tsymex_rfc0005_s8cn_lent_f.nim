@@ -17,6 +17,7 @@
 ## `tsymex_rfc0005_s8cn_lent_d`, `tsymex_rfc0005_s8cn_lent_e`. Split so that
 ## each part compiles and runs in under 60 s on the Windows legs (the whole
 ## file took 95 s).
+from ./s8cu_helpers import pinFind
 import std/[unittest, strutils, tables]
 import nelli/symex
 import nelli/smt/canonicalize
@@ -82,6 +83,7 @@ suite "S8cn: `let` over a container with a write in its life":
   test "no write after it, a `var`, an array: decided":
     decided(lBefore, "lb_live", sxSat); decided(lBefore, "lb_dead", sxUnsat)
     decided(lVar, "va_live", sxSat); decided(lVar, "va_dead", sxUnsat)
-    check symexFind(lFormal, tLabel("lc_live")).status == sxSat
+    let lcLive = pinFind(lFormal, tLabel("lc_live"))
+    check lcLive.status == sxSat
     check symexFind(lFormal, tLabel("lc_dead")).status == sxUnsat
     decided(lArr, "ar_live", sxSat); decided(lArr, "ar_dead", sxUnsat)

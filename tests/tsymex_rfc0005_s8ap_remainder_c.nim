@@ -36,6 +36,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -146,17 +147,21 @@ proc dRTab(p: RNode, v: int) =
 
 suite "S8ap (2): del/insert/incl/excl/[]= on a dotted field":
 
+  template judged(r: untyped, lbl: string, want: SymexStatusKind) =
+    checkpoint lbl & " " & $r.status & " " & show(r.errors)
+    check r.status == want
+    check not r.errors.hasKind(weInternalWalkerFault)
+    check not r.errors.anyIt("N49" in it.msg)
+
   template run(fn: typed, lbl: string, want: SymexStatusKind): untyped =
     block:
-      let r = symexFind(fn, tLabel(lbl))
-      checkpoint lbl & " " & $r.status & " " & show(r.errors)
-      check r.status == want
-      check not r.errors.hasKind(weInternalWalkerFault)
-      check not r.errors.anyIt("N49" in it.msg)
+      let r = pinFind(fn, tLabel(lbl))
+      judged(r, lbl, want)
       r
 
   test "value path: o.s[i] = v (and its IndexDefect)":
-    let r = run(dVIdx, "dv_idx", sxSat)
+    let r = pinFind(dVIdx, tLabel("dv_idx"))
+    judged(r, "dv_idx", sxSat)
     if r.status == sxSat: check r.witness[0] == 6 and r.witness[1] == 1
     discard run(dVIdxDead, "dv_idx_dead", sxUnsat)
     let r2 = symexFind(dVIdx, tIndexError())
@@ -188,7 +193,8 @@ suite "S8ap (2): del/insert/incl/excl/[]= on a dotted field":
     discard run(dRDel, "dr_del_dead", sxUnsat)
 
   test "ref path: p.s[i] = v":
-    let r = run(dRIdx, "dr_idx", sxSat)
+    let r = pinFind(dRIdx, tLabel("dr_idx"))
+    judged(r, "dr_idx", sxSat)
     if r.status == sxSat:
       check r.witness[1] == 6
       check reproduces(dRIdx(r.witness[0], r.witness[1]), "dr_idx")

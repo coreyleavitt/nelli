@@ -138,26 +138,32 @@ proc zArrObj(v, i: int) =
 
 suite "S8aj (1): a local aggregate is zero-initialised":
 
+  template judged(r: untyped, lbl: string, want: SymexStatusKind) =
+    checkpoint lbl & " " & $r.status & " " & show(r.errors)
+    check r.status == want
+    check not r.errors.hasKind(weInternalWalkerFault)
+
   template run(fn: typed, lbl: string, want: SymexStatusKind): untyped =
     block:
       let r = pinFind(fn, tLabel(lbl))
-      checkpoint lbl & " " & $r.status & " " & show(r.errors)
-      check r.status == want
-      check not r.errors.hasKind(weInternalWalkerFault)
+      judged(r, lbl, want)
       r
 
   test "an element write then a symbolic read (S8ad's exhibit)":
-    let r = run(zSelf, "self", sxSat)
+    let r = pinFind(zSelf, tLabel("self"))
+    judged(r, "self", sxSat)
     if r.status == sxSat: check r.witness[0] == 0
     discard run(zSelf, "self_dead", sxUnsat)
 
   test "untouched elements read zero":
-    let r = run(zLine, "line", sxSat)
+    let r = pinFind(zLine, tLabel("line"))
+    judged(r, "line", sxSat)
     if r.status == sxSat: check r.witness[1] == 1 and r.witness[0] == 5
     discard run(zLine, "line_dead", sxUnsat)
 
   test "reads at symbolic indices":
-    let r = run(zSymRead, "symr", sxSat)
+    let r = pinFind(zSymRead, tLabel("symr"))
+    judged(r, "symr", sxSat)
     if r.status == sxSat:
       let (x, i, j) = (r.witness[0], r.witness[1], r.witness[2])
       var a: array[4, int]
@@ -167,30 +173,36 @@ suite "S8aj (1): a local aggregate is zero-initialised":
     discard run(zSymRead, "symr_dead", sxUnsat)
 
   test "writes in a loop":
-    let r = run(zLoop, "loop", sxSat)
+    let r = pinFind(zLoop, tLabel("loop"))
+    judged(r, "loop", sxSat)
     if r.status == sxSat: check r.witness[0] == 3
     discard run(zLoop, "loop_dead", sxUnsat)
     ## RED, even over an initialised array: `weInternalWalkerFault`
     ## (`iteSV: kind mismatch svBV64 vs svInt`).
-    let r2 = run(iLoop, "iloop", sxSat)
+    let r2 = pinFind(iLoop, tLabel("iloop"))
+    judged(r2, "iloop", sxSat)
     if r2.status == sxSat: check r2.witness[0] == 3 and r2.witness[1] == 0
     discard run(iLoop, "iloop_dead", sxUnsat)
 
   test "a write on one branch":
-    let r = run(zBranch, "branch", sxSat)
+    let r = pinFind(zBranch, tLabel("branch"))
+    judged(r, "branch", sxSat)
     if r.status == sxSat: check r.witness[0] <= 0
     discard run(zBranch, "branch_dead", sxUnsat)
 
   test "a write in a short-circuit operand":
-    let r = run(zOr, "or", sxSat)
+    let r = pinFind(zOr, tLabel("or"))
+    judged(r, "or", sxSat)
     if r.status == sxSat: check r.witness[0] <= 3
     discard run(zOr, "or_dead", sxUnsat)
-    let r2 = run(zAnd, "and", sxSat)
+    let r2 = pinFind(zAnd, tLabel("and"))
+    judged(r2, "and", sxSat)
     if r2.status == sxSat: check r2.witness[0] > 3
     discard run(zAnd, "and_dead", sxUnsat)
 
   test "an array of objects":
-    let r = run(zArrObj, "arrobj", sxSat)
+    let r = pinFind(zArrObj, tLabel("arrobj"))
+    judged(r, "arrobj", sxSat)
     if r.status == sxSat: check r.witness[0] == 4 and r.witness[1] == 1
     discard run(zArrObj, "arrobj_dead", sxUnsat)
 

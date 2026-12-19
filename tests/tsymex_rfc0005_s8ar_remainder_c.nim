@@ -13,6 +13,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -57,7 +58,7 @@ proc budget(n: int): SymexSettings =
 
 suite "S8ar (8): the heap-depth budget counts heap steps, not field reads":
   test "ten field reads of one parameter fit the default budget of 8":
-    let r = symexFind(dMany, tLabel("d_many"))
+    let r = pinFind(dMany, tLabel("d_many"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(heDepthExhausted)
@@ -69,7 +70,7 @@ suite "S8ar (8): the heap-depth budget counts heap steps, not field reads":
     checkpoint $r3.status & " " & show(r3.errors)
     check r3.status == sxUnknown
     check r3.errors.hasKind(heDepthExhausted)
-    let r4 = symexFind(dChain, tLabel("d_chain"), budget(4))
+    let r4 = pinFind(dChain, tLabel("d_chain"), budget(4))
     checkpoint $r4.status & " " & show(r4.errors)
     check r4.status == sxSat
     if r4.status == sxSat:
@@ -80,7 +81,7 @@ suite "S8ar (8): the heap-depth budget counts heap steps, not field reads":
     checkpoint $r2.status & " " & show(r2.errors)
     check r2.status == sxUnknown
     check r2.errors.hasKind(heDepthExhausted)
-    let r3 = symexFind(dKid, tLabel("d_kid"), budget(3))
+    let r3 = pinFind(dKid, tLabel("d_kid"), budget(3))
     checkpoint $r3.status & " " & show(r3.errors)
     check r3.status == sxSat
 
@@ -117,34 +118,43 @@ proc fNamed(p: FHolder) =
     symexTarget("f_named")
 
 suite "S8ar (5, 6): tuple, object, array and distinct fields of a heap cell":
+  template judged(r: untyped, lbl: string, want: SymexStatusKind) =
+    checkpoint lbl & " " & $r.status & " " & show(r.errors)
+    check r.status == want
+    check not r.errors.hasKind(weInternalWalkerFault)
+
   template run(fn: typed, lbl: string, want: SymexStatusKind): untyped =
     block:
-      let r = symexFind(fn, tLabel(lbl))
-      checkpoint lbl & " " & $r.status & " " & show(r.errors)
-      check r.status == want
-      check not r.errors.hasKind(weInternalWalkerFault)
+      let r = pinFind(fn, tLabel(lbl))
+      judged(r, lbl, want)
       r
 
   test "an object field":
-    let r = run(fPt, "f_pt", sxSat)
+    let r = pinFind(fPt, tLabel("f_pt"))
+    judged(r, "f_pt", sxSat)
     if r.status == sxSat: check reproduces(fPt(r.witness[0]), "f_pt")
 
   test "an anonymous tuple field":
-    let r = run(fTup, "f_tup", sxSat)
+    let r = pinFind(fTup, tLabel("f_tup"))
+    judged(r, "f_tup", sxSat)
     if r.status == sxSat: check reproduces(fTup(r.witness[0]), "f_tup")
 
   test "an array field":
-    let r = run(fArr, "f_arr", sxSat)
+    let r = pinFind(fArr, tLabel("f_arr"))
+    judged(r, "f_arr", sxSat)
     if r.status == sxSat: check reproduces(fArr(r.witness[0]), "f_arr")
 
   test "a distinct field":
-    let r = run(fDist, "f_dist", sxSat)
+    let r = pinFind(fDist, tLabel("f_dist"))
+    judged(r, "f_dist", sxSat)
     if r.status == sxSat: check reproduces(fDist(r.witness[0]), "f_dist")
 
   test "a tuple of an object and an int":
-    let r = run(fNested, "f_nested", sxSat)
+    let r = pinFind(fNested, tLabel("f_nested"))
+    judged(r, "f_nested", sxSat)
     if r.status == sxSat: check reproduces(fNested(r.witness[0]), "f_nested")
 
   test "a named tuple with a string part (its bytes are facts of the read)":
-    let r = run(fNamed, "f_named", sxSat)
+    let r = pinFind(fNamed, tLabel("f_named"))
+    judged(r, "f_named", sxSat)
     if r.status == sxSat: check reproduces(fNamed(r.witness[0]), "f_named")

@@ -36,7 +36,7 @@
 ## Every expected value was probed against the real compiler (Nim 2.2.10,
 ## debug build) by the oracle test of each suite, which runs the SUT
 ## itself.
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils, tables, sets]
 import nelli
 import nelli/symex
@@ -60,7 +60,8 @@ template reproduces(call: untyped; label: string): bool =
     let hits = symexCaptureEnd()
     label in hits
 
-template expectSat(r: untyped) =
+template expectSat(r: untyped; fn: typed; lbl: string) =
+  let r = pinFind(fn, tLabel(lbl))
   checkpoint($r.status & " " & show(r.errors))
   check r.status == sxSat
 
@@ -68,7 +69,8 @@ template expectUnsat(r: untyped) =
   checkpoint($r.status & " " & show(r.errors))
   check r.status == sxUnsat
 
-template expectExactSat(r: untyped) =
+template expectExactSat(r: untyped; fn: typed; lbl: string) =
+  let r = pinFind(fn, tLabel(lbl))
   checkpoint($r.status & " " & show(r.errors))
   check r.status == sxSat
   check r.errors.len == 0
@@ -112,18 +114,17 @@ suite "S8am (1) compound assignment on a seq element":
     check "s8am_ae" in hits
 
   test "s[i] += v (int)":
-    let r = seqPlusEq.symexFind(tLabel("s8am_pe"))
-    expectExactSat(r)
+    expectExactSat(r, seqPlusEq, "s8am_pe")
     if r.status == sxSat: check reproduces(seqPlusEq(r.witness[0]), "s8am_pe")
 
   test "s[i] -= v (int)":
-    expectExactSat(seqMinusEq.symexFind(tLabel("s8am_me")))
+    expectExactSat(r, seqMinusEq, "s8am_me")
 
   test "s[i] *= v (int)":
-    expectExactSat(seqTimesEq.symexFind(tLabel("s8am_te")))
+    expectExactSat(r, seqTimesEq, "s8am_te")
 
   test "s[i] &= v (string)":
-    expectExactSat(seqAmpEq.symexFind(tLabel("s8am_ae")))
+    expectExactSat(r, seqAmpEq, "s8am_ae")
 
 # ---- (2) seq element assignment checks the index before the RHS -------------
 
@@ -213,8 +214,7 @@ suite "S8am (3) char witness rendering":
       "s8am_char" in symexCaptureEnd())
 
   test "a char parameter's witness is Nim's own char type":
-    let r = charParam.symexFind(tLabel("s8am_char"))
-    expectExactSat(r)
+    expectExactSat(r, charParam, "s8am_char")
     if r.status == sxSat:
       check r.witness[0] is char
       check r.witness[0] == 'q'
@@ -239,19 +239,15 @@ suite "S8am (4) low(a)/high(a) on an array value":
     for l in ["s8am_lo", "s8am_hi", "s8am_lo1", "s8am_hi1"]: check l in hits
 
   test "low(a)/high(a) of a zero-based array":
-    let rLo = arrLowHigh.symexFind(tLabel("s8am_lo"))
-    expectExactSat(rLo)
+    expectExactSat(rLo, arrLowHigh, "s8am_lo")
     if rLo.status == sxSat: check rLo.witness[0] == 0
-    let rHi = arrLowHigh.symexFind(tLabel("s8am_hi"))
-    expectExactSat(rHi)
+    expectExactSat(rHi, arrLowHigh, "s8am_hi")
     if rHi.status == sxSat: check rHi.witness[0] == 2
 
   test "low(a)/high(a) of a non-zero-based array":
-    let rLo = arrLowHighNonZero.symexFind(tLabel("s8am_lo1"))
-    expectExactSat(rLo)
+    expectExactSat(rLo, arrLowHighNonZero, "s8am_lo1")
     if rLo.status == sxSat: check rLo.witness[0] == 1
-    let rHi = arrLowHighNonZero.symexFind(tLabel("s8am_hi1"))
-    expectExactSat(rHi)
+    expectExactSat(rHi, arrLowHighNonZero, "s8am_hi1")
     if rHi.status == sxSat: check rHi.witness[0] == 3
 
 # ---- (5) non-zero array witness renders its declared index range -------------
@@ -267,8 +263,7 @@ suite "S8am (5) non-zero array witness renders its declared index range":
       "s8am_nz" in symexCaptureEnd())
 
   test "array[1..3, int] witness is array[1..3, int], not array[0..2, int]":
-    let r = nonZeroArrParam.symexFind(tLabel("s8am_nz"))
-    expectExactSat(r)
+    expectExactSat(r, nonZeroArrParam, "s8am_nz")
     if r.status == sxSat:
       check r.witness[0].low == 1
       check r.witness[0].high == 3
@@ -296,13 +291,11 @@ suite "S8am (6a) array[bool, T]":
     check "s8am_ba_w" in hits
 
   test "array[bool, T] read at a symbolic bool index":
-    let r = boolArrRead.symexFind(tLabel("s8am_ba_r"))
-    expectExactSat(r)
+    expectExactSat(r, boolArrRead, "s8am_ba_r")
     if r.status == sxSat: check r.witness[0] == true
 
   test "array[bool, T] write at a symbolic bool index":
-    let r = boolArrWrite.symexFind(tLabel("s8am_ba_w"))
-    expectExactSat(r)
+    expectExactSat(r, boolArrWrite, "s8am_ba_w")
     if r.status == sxSat:
       check r.witness[0] == true
       check r.witness[1] == 99
@@ -331,17 +324,15 @@ suite "S8am (6b) char/byte/uint8 Table values and HashSet elements are reachable
     check "s8am_ct" in hits
 
   test "HashSet[char] parameter witness, was __unsupported_witness:":
-    let r = charSetParam.symexFind(tLabel("s8am_cs"))
-    expectExactSat(r)
+    expectExactSat(r, charSetParam, "s8am_cs")
     if r.status == sxSat: check 'q' in r.witness[0]
 
   test "HashSet[byte] parameter witness":
-    let r = byteSetParam.symexFind(tLabel("s8am_bs"))
-    expectExactSat(r)
+    expectExactSat(r, byteSetParam, "s8am_bs")
     if r.status == sxSat: check 200.byte in r.witness[0]
 
   test "Table[string, char] parameter witness, was __unsupported_witness:":
-    expectExactSat(charTableParam.symexFind(tLabel("s8am_ct")))
+    expectExactSat(r, charTableParam, "s8am_ct")
 
 # ---- (6c) remaining scoped declines, pinned ------------------------------------
 #

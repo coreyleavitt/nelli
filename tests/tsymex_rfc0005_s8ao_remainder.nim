@@ -117,37 +117,45 @@ proc zRefDotAdd(p: RNode, v: int) =
 
 suite "S8ao (1): add through a field path":
 
+  template judged(r: untyped, lbl: string, want: SymexStatusKind) =
+    checkpoint lbl & " " & $r.status & " " & show(r.errors)
+    check r.status == want
+    check not r.errors.hasKind(weInternalWalkerFault)
+
   template run(fn: typed, lbl: string, want: SymexStatusKind): untyped =
     block:
       let r = pinFind(fn, tLabel(lbl))
-      checkpoint lbl & " " & $r.status & " " & show(r.errors)
-      check r.status == want
-      check not r.errors.hasKind(weInternalWalkerFault)
+      judged(r, lbl, want)
       r
 
   test "a base dotted seq field (o.s.add v)":
     ## RED at the base: N49 `feUnsupportedOp`, "dotted-field lvalue
     ## mutation `add` unsupported".
-    let r = run(zDotAdd, "dotadd", sxSat)
+    let r = pinFind(zDotAdd, tLabel("dotadd"))
+    judged(r, "dotadd", sxSat)
     if r.status == sxSat: check r.witness[0] == 7
     discard run(zDotAdd, "dotadd_dead", sxUnsat)
 
   test "a nested dotted seq field (a.b.s.add v)":
-    let r = run(zNestedDotAdd, "nestadd", sxSat)
+    let r = pinFind(zNestedDotAdd, tLabel("nestadd"))
+    judged(r, "nestadd", sxSat)
     if r.status == sxSat: check r.witness[0] == 9
     discard run(zNestedDotAdd, "nestadd_dead", sxUnsat)
 
   test "two adds read the freshly-rebuilt field, not a stale copy":
-    let r = run(zTwoAdds, "twoadd", sxSat)
+    let r = pinFind(zTwoAdds, tLabel("twoadd"))
+    judged(r, "twoadd", sxSat)
     if r.status == sxSat: check r.witness[0] == 2 and r.witness[1] == 3
     discard run(zTwoAdds, "twoadd_dead", sxUnsat)
 
   test "del on a dotted field: modelled since RFC-0005 S8ap (S8ao left it N49)":
-    let r = run(zDelStillDeclines, "delstill", sxSat)
+    let r = pinFind(zDelStillDeclines, tLabel("delstill"))
+    judged(r, "delstill", sxSat)
     check not r.errors.anyIt("N49" in it.msg)
 
   test "add on a dotted STRING field: modelled since RFC-0005 S8ap (S8ao left it N49)":
-    let r = run(zStrDotAddStillDeclines, "strdotadd", sxSat)
+    let r = pinFind(zStrDotAddStillDeclines, tLabel("strdotadd"))
+    judged(r, "strdotadd", sxSat)
     check not r.errors.anyIt("N49" in it.msg)
 
   test "a ref object's seq field: add now shares fate with plain assignment":

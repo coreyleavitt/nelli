@@ -12,6 +12,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -86,7 +87,7 @@ proc retOnlyNewSeq(k: int) =
 
 suite "S8at (2): initTable / initHashSet in a SUT":
   test "initTable[int, int]() then a store":
-    let r = symexFind(itPut, tLabel("it_put"))
+    let r = pinFind(itPut, tLabel("it_put"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(itPut(r.witness[0], r.witness[1]), "it_put")
@@ -95,7 +96,7 @@ suite "S8at (2): initTable / initHashSet in a SUT":
     check d.status == sxUnsat
 
   test "an initTable is empty":
-    let r = symexFind(itEmpty, tLabel("it_empty"))
+    let r = pinFind(itEmpty, tLabel("it_empty"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     let d = symexFind(itEmpty, tLabel("it_empty_dead"))
@@ -103,33 +104,33 @@ suite "S8at (2): initTable / initHashSet in a SUT":
     check d.status == sxUnsat
 
   test "a literal initial size":
-    let r = symexFind(itSized, tLabel("it_sized"))
+    let r = pinFind(itSized, tLabel("it_sized"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(itSized(r.witness[0]), "it_sized")
 
   test "a symbolic initial size: a negative one raises RangeDefect":
-    let r = symexFind(itNeg, tLabel("it_neg_raised"))
+    let r = pinFind(itNeg, tLabel("it_neg_raised"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0] < 0
       check reproduces(itNeg(r.witness[0]), "it_neg_raised")
-    let r2 = symexFind(itNeg, tLabel("it_neg_ok"))
+    let r2 = pinFind(itNeg, tLabel("it_neg_ok"))
     checkpoint $r2.status & " " & show(r2.errors)
     check r2.status == sxSat
     if r2.status == sxSat:
       check reproduces(itNeg(r2.witness[0]), "it_neg_ok")
 
   test "a symbolic initial size: a small one is modelled":
-    let r = symexFind(itSymSize, tLabel("it_symsize"))
+    let r = pinFind(itSymSize, tLabel("it_symsize"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
       check reproduces(itSymSize(r.witness[0], r.witness[1]), "it_symsize")
 
   test "initHashSet[int]() then an incl":
-    let r = symexFind(hsPut, tLabel("hs_put"))
+    let r = pinFind(hsPut, tLabel("hs_put"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(hsPut(r.witness[0]), "hs_put")
@@ -138,7 +139,7 @@ suite "S8at (2): initTable / initHashSet in a SUT":
     check d.status == sxUnsat
 
   test "a generic bound only by its return type":
-    let r = symexFind(retOnlyGeneric, tLabel("ret_only"))
+    let r = pinFind(retOnlyGeneric, tLabel("ret_only"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -152,7 +153,7 @@ suite "S8at (2): initTable / initHashSet in a SUT":
     # S8at pinned `sxSat` or `sxUnknown`: `newSeq` had no model, its stdlib
     # body walked until the call-depth budget ran out. RFC-0005 S8bc
     # (item 5) models it (`iekSeqNewZero`).
-    let r = symexFind(retOnlyNewSeq, tLabel("ret_newseq"))
+    let r = pinFind(retOnlyNewSeq, tLabel("ret_newseq"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(weInternalWalkerFault)
@@ -160,7 +161,7 @@ suite "S8at (2): initTable / initHashSet in a SUT":
       check reproduces(retOnlyNewSeq(r.witness[0]), "ret_newseq")
 
   test "an initial size above the modelled bound declines, scoped":
-    let r = symexFind(itHuge, tLabel("it_huge"))
+    let r = pinFind(itHuge, tLabel("it_huge"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxUnknown
     check r.errors.anyIt(it.kind == feUnsupportedOp and

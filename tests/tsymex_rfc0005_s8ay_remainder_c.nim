@@ -163,13 +163,13 @@ proc rejectedRaises(s: string): bool =
 suite "S8ay (4): a rejected pattern is a RegexError raise":
 
   test "the handler is reached":
-    check verdict(rejectedCaught, "ay_rejected_caught").status == sxSat
+    check pinFind(rejectedCaught, tLabel("ay_rejected_caught")).status == sxSat
 
   test "RegexError is a ValueError":
-    check verdict(rejectedAsValueError, "ay_rejected_value_error").status == sxSat
+    check pinFind(rejectedAsValueError, tLabel("ay_rejected_value_error")).status == sxSat
 
   test "the message is Nim's, caret at PCRE's offset":
-    let r = verdict(rejectedMsg, "ay_rejected_msg")
+    let r = pinFind(rejectedMsg, tLabel("ay_rejected_msg"))
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0] == "missing )\n(ab\n   ^\n"

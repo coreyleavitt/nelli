@@ -97,31 +97,37 @@ proc rFindEmpty(s: string) =
   if s.rfind("") == 2: symexTarget("re")
   if s.rfind("") != s.len: symexTarget("re_dead")
 
+template splitChecks(r: untyped, lbl: string, want: SymexStatusKind) =
+  checkpoint lbl & " " & $r.status & " " & show(r.errors)
+  check r.status == want
+  check r.errors.len == 0
+  check indexSplitCounter > 0   # the find / rfind was split
+
 template split(fn: typed, lbl: string, want: SymexStatusKind): untyped =
   block:
     let r = pinFind(fn, tLabel(lbl))
-    checkpoint lbl & " " & $r.status & " " & show(r.errors)
-    check r.status == want
-    check r.errors.len == 0
-    check indexSplitCounter > 0   # the find / rfind was split
+    splitChecks(r, lbl, want)
     r
 
 suite "S8au (4): finds and rfinds the base left to Z3 are split":
 
   test "two-character literal needle, chained":
-    let r = split(mFind, "mf", sxSat)
+    let r = pinFind(mFind, tLabel("mf"))
+    splitChecks(r, "mf", sxSat)
     if r.status == sxSat:
       let s = r.witness[0]
       check s.find("\r\n") == 3 and s.find("\r\n", 5) == 7
     discard split(mFind, "mf_dead", sxUnsat)
 
   test "an overlapping needle":
-    let r = split(mOverlap, "mo", sxSat)
+    let r = pinFind(mOverlap, tLabel("mo"))
+    splitChecks(r, "mo", sxSat)
     if r.status == sxSat: check r.witness[0].find("aa") == 1
     discard split(mOverlap, "mo_dead", sxUnsat)
 
   test "a computed needle, the empty one included":
-    let r = split(symFind, "sf", sxSat)
+    let r = pinFind(symFind, tLabel("sf"))
+    splitChecks(r, "sf", sxSat)
     if r.status == sxSat:
       let (s, t) = r.witness
       check s.find(t) == 2 and t.len == 2
@@ -129,13 +135,16 @@ suite "S8au (4): finds and rfinds the base left to Z3 are split":
     discard split(symFind, "sf_dead2", sxUnsat)
 
   test "rfind of a literal, a char and the empty needle":
-    let r = split(rFind, "rf", sxSat)
+    let r = pinFind(rFind, tLabel("rf"))
+    splitChecks(r, "rf", sxSat)
     if r.status == sxSat: check r.witness[0].rfind("ab") == 2
     discard split(rFind, "rf_dead", sxUnsat)
-    let c = split(rFindChar, "rc", sxSat)
+    let c = pinFind(rFindChar, tLabel("rc"))
+    splitChecks(c, "rc", sxSat)
     if c.status == sxSat: check c.witness[0].rfind(':') == 3
     discard split(rFindChar, "rc_dead", sxUnsat)
-    let e = split(rFindEmpty, "re", sxSat)
+    let e = pinFind(rFindEmpty, tLabel("re"))
+    splitChecks(e, "re", sxSat)
     if e.status == sxSat: check e.witness[0].len == 2
     discard split(rFindEmpty, "re_dead", sxUnsat)
 

@@ -84,7 +84,7 @@ proc pastUnrollRun(s: string) =
 suite "S8ay (5): regex replace is exact past 16 bytes":
 
   test "a deletion over a 21+ byte receiver: sxSat, untainted":
-    let r = verdict(pastUnroll, "ay_past_unroll")
+    let r = pinFind(pastUnroll, tLabel("ay_past_unroll"))
     check r.status == sxSat
     check not hasKind(r.errors, seZ3StringIncomplete)
     if r.status == sxSat:
@@ -95,7 +95,7 @@ suite "S8ay (5): regex replace is exact past 16 bytes":
     check verdict(pastUnrollPair, "ay_past_unroll_pair").status == sxUnsat
 
   test "a greedy run over a 21+ byte receiver: sxSat":
-    let r = verdict(pastUnrollRun, "ay_past_unroll_run")
+    let r = pinFind(pastUnrollRun, tLabel("ay_past_unroll_run"))
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0].len > 20

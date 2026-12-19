@@ -267,7 +267,15 @@ suite "RFC-0005 S8be (3): `{.global.}` in a routine":
     verdict(sutGlobalPragma, tLabel("second"), sxSat)
     let r = pinFind(sutGlobalPragma, tLabel("reset"))
     checkpoint $r.status & " " & show(r.errors)
-    check r.status != sxSat
+    # K9d-gN8: the witness carries `n`'s entry value (a by-value routine
+    # global) and the replay assigns it. `reset` needs `b == 1` after two
+    # increments, i.e. the entry value -1: a state Nim can hold, so a native
+    # run of the carried witness reaches it. A trusted `sxSat` (was: not
+    # `sxSat`, the replay saw only the host's 0).
+    check r.status == sxSat
+    check r.trusted
+    check r.soundness.replay == rsConfirmed
+    check r.entryApply.apply != nil
     check r.errors.hasKind(feGlobalHavoc)
 
 suite "RFC-0005 S8be (4): an opaque raise of a subtype":

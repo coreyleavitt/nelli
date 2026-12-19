@@ -21,7 +21,7 @@
 ## whole file took 99 s). The three tests from `cross-slice shapes: nim` on
 ## stay together: the last reads `gPr` as the first leaves it.
 
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils, sets, re, tables]
 import nelli/symex
 import nelli/smt/types
@@ -39,16 +39,6 @@ template clean(fn: typed, lbl: string, want: SymexStatusKind): untyped =
     checkpoint lbl & " " & $r.status & " " & show(r.errors)
     check r.status == want
     for e in r.errors: check e.severity == sevHint
-
-template declines(fn: typed, lbl, why: string, body: untyped): untyped =
-  block:
-    let r {.inject.} = symexFind(fn, tLabel(lbl))
-    checkpoint lbl & " " & $r.status & " " & show(r.errors)
-    var named = false
-    for e in r.errors:
-      if why in e.msg: named = true
-    check named
-    body
 
 # (3) ---------------------------------------------------------------------
 
@@ -124,7 +114,13 @@ suite "RFC-0005 batch 10: integration":
     # is a hit through the aliased world: the witness carries `gPr`'s entry
     # value (RFC-0016 K9d-gN5b) and the replay aims the pointer at the field
     # (`ptrAimPath`), so the replay confirms it.
-    declines(fieldPtr, "fp", "gPr.y"):
+    block:
+      let r = pinFind(fieldPtr, tLabel("fp"))
+      checkpoint "fp " & $r.status & " " & show(r.errors)
+      var named = false
+      for e in r.errors:
+        if "gPr.y" in e.msg: named = true
+      check named
       check r.status == sxSat
       check r.soundness.replay == rsConfirmed
       check r.errors.named(feGlobalHavoc)

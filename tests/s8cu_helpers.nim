@@ -939,7 +939,18 @@ macro pinExactImpl*(fn: typed; claim, key, target, domain, file,
       let `need` = pinEnter()
       let `res` = (if `need`: `claim` else: default(typeof(`claim`)))
       pinJudge(`res`.res, `key`, `tgt`, `dom`, `file`,
-        proc (`w`: typeof(`res`.res.witness)): NativeRun = nativeRun(`wcall`),
+        proc (`w`: typeof(`res`.res.witness)): NativeRun =
+          # RFC-0016 K9d-int1: the witness's entry values (the module globals
+          # the walk read before writing) are set while it runs and put back
+          # after, as the replay and `pinFind` do. Without them the native
+          # run sees the host's values, and a verdict that rests on a global
+          # holding the witness's value cannot hit.
+          if `res`.res.entryApply.apply != nil: `res`.res.entryApply.apply()
+          try:
+            result = nativeRun(`wcall`)
+          finally:
+            if `res`.res.entryApply.restore != nil:
+              `res`.res.entryApply.restore(),
         proc (`vals`: seq[typeof(`dom`.values[0])];
               `hit`: proc (n: NativeRun): bool): string =
           var `found` = ""

@@ -39,16 +39,17 @@ proc aliased(x, y: Node) =
   if gG == 0 and x != nil and x == y and x.v == 4:
     symexTarget("t")
 
-# The host's global is a case object on its kB branch, holding a string: the
-# child has to be handed the discriminator and then that branch.
-var gShape = Shape(kind: kB, b: "zz")
+# A case-object global the path needs on its kB branch, holding a string: the
+# child (and the native judge) has to be handed the discriminator and then
+# that branch. The host holds the OTHER arm (K9d-int1), so a hit that merely
+# read the host's value cannot pass: the value has to come from the witness.
+var gShape = Shape(kind: kA, a: 7)
 proc caseGlobal(k: int) =
   if gG == 0 and k == 3 and gShape.kind == kB and gShape.b == "zz":
     symexTarget("t")
 
-# The same global on its other branch: the SUT can only hit if the child reads
-# the branch the host holds (the model may take either).
-var gOther = Shape(kind: kA, a: 41)
+# The same, with the path on the kA arm and the host holding kB.
+var gOther = Shape(kind: kB, b: "x")
 proc caseGlobalA(k: int) =
   if gG == 0 and k == 3 and gOther.kind == kA and gOther.a == 41:
     symexTarget("t")

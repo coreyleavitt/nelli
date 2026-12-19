@@ -194,7 +194,10 @@ suite "S8at (6): a value object recurring through a seq":
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(weInternalWalkerFault)
-    if r.status == sxSat: check reproduces(vrKids(r.witness[0]), "vr_kids")
+    if r.status == sxSat:
+      symexCaptureBegin()
+      vrKids(r.witness[0])
+      check "vr_kids" in symexCaptureEnd()
     let f = pinFind(vrFlat, tLabel("vr_flat"))
     checkpoint $f.status & " " & show(f.errors)
     check f.status == sxSat

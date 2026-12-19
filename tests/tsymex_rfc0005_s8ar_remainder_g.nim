@@ -89,26 +89,41 @@ suite "S8ar (5, 9): every backed Table key and value type, rendered":
       r
 
   test "an int key":
-    let r = run(tIntKey, "t_intkey", sxSat)
+    let r = pinFind(tIntKey, tLabel("t_intkey"))
+    checkpoint "t_intkey " & $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check not r.errors.hasKind(weInternalWalkerFault)
     if r.status == sxSat: check reproduces(tIntKey(r.witness[0]), "t_intkey")
 
   test "a string value":
-    let r = run(tStrVal, "t_strval", sxSat)
+    let r = pinFind(tStrVal, tLabel("t_strval"))
+    checkpoint "t_strval " & $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check not r.errors.hasKind(weInternalWalkerFault)
     if r.status == sxSat: check reproduces(tStrVal(r.witness[0]), "t_strval")
 
   test "a float value":
-    let r = run(tFloatVal, "t_floatval", sxSat)
+    let r = pinFind(tFloatVal, tLabel("t_floatval"))
+    checkpoint "t_floatval " & $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check not r.errors.hasKind(weInternalWalkerFault)
     if r.status == sxSat: check reproduces(tFloatVal(r.witness[0]), "t_floatval")
 
   test "a local Table[int8, string]: set, del, len":
-    let r = run(tLocal, "t_local", sxSat)
+    let r = pinFind(tLocal, tLabel("t_local"))
+    checkpoint "t_local " & $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check not r.errors.hasKind(weInternalWalkerFault)
     if r.status == sxSat: check reproduces(tLocal(r.witness[0]), "t_local")
     discard run(tLocal, "t_local_len_dead", sxUnsat)
     discard run(tLocal, "t_local_del_dead", sxUnsat)
     discard run(tLocal, "t_local_del", sxSat)
 
   test "Table fields of a ref render every backed value type":
-    let r = run(tHeap, "t_heap", sxSat)
+    let r = pinFind(tHeap, tLabel("t_heap"))
+    checkpoint "t_heap " & $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check not r.errors.hasKind(weInternalWalkerFault)
     if r.status == sxSat: check reproduces(tHeap(r.witness[0]), "t_heap")
 
   test "a write to an int-keyed Table field":
@@ -118,6 +133,9 @@ suite "S8ar (5, 9): every backed Table key and value type, rendered":
   test "a Table whose value is a container is modelled (RFC-0005 S8at)":
     # Pinned a scoped decline until RFC-0005 S8at held a container value
     # leaf-split (`tvTree`); it is now exact and renders.
-    let r = run(tBad, "t_bad", sxSat)
+    let r = pinFind(tBad, tLabel("t_bad"))
+    checkpoint "t_bad " & $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check not r.errors.hasKind(weInternalWalkerFault)
     check r.errors.len == 0
     if r.status == sxSat: check reproduces(tBad(r.witness[0]), "t_bad")

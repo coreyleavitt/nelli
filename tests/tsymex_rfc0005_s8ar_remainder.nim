@@ -87,7 +87,10 @@ suite "S8ar (1): a seq of the object's own ref type":
     checkpoint $r2.status & " " & show(r2.errors)
     check r2.status == sxSat
     check not r2.errors.hasKind(weInternalWalkerFault)
-    if r2.status == sxSat: check reproduces(rVRec(r2.witness[0]), "vrec_kids")
+    if r2.status == sxSat:
+      symexCaptureBegin()
+      rVRec(r2.witness[0])
+      check "vrec_kids" in symexCaptureEnd()
 
 proc sAdd(v: string) =
   var s: seq[string]
@@ -113,16 +116,25 @@ suite "S8ar (2): a plain seq[string] is modelled, never a walker fault":
       r
 
   test "add then read":
-    let r = run(sAdd, "s_add", sxSat)
+    let r = pinFind(sAdd, tLabel("s_add"))
+    checkpoint "s_add " & $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check not r.errors.hasKind(weInternalWalkerFault)
     if r.status == sxSat: check r.witness[0] == "q"
     discard run(sAdd, "s_add_dead", sxUnsat)
 
   test "element equality after add":
-    let r = run(sAddCmp, "s_eq", sxSat)
+    let r = pinFind(sAddCmp, tLabel("s_eq"))
+    checkpoint "s_eq " & $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check not r.errors.hasKind(weInternalWalkerFault)
     if r.status == sxSat: check r.witness[0] == r.witness[1]
 
   test "a seq[string] param renders":
-    let r = run(sParam, "s_param", sxSat)
+    let r = pinFind(sParam, tLabel("s_param"))
+    checkpoint "s_param " & $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check not r.errors.hasKind(weInternalWalkerFault)
     if r.status == sxSat:
       check r.witness[0].len == 2 and r.witness[0][1] == "zz"
       check reproduces(sParam(r.witness[0]), "s_param")

@@ -113,13 +113,19 @@ suite "S8ar (10): every read of a cell asserts its well-formedness":
     discard run(wfTree, "wf_a2_dead", sxUnsat)
     discard run(wfTree, "wf_tt_dead", sxUnsat)
     discard run(wfTree, "wf_hs_dead", sxUnsat)
-    let r = run(wfTree, "wf_tree", sxSat)
+    let r = pinFind(wfTree, tLabel("wf_tree"))
+    checkpoint "wf_tree " & $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check not r.errors.hasKind(weInternalWalkerFault)
     if r.status == sxSat: check reproduces(wfTree(r.witness[0]), "wf_tree")
 
   test "a ref variant's arm cells":
     discard run(wfArm, "wf_arm_dead", sxUnsat)
     discard run(wfArm, "wf_arm_set_dead", sxUnsat)
-    let r = run(wfArm, "wf_arm", sxSat)
+    let r = pinFind(wfArm, tLabel("wf_arm"))
+    checkpoint "wf_arm " & $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check not r.errors.hasKind(weInternalWalkerFault)
     if r.status == sxSat: check reproduces(wfArm(r.witness[0]), "wf_arm")
 
   test "a written cell is the value the program built":

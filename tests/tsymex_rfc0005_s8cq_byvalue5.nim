@@ -19,6 +19,7 @@
 ## cpp, orc and arc, default, `-d:release` and `-d:danger`, x over this file's
 ## inputs: `ptrs_r50` on every input of every build, `ptrs_rx` never.
 import std/[unittest, strutils, sets]
+from ./s8cu_helpers import pinFind
 import nelli
 import nelli/symex
 
@@ -38,7 +39,7 @@ template pin(fn: typed; lbl: static string; nativeHit: bool;
   ## Nim's own answer on the input loop above, then the walker's. Neither may
   ## contradict the other: `sxUnknown` is the decline RFC-0016 inherits.
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     var parts: seq[string]
     for e in r.errors: parts.add $e.kind & ": " & e.msg
     checkpoint lbl & " " & $r.status & " [" & parts.join(", ") & "]"

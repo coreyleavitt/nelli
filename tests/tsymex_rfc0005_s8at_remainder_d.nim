@@ -179,8 +179,9 @@ proc vrFlat(h: VHold) =
 
 suite "S8at (6): a value object recurring through a seq":
   test "a path that does not read the seq is exact":
-    let r = pinFind(vrKids, tLabel("vr_v"))
+    let r = symexFind(vrKids, tLabel("vr_v"))
     checkpoint $r.status & " " & show(r.errors)
+    # k9d-witness: the parameter type is a recursive value object (seq of itself); pinFind's showArg ($) cannot compile for it
     check r.status == sxSat
     check not r.errors.hasKind(weInternalWalkerFault)
 
@@ -189,7 +190,7 @@ suite "S8at (6): a value object recurring through a seq":
     # (`seNestedSeqUnsupported`): a seq of a tuple or object was backed in
     # no position. S8bc holds such a seq leaf-split and unrolls the
     # recursive value object to a bounded depth, so both are exact.
-    let r = pinFind(vrKids, tLabel("vr_kids"))
+    let r = symexFind(vrKids, tLabel("vr_kids"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(weInternalWalkerFault)

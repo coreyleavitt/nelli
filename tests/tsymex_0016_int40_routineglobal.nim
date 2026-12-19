@@ -26,20 +26,28 @@ import ./s8cu_helpers except show
 
 var gG: int          # never written: its read marks the replay candidate
 
+type History = object
+  ## RFC-0016 K9d-gN7: the routine globals below are not a plain `int`. The
+  ## witness carries a by-value global's entry value and the replay child
+  ## assigns it, so a bare `cnt` would no longer be the host's history. A
+  ## holder with a `ref` is not carriable: its entry value stays ambient.
+  n: int
+  keep: ref int
+
 proc sutOne(v: int) =
-  var cnt {.global.} = 0
-  inc cnt
-  if gG == 0 and v == 3 and cnt == 1: symexTarget("t")
+  var cnt {.global.}: History
+  inc cnt.n
+  if gG == 0 and v == 3 and cnt.n == 1: symexTarget("t")
 
 proc sutTwo(v: int) =
-  var cnt {.global.} = 0
-  inc cnt
-  if gG == 0 and v == 3 and cnt == 2: symexTarget("t")
+  var cnt {.global.}: History
+  inc cnt.n
+  if gG == 0 and v == 3 and cnt.n == 2: symexTarget("t")
 
 proc sutThree(v: int) =
-  var cnt {.global.} = 0
-  inc cnt
-  if gG == 0 and v == 3 and cnt == 3: symexTarget("t")
+  var cnt {.global.}: History
+  inc cnt.n
+  if gG == 0 and v == 3 and cnt.n == 3: symexTarget("t")
 
 const childIsFresh = defined(windows) or defined(nelliReplayReexec)
 
@@ -63,7 +71,10 @@ suite "INT-40: a routine's {.global.} advanced by earlier host calls":
         check r.status != sxUnsat
         if r.status == sxSat:
           check r.witness[0] == 3
-          check r.trusted
+          # K9d-gN7: the history lives in a non-carriable global, whose entry
+          # value the witness does not carry: a confirmed hit is `rsAmbient`.
+          check r.soundness.replay == rsAmbient
+          check not r.trusted
         else:
           check not r.trusted
       when childIsFresh:
@@ -86,14 +97,14 @@ suite "INT-40: a routine's {.global.} advanced by earlier host calls":
         check three.status == sxSat
 
 proc sutStale(v: int) =
-  var cnt {.global.} = 0
-  inc cnt
-  if gG == 0 and v == 3 and cnt == 1: symexTarget("t")
+  var cnt {.global.}: History
+  inc cnt.n
+  if gG == 0 and v == 3 and cnt.n == 1: symexTarget("t")
 
 proc sutStaleFresh(v: int) =
-  var cnt {.global.} = 0
-  inc cnt
-  if gG == 0 and v == 3 and cnt == 2: symexTarget("t")
+  var cnt {.global.}: History
+  inc cnt.n
+  if gG == 0 and v == 3 and cnt.n == 2: symexTarget("t")
 
 suite "INT-40: the path that cannot see the other's state declines":
   test "the witness the child's own state refutes is a recorded decline":

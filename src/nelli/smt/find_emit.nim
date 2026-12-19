@@ -89,6 +89,10 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
           `old` = `g`
           when typeof(`extId`[`pos`][1]) is typeof(`g`):
             if `extId`[`pos`][0]: `g` = `extId`[`pos`][1]
+          elif compiles(typeof(`g`)(`extId`[`pos`][1])):
+            # RFC-0016 K9d-gN5b: a by-value global the reader renders as its
+            # carrier (an int-width or float-width difference).
+            if `extId`[`pos`][0]: `g` = typeof(`g`)(`extId`[`pos`][1])
         restores.add quote do:
           `g` = `old`
     # RFC-0016 PRC-15g: after every fixed global holds its witness cell's

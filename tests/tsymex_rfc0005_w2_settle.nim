@@ -48,22 +48,10 @@ proc show(errs: seq[SymexErrorInfo]): string =
 
 var gG: int
 
-proc setG() {.symexOpaque.} =
-  gG = 0
-
-proc gGet(): int =
-  ## RFC-0016 K9d-gN: a read of `gG`'s ENTRY value is ambient (a replay forked
-  ## from the host sees the host's `gG`, not the witness's), so a claim through
-  ## it is `rsAmbient`, not trusted. The opaque write first makes the read the
-  ## havoc of a call the replay reproduces, which still forces the replay
-  ## (`feGlobalHavoc`) and settles `rsConfirmed`.
-  setG()
-  gG
-
 proc labelThenQuit(k: int) =
   ## WA-2: reaches the label, then ends the process.
   if k == 123457:
-    let a = gGet()
+    let a = gG
     symexTarget("t")
     quit(3 + a)
 
@@ -122,12 +110,12 @@ proc sutHog(k: int) =
 
 proc quitBefore(k: int) =
   ## WA-7's control: a replay that ends the same way on every run.
-  if gGet() == 0:
+  if gG == 0:
     quit(7)
   symexTarget("q")
 
 proc confirmable(k: int) =
-  if k == 42 and gGet() == 0:
+  if gG == 0 and k == 42:
     symexTarget("c")
 
 const tinyReplay = SymexSettings(replayTimeoutMs: 200)
@@ -422,12 +410,12 @@ suite "W2 / WA-9: a lossy winner is trusted only once replay confirms it":
 proc labelThenSpin(k: int) =
   ## Reaches the label, then runs past a small `replayTimeoutMs`.
   if k == 123457:
-    let a = gGet()
+    let a = gG
     symexTarget("ts")
     sleep(3000 + a)
 
 proc raiseOnSpurious(k: int) =
-  if k == 77 and gGet() == 0:
+  if gG == 0 and k == 77:
     raise newException(ValueError, "r3")
 
 suite "R3 E11: the replay pass settles a spurious claim":

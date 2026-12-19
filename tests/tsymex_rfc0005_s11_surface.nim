@@ -150,9 +150,7 @@ suite "RFC-0005 S11 (a) -- Soundness on the result":
     check r.status == sxSat
     check replayExecutions() > before                    # the replay really ran fn
     check scSpurious in r.soundness.pathTaint
-    # K9d-gN: the path reads `freshGlobal`'s entry value: ambient, untrusted.
-    check r.soundness.replay == rsAmbient
-    check not r.trusted
+    check r.soundness.replay == rsConfirmed
 
   test "replay off: the same candidate stays sxUnknown, replay never claimed":
     const noReplay = SymexSettings(replay: false)
@@ -183,7 +181,7 @@ suite "RFC-0005 S11 (b) -- trusted()":
 
   test "clean sxSat, confirmed sxSat, sxRaised and sxUnsat are trusted; sxUnknown never is":
     check trusted(pinFind(s11Clean, tLabel("s11_clean")))
-    check not trusted(pinFind(s11Confirm, tLabel("s11_confirm")))   # K9d-gN: ambient
+    check trusted(pinFind(s11Confirm, tLabel("s11_confirm")))
     check trusted(pinFind(s11Raises, tRaisedExn("ValueError")))
     check trusted(pinFind(s11Dead, tLabel("s11_dead")))
     check not trusted(pinFind(s11Opaque, tLabel("s11_opaque")))
@@ -315,14 +313,14 @@ suite "RFC-0005 S11 (e) -- SymexFinding carries soundness, gaps, violations; the
     let cold = findingFor(symexFindAllWitnesses(s11Confirm, db),
                           "label(\"s11_confirm\")")
     check cold.status == sfSat
-    check cold.soundness.replay == rsAmbient   # K9d-gN: reads `freshGlobal`'s entry value
+    check cold.soundness.replay == rsConfirmed
     check scSpurious in cold.soundness.pathTaint
-    check not trusted(cold)
+    check trusted(cold)
     let before = replayExecutions()
     let warm = findingFor(symexFindAllWitnesses(s11Confirm, db),
                           "label(\"s11_confirm\")")
-    check not warm.fromCache                           # K9d-gN: an ambient claim is never stored
-    check replayExecutions() > before                  # so it replays again
+    check warm.fromCache
+    check replayExecutions() == before                 # a served entry never replays
     check warm.soundness == cold.soundness      # served unchanged
     # RFC-0005 S8az: the `:sat` witness cache slot now carries gaps() too --
     # `s11Confirm`'s winning path goes through a `dcFreshSymbol` decline
@@ -331,7 +329,7 @@ suite "RFC-0005 S11 (e) -- SymexFinding carries soundness, gaps, violations; the
     # not cached").
     check cold.gaps.len > 0
     check warm.gaps == cold.gaps
-    check not trusted(warm)
+    check trusted(warm)
 
   test "an unknown and an unsat verdict serve their stored soundness":
     let db = inMemoryDatabase()

@@ -386,9 +386,7 @@ suite "INT-32 (8): a loser's timeout does not delay the winner":
     checkpoint "wall " & $ms & " ms, bound " & $int32RaceBound & " ms"
     check r.status == sxSat
     check r.witness[0] == 3
-    # K9d-gN: the path reads `int32Fresh`'s entry value: ambient.
-    check r.soundness.replay == rsAmbient
-    check not r.trusted
+    check r.soundness.replay == rsConfirmed
     # The earlier candidates' actual run is the bound each; they run beside
     # each other and the winner, so it is not delayed past one bound and its
     # own run. One after another it took two bounds and its run.
@@ -402,8 +400,7 @@ suite "INT-32 (8): a loser's timeout does not delay the winner":
     let r = symexFind(int32SlowFirst, tLabel("int32_first"))
     check r.status == sxSat
     check r.witness[0] == 1
-    check r.soundness.replay == rsAmbient   # K9d-gN: reads `int32Fresh`'s entry value
-    check not r.trusted
+    check r.soundness.replay == rsConfirmed
 
   test "a hanging later candidate is killed once the winner is decided":
     if fileExists(int32LateMark): removeFile(int32LateMark)

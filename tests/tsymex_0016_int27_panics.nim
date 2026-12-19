@@ -127,10 +127,7 @@ suite "INT-27: replay runs under --panics:on":
     let r = symexFind(candidateOverflow, tRaisedExn("OverflowDefect"))
     checkpoint $r.status & " " & $r.soundness
     check r.status == sxRaised
-    # K9d-gN: the path reads `i27FreshGlobal`'s entry value, so the confirmation
-    # is ambient, not trusted.
-    check r.soundness.replay == rsAmbient
-    check not r.trusted()
+    check r.soundness.replay == rsConfirmed
     check scSpurious in r.soundness.pathTaint
     check r.soundness.witnessUnsafe
     check not hostRunnable(r.soundness)

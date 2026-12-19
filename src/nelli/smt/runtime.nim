@@ -17557,6 +17557,7 @@ proc readHeapSnapshot*(w: RawWitness): seq[HeapSnapshotEntry] = w.heapSnapshot
 proc witnessHasEntry*(w: RawWitness, name: string): bool =
   ## RFC-0016 PRC-15c. The witness holds a position `name` (a global's entry
   ## value the run read, `entryGlobalParamName`), nil or a cell.
+  if name in w.entryNames: return true   # K9d-gN5b: a by-value global
   for e in w.heapSnapshot:
     if e.name == name: return true
   ## Phase 15 R12. Public accessor for the heap-snapshot witness (RawWitness is

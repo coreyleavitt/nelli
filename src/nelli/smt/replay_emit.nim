@@ -78,6 +78,30 @@ proc paramsFidelity*(params: seq[IRParam]): WitnessFidelity =
     if hierChain(t).len >= 2 and not cellTypeNameable(t):
       result = max(result, wfLossy)
 
+proc entryValueCarriable*(ty: IRType): bool =
+  ## RFC-0016 K9d-gN5b. Whether the entry value of a module-level `var` of the
+  ## by-value type `ty` rides in the witness as a leaf position (not a heap
+  ## cell) and the replay can assign it back: the scalar leaves, a string, a
+  ## seq or array of such, a plain tuple or object of such. A type the reader
+  ## renders as a different carrier (a `distinct`, an enum, a `Rune`), a
+  ## table, set, bit set or variant, or one holding a `ref`/`ptr`, is not:
+  ## its global's entry value stays ambient (`rsAmbient`).
+  if ty == nil: return false
+  case ty.kind
+  of itBool, itInt, itFloat32, itFloat64, itString: true
+  of itSeq:
+    not isUnsupportedFieldPlaceholder(ty) and
+      ty.seqElemTy.kind in {itBool, itInt, itFloat32, itFloat64, itString}
+  of itArray:
+    ty.size > 0 and ty.elemTy.kind in {itBool, itInt, itFloat32, itFloat64, itString}
+  of itTuple:
+    if ty.isPlaceholder or ty.fields.len == 0 or rendersAsDefaultObject(ty):
+      return false
+    for f in ty.fields:
+      if not entryValueCarriable(f): return false
+    true
+  else: false
+
 proc entryGlobals*(fn: NimNode):
     seq[tuple[g: NimNode; p: IRParam; fixed: bool]] =
   ## RFC-0016 PRC-15c. The module-level `var`s of `ref`/`ptr` type `fn` can
@@ -88,6 +112,10 @@ proc entryGlobals*(fn: NimNode):
   ## an allocation (`letAllocGlobal`) is listed `fixed`: the binding cannot
   ## be assigned, so the replay writes the witness cell's FIELDS through the
   ## pointer it already holds.
+  ##
+  ## RFC-0016 K9d-gN5b: widened from `ref`/`ptr` to every module-level `var`
+  ## of a by-value type `entryValueCarriable` names; the replay assigns it
+  ## (converting when the reader's carrier differs and the conversion compiles).
   ##
   ## RFC-0016 K9d-gN5a. THE one predicate of which globals the witness
   ## carries: `entry_parse` marks the same names `IRGlobal.carried`, so the
@@ -100,7 +128,10 @@ proc entryGlobals*(fn: NimNode):
     if globalIRName(g) in seen: continue
     seen.add globalIRName(g)
     let ty = classifyType(g.getTypeInst).ty
-    if ty == nil or ty.kind notin {itRef, itPtr} or isPointerTy(ty): continue
+    if ty == nil or isPointerTy(ty): continue
+    # K9d-gN5b: a `ref`/`ptr` (a heap position) or a by-value type the
+    # witness renders as leaves and the replay assigns back.
+    if ty.kind notin {itRef, itPtr} and not entryValueCarriable(ty): continue
     let p = IRParam(name: entryGlobalParamName(globalIRName(g)), ty: ty)
     if paramsFidelity(@[p]) != wfFaithful: continue
     result.add (g: g, p: p, fixed: fixed)
@@ -203,6 +234,9 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
         setEntry.add quote do:
           when typeof(`childWitId`[`pos`][1]) is typeof(`g`):
             if `childWitId`[`pos`][0]: `g` = `childWitId`[`pos`][1]
+          elif compiles(typeof(`g`)(`childWitId`[`pos`][1])):
+            # RFC-0016 K9d-gN5b: a by-value global rendered as its carrier.
+            if `childWitId`[`pos`][0]: `g` = typeof(`g`)(`childWitId`[`pos`][1])
     let disarmPanic = bindSym"disarmReplayPanic"
     result = quote do:
       var `escId`: ref Exception = nil

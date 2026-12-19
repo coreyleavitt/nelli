@@ -35,6 +35,10 @@ proc hasKind(errs: seq[SymexErrorInfo]; k: SymexErrorKind): bool =
     if e.kind == k: return true
   false
 
+template note(r: untyped) =
+  checkpoint $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status in {sxSat, sxRaised}: $r.witness else: "-")
+
 template verdict(sut: untyped; label: string): SymexResult =
   let r = pinFind(sut, tLabel(label))
   checkpoint $r.status & " " & show(r.errors) & " witness=" &
@@ -190,7 +194,9 @@ suite "S8bb (1): an expression's raises drain in evaluation order":
     check verdict(findThenParse, "bb_find_then_parse").status == sxUnsat
 
   test "a raise before a rejected pattern still runs":
-    check verdict(parseThenRegex, "bb_parse_then_regex").status == sxSat
+    let r_bb_parse_then_regex = pinFind(parseThenRegex, tLabel("bb_parse_then_regex"))
+    note(r_bb_parse_then_regex)
+    check r_bb_parse_then_regex.status == sxSat
 
   test "a ValueError after a division excludes the division's raise":
     check verdict(divThenParse, "bb_div_then_parse").status == sxUnsat
@@ -208,4 +214,6 @@ suite "S8bb (1): an expression's raises drain in evaluation order":
     check verdict(guardIndexThenDiv, "bb_guard_index_then_div").status == sxUnsat
 
   test "an index raise before a rejected pattern is reachable":
-    check verdict(indexThenRegex, "bb_index_then_regex").status == sxSat
+    let r_bb_index_then_regex = pinFind(indexThenRegex, tLabel("bb_index_then_regex"))
+    note(r_bb_index_then_regex)
+    check r_bb_index_then_regex.status == sxSat

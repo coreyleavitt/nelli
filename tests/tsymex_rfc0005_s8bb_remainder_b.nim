@@ -30,6 +30,10 @@ proc show(errs: seq[SymexErrorInfo]): string =
   for e in errs: parts.add $e.kind & "/" & $e.severity & ": " & e.msg
   "[" & parts.join(", ") & "]"
 
+template note(r: untyped) =
+  checkpoint $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status in {sxSat, sxRaised}: $r.witness else: "-")
+
 template verdict(sut: untyped; label: string): SymexResult =
   let r = pinFind(sut, tLabel(label))
   checkpoint $r.status & " " & show(r.errors) & " witness=" &
@@ -93,19 +97,29 @@ proc fbGuardTargetMiss(s: string) =
 suite "S8bb (4): findBounds binds a compound operand once":
 
   test "a compound receiver":
-    check verdict(fbRecvHit, "bb_fb_recv_hit").status == sxSat
+    let r_bb_fb_recv_hit = pinFind(fbRecvHit, tLabel("bb_fb_recv_hit"))
+    note(r_bb_fb_recv_hit)
+    check r_bb_fb_recv_hit.status == sxSat
     check verdict(fbRecvMiss, "bb_fb_recv_miss").status == sxUnsat
 
   test "a compound start":
-    check verdict(fbStartHit, "bb_fb_start_hit").status == sxSat
+    let r_bb_fb_start_hit = pinFind(fbStartHit, tLabel("bb_fb_start_hit"))
+    note(r_bb_fb_start_hit)
+    check r_bb_fb_start_hit.status == sxSat
     check verdict(fbStartMiss, "bb_fb_start_miss").status == sxUnsat
 
   test "a raising receiver forks its raise once":
-    check verdict(fbRecvRaisesOnce, "bb_fb_slice_hit").status == sxSat
-    check verdict(fbRecvRaisesOnce, "bb_fb_slice_raise").status == sxSat
+    let r_bb_fb_slice_hit = pinFind(fbRecvRaisesOnce, tLabel("bb_fb_slice_hit"))
+    note(r_bb_fb_slice_hit)
+    check r_bb_fb_slice_hit.status == sxSat
+    let r_bb_fb_slice_raise = pinFind(fbRecvRaisesOnce, tLabel("bb_fb_slice_raise"))
+    note(r_bb_fb_slice_raise)
+    check r_bb_fb_slice_raise.status == sxSat
 
   test "in a while guard":
-    check verdict(fbGuardTarget, "bb_fb_guard_one").status == sxSat
+    let r_bb_fb_guard_one = pinFind(fbGuardTarget, tLabel("bb_fb_guard_one"))
+    note(r_bb_fb_guard_one)
+    check r_bb_fb_guard_one.status == sxSat
     check verdict(fbGuardTargetMiss, "bb_fb_guard_three").status == sxUnsat
 
 # ---- item 3: PCRE's leftmost-first priority -----------------------------------
@@ -171,12 +185,15 @@ suite "S8bb (3): PCRE's match choice, not the longest match":
   test "matchLen takes the first alternative that matches":
     check verdict(mlAltGround, "bb_ml_alt_ground").status == sxUnsat
     check verdict(mlAltSym, "bb_ml_alt_sym").status == sxUnsat
-    let r = verdict(mlAltSecond, "bb_ml_alt_second")
+    let r = pinFind(mlAltSecond, tLabel("bb_ml_alt_second"))
+    note(r)
     check r.status == sxSat
     if r.status == sxSat: check r.witness[0].matchLen(re"b|ab") == 2
 
   test "matchLen backtracks a greedy run":
-    check verdict(mlStarBack, "bb_ml_star_back").status == sxSat
+    let r_bb_ml_star_back = pinFind(mlStarBack, tLabel("bb_ml_star_back"))
+    note(r_bb_ml_star_back)
+    check r_bb_ml_star_back.status == sxSat
     check verdict(mlGroupPlus, "bb_ml_group_plus").status == sxUnsat
 
   test "an empty loop iteration and an anchor away from the edges":
@@ -185,14 +202,17 @@ suite "S8bb (3): PCRE's match choice, not the longest match":
 
   test "endsWith reads the match PCRE picks at each position":
     check verdict(ewAltGround, "bb_ew_alt_ground").status == sxUnsat
-    let r = verdict(ewAltSym, "bb_ew_alt_sym")
+    let r = pinFind(ewAltSym, tLabel("bb_ew_alt_sym"))
+    note(r)
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0] == "aa"
 
   test "findBounds' last is the chosen match's":
     check verdict(fbAltLast, "bb_fb_alt_last").status == sxUnsat
-    check verdict(fbAltHit, "bb_fb_alt_hit").status == sxSat
+    let r_bb_fb_alt_hit = pinFind(fbAltHit, tLabel("bb_fb_alt_hit"))
+    note(r_bb_fb_alt_hit)
+    check r_bb_fb_alt_hit.status == sxSat
 
 proc containsAnchorMid(s: string) =
   # `a(^|b)` in "ba": `a` at 1, then `^` fails and there is no `b`.
@@ -214,6 +234,7 @@ suite "S8bb (3): an occurrence search with an anchor away from the edges":
   test "contains / find / findBounds follow the search automaton":
     check verdict(containsAnchorMid, "bb_contains_anchor_mid").status == sxUnsat
     check verdict(findAnchorMid, "bb_find_anchor_mid").status == sxUnsat
-    let r = verdict(findBoundsAnchorMid, "bb_fb_anchor_mid")
+    let r = pinFind(findBoundsAnchorMid, tLabel("bb_fb_anchor_mid"))
+    note(r)
     check r.status == sxSat
     if r.status == sxSat: check r.witness[0][0 .. 1] == "ab"

@@ -51,7 +51,13 @@ import nelli/smt/runtime
 import nelli/smt/exits
 import ./s8cu_helpers
 
-var gN: int          # never written: 0 natively, `feGlobalHavoc` to the walk
+# Never written: 0 natively, `feGlobalHavoc` to the walk. A `distinct` global's
+# entry value is not one the witness carries (RFC-0016 K9d-gN5b), so it stays
+# ambient and the rows below keep exercising the taint; a plain `int` global
+# is carried and its read is trusted.
+type AmbientInt = distinct int
+var gAmb: AmbientInt
+template gN(): int = int(gAmb)
 
 # The finding's trigger: `gN` is lowered (its decline queued) before the
 # closure call's body is walked; the body leaves through `return`.

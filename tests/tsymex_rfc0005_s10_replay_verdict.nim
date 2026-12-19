@@ -68,9 +68,19 @@ proc tick() {.symexTransparent.} =
 # RFC-0005 S8cb: this was `a < a`, a fresh symbol until the walker modelled the
 # order on bool. A module-level `var` no one writes is a fresh symbol at its
 # read (`feGlobalHavoc`, `dcFreshSymbol`), and really holds false.
+#
+# RFC-0016 K9d-gN7: a plain `bool` global's entry value is carried by the
+# witness (the replay would set it true for the refute rows). `setFresh` is an
+# opaque write, so the read is the havoc of a call the replay reproduces (the
+# global is false there): a fresh symbol that is not ambient.
 var freshGlobal = false
 
-proc freshFalse(a: bool): bool {.inline.} = freshGlobal and (a or not a)
+proc setFresh() {.symexOpaque.} =
+  freshGlobal = false
+
+proc freshFalse(a: bool): bool {.inline.} =
+  setFresh()
+  freshGlobal and (a or not a)
 
 # =============================================================================
 # SUTs. `freshFalse(a)` is a FRESH symbol to the walker: every path past it

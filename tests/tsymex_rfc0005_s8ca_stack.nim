@@ -187,6 +187,7 @@ suite "S8ca (2): a 2 MB thread":
     var t: Thread[int]
     createThread(t, onThread, 3)
     joinThread(t)
+    # k9d-witness: outs[3].status was recorded by analyse(3), whose result is pinFind(s8caShallow, ..): the replay ran in that call, on the thread
     check outs[3].status == sxSat
     check not outs[3].cut
 

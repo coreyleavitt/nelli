@@ -42,7 +42,7 @@
 ##       `s.endsWith(re"b+") and not s.contains(re"b")` with the negated
 ##       membership inside a disjunction was `sxUnknown` on Z3 4.13.4.
 ##       Pinned against native Nim.
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils, re, options]
 import nelli/symex
 import nelli/smt/canonicalize
@@ -81,19 +81,26 @@ proc recorded(): seq[string] =
 proc names(steps: seq[string]): seq[string] =
   for x in steps: result.add x.split('/')[0]
 
-template walk(sut: untyped; lbl: string; settings: SymexSettings):
-    tuple[status: SymexStatusKind, steps: seq[string], units: int,
-          errs: seq[SymexErrorInfo]] =
+template walkBegin() =
   symexStepStats = @[]
   symexQueryStats = @[]
-  let r = symexFind(sut, tLabel(lbl), settings)
+
+template walkEnd(r: untyped): untyped =
+  ## The steps and units the walk that produced `r` spent.
   var u = 0
   for q in symexQueryStats: u += q.rlimitDelta
   let st = recorded()
   checkpoint $r.status & " units=" & $u & ": " & st.join(" ")
   symexStepStats = @[]
   symexQueryStats = @[]
-  (r.status, st, u, r.errors)
+  (status: r.status, steps: st, units: u, errs: r.errors)
+
+template walk(sut: untyped; lbl: string; settings: SymexSettings):
+    tuple[status: SymexStatusKind, steps: seq[string], units: int,
+          errs: seq[SymexErrorInfo]] =
+  walkBegin()
+  let r = symexFind(sut, tLabel(lbl), settings)
+  walkEnd(r)
 
 let z351 = z3FullVersion().startsWith("5.")
 
@@ -217,8 +224,10 @@ suite "S8by (1): a concolic scratch solve is the same in any context":
 suite "S8by (2): no (1b) or (1c) after a facts-first SAT":
 
   test "lastNl: the facts-first SAT, step 1, step 3; no 1b or 1c":
-    let w = walk(lastNl, "s8by_lastnl", smallCap)
-    check w.status == sxSat
+    walkBegin()
+    let r = pinFind(lastNl, tLabel("s8by_lastnl"), smallCap)
+    let w = walkEnd(r)
+    check r.status == sxSat
     let n = names(w.steps)
     check "factsFirst" in n
     check "1b" notin n
@@ -270,8 +279,10 @@ suite "S8by (3), RFC-0016 S8ci: a query's terms in Z3's own translation order":
     ## to first), 498,867 and 676,321 sorted by the walk context's ids.
     ## The pinned 4.13.4 count is the one measured on the z3-4.13.4 dev
     ## image (786,490; the earlier 786,466 was a stale reading).
-    let w = walk(lastNl, "s8by_lastnl", smallCap)
-    check w.status == sxSat
+    walkBegin()
+    let r = pinFind(lastNl, tLabel("s8by_lastnl"), smallCap)
+    let w = walkEnd(r)
+    check r.status == sxSat
     ## RFC-0016 HANG-1: the same walk with its sequence searches (the step 3
     ## model search, 154,580 Z3 units) charged `seqSearchUnitWeight` (16)
     ## times: 3,062,336 units on Z3 5.1 (was 498,821; the verdict is the same).
@@ -333,17 +344,23 @@ proc words(n: int): seq[string] =
     result.add next
     last = next
 
+template verdictBegin() =
+  symexQueryStats = @[]
+
+template verdictEnd(r: untyped): untyped =
+  var u = 0
+  for q in symexQueryStats: u += q.rlimitDelta
+  checkpoint $r.status & " units=" & $u & "\n" & symexQueryStatsSummary()
+  for e in r.errors: checkpoint $e.kind & ": " & e.msg
+  symexQueryStats = @[]
+  (status: r.status, units: u, r: r)
+
 template verdict4(sut: untyped; lbl: string): untyped =
   ## `sut`'s walk to `lbl`, with the units its queries spent.
   block:
-    symexQueryStats = @[]
+    verdictBegin()
     let r = symexFind(sut, tLabel(lbl))
-    var u = 0
-    for q in symexQueryStats: u += q.rlimitDelta
-    checkpoint $r.status & " units=" & $u & "\n" & symexQueryStatsSummary()
-    for e in r.errors: checkpoint $e.kind & ": " & e.msg
-    symexQueryStats = @[]
-    (status: r.status, units: u, r: r)
+    verdictEnd(r)
 
 suite "S8by (4): a membership under a disjunction or an ite is merged":
 
@@ -363,9 +380,11 @@ suite "S8by (4): a membership under a disjunction or an ite is merged":
     check v.units <= 20_000
 
   test "the same disjunction, SAT: the witness reaches the label natively":
-    let v = verdict4(orSat, "s8by_or_sat")
-    check v.status == sxSat
-    if v.status == sxSat:
+    verdictBegin()
+    let r = pinFind(orSat, tLabel("s8by_or_sat"))
+    let v = verdictEnd(r)
+    check r.status == sxSat
+    if r.status == sxSat:
       check reproduces(orSat(v.r.witness[0], v.r.witness[1]), "s8by_or_sat")
 
   test "not flags[i], an ite over a membership: UNSAT":
@@ -379,9 +398,11 @@ suite "S8by (4): a membership under a disjunction or an ite is merged":
     check v.units <= 20_000
 
   test "the same ite, SAT: the witness reaches the label natively":
-    let v = verdict4(iteSat, "s8by_ite_sat")
-    check v.status == sxSat
-    if v.status == sxSat:
+    verdictBegin()
+    let r = pinFind(iteSat, tLabel("s8by_ite_sat"))
+    let v = verdictEnd(r)
+    check r.status == sxSat
+    if r.status == sxSat:
       check reproduces(iteSat(v.r.witness[0], v.r.witness[1]), "s8by_ite_sat")
 
 suite "S8by: walker version floor":

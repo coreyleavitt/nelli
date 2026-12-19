@@ -13,6 +13,7 @@
 import std/[unittest, strutils, sets]
 import nelli/symex
 import nelli/smt/canonicalize
+from ./s8cu_helpers import pinFind
 import nelli/engine/markers
 
 proc show(errs: seq[SymexErrorInfo]): string =
@@ -29,7 +30,7 @@ template candidate(fn: typed, lbl: string) =
   ## Reachable for some entry value: never `sxUnsat`, never a fault. The hit
   ## needs an entry value the replay does not set, so `feGlobalHavoc`.
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & " " & show(r.errors)
     check r.status in {sxSat, sxUnknown, sxRaised}
     check r.errors.hasKind(feGlobalHavoc)
@@ -45,7 +46,7 @@ template dead(fn: typed, lbl: string) =
 template exact(fn: typed, lbl: string) =
   ## Reached with nothing unwritten observed.
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(feGlobalHavoc)
@@ -141,7 +142,7 @@ suite "S8cd item 2: a ptr of unknown origin over a global's entry cell":
     dead(aliasMustHold, "p_dead")
 
   test "the entry cell after a same-length write is a valid target":
-    let r = symexFind(entryAfterElemWrite, tLabel("p_ini"))
+    let r = pinFind(entryAfterElemWrite, tLabel("p_ini"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status in {sxSat, sxUnknown, sxRaised}
     check not r.errors.hasKind(feUnsupportedOp)
@@ -253,7 +254,7 @@ suite "S8cd item 5: a receiver is not observed whole":
 
   test "seq length and the popped element are read, once each":
     candidate(idxWrite, "r_idx")
-    let r = symexFind(popReadsLen, tLabel("r_pop"))
+    let r = pinFind(popReadsLen, tLabel("r_pop"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status in {sxSat, sxUnknown, sxRaised}
     check r.errors.hasKind(feGlobalHavoc)

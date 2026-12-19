@@ -19,7 +19,7 @@
 ## `tsymex_rfc0005_s8cn_lent_e`, `tsymex_rfc0005_s8cn_lent_f`. Split so that
 ## each part compiles and runs in under 60 s on the Windows legs (the whole
 ## file took 95 s).
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils, tables]
 import nelli/symex
 import nelli/smt/canonicalize
@@ -167,7 +167,8 @@ suite "S8cn: seq `items` with a write in the body":
     # actual a callee stores through, or a pointer to a local, is read through
     # the variable. Each verdict is the compiled run's (`nativeSees` above).
     template decided(fn: typed; live, dead: static string) =
-      check symexFind(fn, tLabel(live)).status == sxSat
+      let lv = pinFind(fn, tLabel(live))
+      check lv.status == sxSat
       check symexFind(fn, tLabel(dead)).status == sxUnsat
     decided(iDirect, "id_new", "id_old")
     decided(iVarCallee, "iv_new", "iv_old")
@@ -191,7 +192,7 @@ suite "S8cn: seq `items` with a write in the body":
     # the call declined. Native (c and cpp, orc), every n: `tb_new`.
     nativeSees(iTwoInBody, "tb_new", "tb_old")
     block:
-      let r = symexFind(iTwoInBody, tLabel("tb_new"))
+      let r = pinFind(iTwoInBody, tLabel("tb_new"))
       checkpoint "tb_new " & $r.status & "\n" & show(r.errors)
       check r.status == sxSat
     block:

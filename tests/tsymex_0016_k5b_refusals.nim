@@ -201,7 +201,7 @@ suite "K5b: the hazards that stay (never cells)":
   test "AUD-09: no initialiser value makes the carried entry value two things":
     let r = symexFind(sLitGlobalUnsat, tLabel("hit"), pinSettingsConst)
     pinNever(cell"semantics/globalLiteralEntry",
-             gLit == 5 and r.status != sxSat,
+             gLit == 5 and r.status == sxUnsat and r.trusted,
              "native entry value " & $gLit & "; walker verdict " & $r.status)
 
   test "W-52: sizeof is the host's":

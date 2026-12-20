@@ -54,31 +54,6 @@ proc arrAmb(k: int) =
 proc tupAmb(k: int) =
   if k == 3 and glTup[0] == 1: symexTarget("l_tup")
 
-template trustedSat(r: untyped) =
-  checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
-  check r.status == sxSat
-  check r.soundness.replay == rsConfirmed
-  check r.trusted
-  check scAmbient notin r.soundness.pathTaint
-
-template knownSat(r: untyped) =
-  checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
-  check r.status == sxSat
-  check r.soundness.replay != rsAmbient
-  check r.trusted
-
-template trustedUnsat(r: untyped) =
-  checkpoint $r.status & " " & show(r.errors)
-  check r.status == sxUnsat
-  check r.trusted
-
-template ambientSatT(r: untyped) =
-  checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
-  check r.status == sxSat
-  check r.soundness.replay == rsAmbient
-  check not r.trusted
-  check r.errors.hasKind(feGlobalHavoc)
-
 proc hasKind(errs: seq[SymexErrorInfo]; k: SymexErrorKind): bool =
   for e in errs:
     if e.kind == k: return true
@@ -86,21 +61,71 @@ proc hasKind(errs: seq[SymexErrorInfo]; k: SymexErrorKind): bool =
 
 suite "K9d-gN10: a module-level let seq's entry value is carried":
   test "a let seq of int":
-    trustedSat pinFind(seqHit, tLabel("l_seq"))
-    trustedUnsat pinFind(seqNever, tLabel("l_seq_n"))
+    block:
+      let r = pinFind(seqHit, tLabel("l_seq"))
+      checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+      check r.status == sxSat
+      check r.soundness.replay == rsConfirmed
+      check r.trusted
+      check scAmbient notin r.soundness.pathTaint
+    block:
+      let r = pinFind(seqNever, tLabel("l_seq_n"))
+      checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+      check r.status == sxUnsat
+      check r.trusted
   test "a let seq of string":
-    trustedSat pinFind(strSeqHit, tLabel("l_sseq"))
-    trustedUnsat pinFind(strSeqNever, tLabel("l_sseq_n"))
+    block:
+      let r = pinFind(strSeqHit, tLabel("l_sseq"))
+      checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+      check r.status == sxSat
+      check r.soundness.replay == rsConfirmed
+      check r.trusted
+      check scAmbient notin r.soundness.pathTaint
+    block:
+      let r = pinFind(strSeqNever, tLabel("l_sseq_n"))
+      checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+      check r.status == sxUnsat
+      check r.trusted
 
 suite "K9d-gN10: other let globals":
   test "a let int and a let string literal are known values, exact":
-    knownSat pinFind(intHit, tLabel("l_int"))
-    trustedUnsat pinFind(intNever, tLabel("l_int_n"))
-    knownSat pinFind(strHit, tLabel("l_str"))
-    trustedUnsat pinFind(strNever, tLabel("l_str_n"))
+    block:
+      let r = pinFind(intHit, tLabel("l_int"))
+      checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+      check r.status == sxSat
+      check r.soundness.replay != rsAmbient
+      check r.trusted
+    block:
+      let r = pinFind(intNever, tLabel("l_int_n"))
+      checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+      check r.status == sxUnsat
+      check r.trusted
+    block:
+      let r = pinFind(strHit, tLabel("l_str"))
+      checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+      check r.status == sxSat
+      check r.soundness.replay != rsAmbient
+      check r.trusted
+    block:
+      let r = pinFind(strNever, tLabel("l_str_n"))
+      checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+      check r.status == sxUnsat
+      check r.trusted
   test "a let array and a let tuple (read-only data) stay ambient":
-    ambientSatT pinFind(arrAmb, tLabel("l_arr"))
-    ambientSatT pinFind(tupAmb, tLabel("l_tup"))
+    block:
+      let r = pinFind(arrAmb, tLabel("l_arr"))
+      checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+      check r.status == sxSat
+      check r.soundness.replay == rsAmbient
+      check not r.trusted
+      check r.errors.hasKind(feGlobalHavoc)
+    block:
+      let r = pinFind(tupAmb, tLabel("l_tup"))
+      checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+      check r.status == sxSat
+      check r.soundness.replay == rsAmbient
+      check not r.trusted
+      check r.errors.hasKind(feGlobalHavoc)
 
 suite "K9d-gN10":
   test "walker floor":

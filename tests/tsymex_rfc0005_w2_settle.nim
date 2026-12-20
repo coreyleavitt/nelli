@@ -422,8 +422,8 @@ suite "W2 / WA-9: a lossy winner is trusted only once replay confirms it":
     check r.status == sxUnknown           # a candidate, with replay off
     check r.errors.named(feGlobalHavoc)
     let r2 = symexFind(labelThenQuitToo, tLabel("t"))
-    # k9d-witness: the SUT quit()s at the label, so pinFind refuses it; its
-    # one witness `k == 123457` runs natively in a child (`hostRun("nativeToo")`).
+    # Its one witness `k == 123457` runs natively in a child below.
+    # k9d-witness: the SUT quit()s at the label, so pinFind refuses it; hostRun("nativeToo") runs the witness natively
     check r2.status == sxSat
     check r2.witness[0] == 123457
     let nToo = hostRun("nativeToo")

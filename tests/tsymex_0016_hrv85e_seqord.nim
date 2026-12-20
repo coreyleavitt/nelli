@@ -433,3 +433,5 @@ suite "RFC-0016 HRV-85e: an indexed Table store through a field":
 suite "RFC-0016 HRV-85e: the walker version":
   test "a version floor":
     check parseInt(symexWalkerVersion) >= 688
+  test "the witness free-order floor (HRV-85e-b)":
+    check parseInt(symexWalkerVersion) >= 987

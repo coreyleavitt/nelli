@@ -2367,6 +2367,11 @@ proc walkTabKeysArm(stmt: IRStmt, paths: seq[Path],
     if lit != Z3_L_FALSE:
       survivors.add forkPath(p, p.pc & facts & @[atMostOne], env2)
     if lit != Z3_L_TRUE:
+      # RFC-0016 HRV-85e-b. The order the model chooses is the witness's
+      # insertion order (`extractTableEntries`), so a parameter
+      # `OrderedTable` replays the iteration the walk took.
+      containerCard.tabFreeOrders.add (present: tsv.tabPresentRaw,
+        size: tsv.tabSize, pos: posArr.get)
       let d = w.degrade(feTableIterOrder,
         locPrefix & "iteration over a Table with two or more entries: " &
         "Nim visits the keys in hash order, the model in any order -- a " &
@@ -18605,16 +18610,24 @@ proc readTableAs*[K, V](w: RawWitness, name: string): Table[K, V] =
 
 proc readOrderedTableAs*[K, V](w: RawWitness, name: string): OrderedTable[K, V] =
   ## RFC-0016 PRC-42d. A witness `OrderedTable[K, V]`: the entries of the
-  ## `Table` witness (insertion order is not modelled, so any order stands).
+  ## `Table` witness. RFC-0016 HRV-85e-b: inserted in the rendered key order
+  ## (`w.tabKeys`), which is the order the model iterated a parameter in
+  ## under the free order (`extractTableEntries`), so the native replay
+  ## iterates as the walk did; any order stands otherwise.
+  privateAccess(RawWitness)  # instantiated in callers' modules (see walk_types)
   result = initOrderedTable[K, V]()
-  for k, v in pairs(readTableAs[K, V](w, name)): result[k] = v
+  let tb = readTableAs[K, V](w, name)
+  if not w.tabKeys.hasKey(name): return
+  for k in w.tabKeys[name]:
+    let kk = witnessTabKey[K](k)
+    if tb.hasKey(kk) and not result.hasKey(kk): result[kk] = tb[kk]
 
 proc readOrderedSetAs*[K](w: RawWitness, name: string): OrderedSet[K] =
   ## RFC-0016 114ac''. A witness `OrderedSet[K]`: the keys of the ordered
-  ## map of its elements to `true` (`tOrderedSet`), any order, as
-  ## `readOrderedTableAs`.
+  ## map of its elements to `true` (`tOrderedSet`), in the rendered key
+  ## order, as `readOrderedTableAs`.
   result = initOrderedSet[K]()
-  for k in keys(readTableAs[K, bool](w, name)): result.incl k
+  for k in keys(readOrderedTableAs[K, bool](w, name)): result.incl k
 
 proc readCountTableAs*[K](w: RawWitness, name: string): CountTable[K] =
   ## RFC-0016 PRC-42e. A witness `CountTable[K]`: the entries of the `Table`

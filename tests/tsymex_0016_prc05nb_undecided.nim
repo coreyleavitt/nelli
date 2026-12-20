@@ -173,9 +173,22 @@ proc condLen(s: seq[int]) =
 
 type Bag = object
   n: int
+# The side effect is a plain store, not `inc`: a module-level int global is a
+# carried witness input (K9d-gN), so an `inc` on it overflows at the entry
+# value `high(int)` and the walker's trusted `sxRaised` is right
+# (`condUserLenInc`, `condCallInc` below pin that). A store cannot raise, so
+# the routine still has a side effect the walker must respect and the
+# condition stays undecided.
 var lenCalls = 0
 proc len(b: Bag): int =
-  inc lenCalls
+  lenCalls = b.n
+  b.n
+
+type BagInc = object
+  n: int
+var lenIncCalls = 0
+proc len(b: BagInc): int =
+  inc lenIncCalls
   b.n
 
 # The program's own `len`: a routine call like any other, no split.
@@ -195,8 +208,13 @@ proc condUserLen(b: Bag) =
 
 var bumps = 0
 proc bump(): int =
-  inc bumps
+  bumps = 1
   bumps
+
+var bumpsInc = 0
+proc bumpInc(): int =
+  inc bumpsInc
+  bumpsInc
 
 # A condition calling a routine with a side effect: no split.
 proc condCall(n: int) =
@@ -211,6 +229,28 @@ proc condCall(n: int) =
       t[7] = 4
     if v == 3: symexTarget("five")
     if v == 4: symexTarget("seven")
+    break
+
+proc condUserLenInc(b: BagInc) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    if b.len > 0:
+      t.del(5)
+      t[5] = 3
+    if v == 3: symexTarget("five")
+    break
+
+proc condCallInc(n: int) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    if bumpInc() > n:
+      t.del(5)
+      t[5] = 3
+    if v == 3: symexTarget("five")
     break
 
 suite "tsymex_0016_prc05nb_undecided":
@@ -293,6 +333,38 @@ suite "tsymex_0016_prc05nb_undecided":
     check seven.status == sxUnsat
     check seven.errors.allIt(it.kind != feTableIterOrder)
     pinDecline(condUserLen, declKey, feTableIterOrder, tLabel("seven"))
+
+  test "the `inc` forms of the routine calls overflow at the carried entry value":
+    # k9d-witness: a raise, not a SAT; the carried entry value is read back
+    # through entryApply and the global is checked restored.
+    block:
+      let r = symexFind(condCallInc, tLabel("five"), pinSettingsConst)
+      var entry = -1
+      if r.entryApply.apply != nil:
+        r.entryApply.apply()
+        entry = bumpsInc
+        r.entryApply.restore()
+      check r.status == sxRaised
+      check r.trusted
+      check r.soundness.replay == rsConfirmed
+      if r.status == sxRaised:
+        check r.raisedTypeId.endsWith("OverflowDefect")
+      check entry == high(int)
+      check bumpsInc == 0
+    block:
+      let r = symexFind(condUserLenInc, tLabel("five"), pinSettingsConst)
+      var entry = -1
+      if r.entryApply.apply != nil:
+        r.entryApply.apply()
+        entry = lenIncCalls
+        r.entryApply.restore()
+      check r.status == sxRaised
+      check r.trusted
+      check r.soundness.replay == rsConfirmed
+      if r.status == sxRaised:
+        check r.raisedTypeId.endsWith("OverflowDefect")
+      check entry == high(int)
+      check lenIncCalls == 0
 
   # "two undecided ifs are within the cap, three past it" is
   # `tsymex_0016_prc05nb_undecided_cap` (INT-124): about 200 s of the walk.

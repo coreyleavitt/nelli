@@ -51,8 +51,21 @@ proc sb_addr_lit(k: int) = (var ss = @[Box(name: "abc")]; fP(addr ss[0].name[0])
 proc st_lit(k: int) = (var ss = @[("abc", 1)]; fW(ss[0][0][0]); hitZ())
 proc r_addr_lit(k: int) = (let r = Rf(s: "abc"); fP(addr r.s[0]); hitZ())
 proc r_lit(k: int) = (let r = Rf(s: "abc"); fW(r.s[0]); hitZ())
+# `gs` is a carried witness input (K9d-gN): its entry value is free, so the
+# unguarded shapes index the empty string the witness chooses and raise
+# `IndexDefect` before any write (a trusted, replay-confirmed raise, pinned
+# below with its native run). The guarded shapes write only into a non-empty
+# `gs`, whose buffer the walk does not know it owns: they decline by name.
 proc g_lit(k: int) = (fW(gs[0]); hitZ())
 proc g_addr_lit(k: int) = (fP(addr gs[0]); hitZ())
+proc g_lit_ne(k: int) =
+  if gs.len == 0: return
+  fW(gs[0])
+  hitZ()
+proc g_addr_lit_ne(k: int) =
+  if gs.len == 0: return
+  fP(addr gs[0])
+  hitZ()
 
 # a callee that only reads the var char: native fine, exact
 proc fR(c: var char; k: int) = (if c == 'a' and k == 3: symexTarget("hit"))
@@ -99,6 +112,10 @@ crashForms:
   of "r_lit": r_lit(3)
   of "ro_then_w": ro_then_w(3)
   of "c3": c3(3)
+  of "g_lit_ne": g_lit_ne(3)
+  of "g_addr_lit_ne": g_addr_lit_ne(3)
+  of "g_lit_entry": (gs = ""; g_lit(3))
+  of "g_addr_lit_entry": (gs = ""; g_addr_lit(3))
   else: discard
 
 template crashes(f: untyped) =
@@ -109,6 +126,7 @@ template crashes(f: untyped) =
 suite "SND-STRLIT-B":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 556
+    check parseInt(symexWalkerVersion) >= 979   # K9d-gN5b: `gs` is carried
   test "a var char into a literal-backed string of any carrier is the native crash, a global's declines":
     crashes(a_lit)
     crashes(a_lit_ix)
@@ -118,7 +136,7 @@ suite "SND-STRLIT-B":
     crashes(sb_lit)
     crashes(st_lit)
     crashes(r_lit)
-    pinDecline(g_lit, strCell, feUnsupportedOp, needle = why)
+    pinDecline(g_lit_ne, strCell, feUnsupportedOp, needle = why)
   test "an addr of a character of a literal-backed string declines":
     pinDecline(a_addr_lit, strCell, feUnsupportedOp, needle = why)
     pinDecline(t_addr_lit, strCell, feUnsupportedOp, needle = why)
@@ -127,7 +145,38 @@ suite "SND-STRLIT-B":
     pinDecline(s_addr_lit2, strCell, feUnsupportedOp, needle = why)
     pinDecline(sb_addr_lit, strCell, feUnsupportedOp, needle = why)
     pinDecline(r_addr_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(g_addr_lit, strCell, feUnsupportedOp, needle = why)
+    pinDecline(g_addr_lit_ne, strCell, feUnsupportedOp, needle = why)
+  test "a carried global's empty entry value is a trusted, replay-confirmed IndexDefect":
+    # k9d-witness: a raise, not a SAT; the carried entry value is read back
+    # through entryApply and the global is checked restored.
+    block:
+      let r = symexFind(g_lit, tLabel("hit"), pinSettingsConst)
+      var entry = "unset"
+      if r.entryApply.apply != nil:
+        r.entryApply.apply()
+        entry = gs
+        r.entryApply.restore()
+      check r.status == sxRaised
+      check r.trusted
+      check r.soundness.replay == rsConfirmed
+      if r.status == sxRaised:
+        check r.raisedTypeId.endsWith("IndexDefect")
+      check entry == ""
+      check gs == "abc"
+    block:
+      let r = symexFind(g_addr_lit, tLabel("hit"), pinSettingsConst)
+      var entry = "unset"
+      if r.entryApply.apply != nil:
+        r.entryApply.apply()
+        entry = gs
+        r.entryApply.restore()
+      check r.status == sxRaised
+      check r.trusted
+      check r.soundness.replay == rsConfirmed
+      if r.status == sxRaised:
+        check r.raisedTypeId.endsWith("IndexDefect")
+      check entry == ""
+      check gs == "abc"
   test "a callee that only reads the var char is exact; one that writes last is the native crash, one that may write declines":
     check pinFind(ro1, tLabel("hit")).status == sxSat
     check pinFind(ro1d, tLabel("hit")).status == sxUnsat
@@ -152,8 +201,15 @@ suite "SND-STRLIT-B":
 
 suite "strlit_view_b: native crash":
   test "each literal write dies natively with SIGSEGV":
-    for f in ["a_lit", "a_lit_ix", "a_lit_other", "a_copy_lit", "t_lit", "sb_lit", "st_lit", "r_lit", "ro_then_w", "c3"]:
+    for f in ["a_lit", "a_lit_ix", "a_lit_other", "a_copy_lit", "t_lit", "sb_lit", "st_lit", "r_lit", "ro_then_w", "c3", "g_lit_ne", "g_addr_lit_ne"]:
       let c = runCrashForm(f)
       checkpoint f & ": rc=" & $c.rc & "\n" & c.output
       check not c.timedOut
       check nativeCrashIs(c.rc, c.output, ceSegv)
+  test "a carried global at its empty entry value dies natively with IndexDefect":
+    for f in ["g_lit_entry", "g_addr_lit_entry"]:
+      let c = runCrashForm(f)
+      checkpoint f & ": rc=" & $c.rc & "\n" & c.output
+      check not c.timedOut
+      check nativeCrashIs(c.rc, c.output, ceDefect)
+      check "IndexDefect" in c.output

@@ -42630,13 +42630,26 @@ proc parseStmtInner(n: NimNode,
           # arguments).
           let readLate = pureLvalueTarget(recv1) == nil and
                          fieldSeqElemTarget(recv1, n) == nil
-          if not readLate:
-            preamble.add mkLet(oldTmp, eltTy, parseExpr(recv1, preamble, ctx))
           let op = mutationOp(calleeName, eltTy.kind, n)
+          template readOld(): IRExpr =
+            # RFC-0016 HRV-85g (987): a table store (`iekTableSet`) observes
+            # nothing of the table it stores into, so the read that carries
+            # the element's old value into it is a copy (`vCopy`) when the
+            # chain is field steps only: an unwritten global's table written
+            # but never read is no read of its entry value. An index step
+            # keeps its observing read (its check reads the length).
+            let ir = parseExpr(recv1, preamble, ctx)
+            if op in {doTabSet, doOrdSetIncl}:
+              var root = ir
+              while root != nil and root.kind == iekField: root = root.obj
+              if root != nil and root.kind == iekVar: root.vCopy = true
+            ir
+          if not readLate:
+            preamble.add mkLet(oldTmp, eltTy, readOld())
           var args: seq[IRExpr]
           for i in 2 ..< n.len: args.add parseExpr(n[i], preamble, ctx)
           if readLate:
-            preamble.add mkLet(oldTmp, eltTy, parseExpr(recv1, preamble, ctx))
+            preamble.add mkLet(oldTmp, eltTy, readOld())
           var placeFrom = oldTmp
           if op == doSeqInsert:
             # RFC-0005 S8bc (item 4): `a[i].insert(x, j)`, the bare arm's and

@@ -181,6 +181,25 @@ proc parRetNo(t: OrderedTable[int, int]) =
     for k in u.keys: x = x * 10 + k
     if x != 13 and x != 31: symexTarget("hit")
 
+# RFC-0016 HRV-85e-b: a parameter's own keys {1, 3}, iterated in the free
+# order; each order is a different target, so at most one of them is the
+# order a witness inserting its keys in Nim's hash order would iterate. The
+# witness inserts them in the order the model chose, so both replay.
+proc parOrd(t: OrderedTable[int, int]; want: int) =
+  if t.len == 2 and t.hasKey(1) and t.hasKey(3):
+    var x = 0
+    for k in t.keys: x = x * 10 + k
+    if x == want: symexTarget("hit")
+proc parOrd13(t: OrderedTable[int, int]) = parOrd(t, 13)
+proc parOrd31(t: OrderedTable[int, int]) = parOrd(t, 31)
+proc parOrd33(t: OrderedTable[int, int]) = parOrd(t, 33)
+proc parRetOrd31(t: OrderedTable[int, int]) =
+  let u = tParRet(t)
+  if u.len == 2 and u.hasKey(1) and u.hasKey(3):
+    var x = 0
+    for k in u.keys: x = x * 10 + k
+    if x == 31: symexTarget("hit")
+
 # ---- (2) an indexed Table store through a field ----
 proc boxIdx(n: int) =
   let b = OBox(v: n)
@@ -368,6 +387,15 @@ suite "RFC-0016 HRV-85e: a call's result carries its order":
   test "a callee returning a parameter's table keeps the free order":
     sat parRet
     unsat parRetNo
+  test "a parameter's free order is the order its witness inserts":
+    let r13 = pinFind(parOrd13, tLabel("hit"))
+    check r13.status == sxSat
+    let r31 = pinFind(parOrd31, tLabel("hit"))
+    check r31.status == sxSat
+    let rRet = pinFind(parRetOrd31, tLabel("hit"))
+    check rRet.status == sxSat
+    let r33 = pinFind(parOrd33, tLabel("hit"))
+    check r33.status == sxUnsat
   test "an unmasked fold over a free key is hit or overflows, both native":
     # `x * 10 + k` overflows natively on two large keys (INT-113), and also
     # reaches 13 on others (1885799881131009, -18857998811310077): the walker
@@ -405,3 +433,5 @@ suite "RFC-0016 HRV-85e: an indexed Table store through a field":
 suite "RFC-0016 HRV-85e: the walker version":
   test "a version floor":
     check parseInt(symexWalkerVersion) >= 688
+  test "the witness free-order floor (HRV-85e-b)":
+    check parseInt(symexWalkerVersion) >= 988

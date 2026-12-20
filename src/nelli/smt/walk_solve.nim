@@ -499,6 +499,49 @@ proc extractTableEntries*(m: Z3Model, w: var RawWitness, path: string,
     stamped.sort()
     keyList.setLen(0)
     for e in stamped: keyList.add e[2]
+  elif keyList.len >= 2:
+    # RFC-0016 HRV-85e-b. A table iterated in the free order
+    # (`ContainerCardRegistry.tabFreeOrders`): its keys in the order the
+    # model visited them, the order the reader inserts them in
+    # (`readOrderedTableAs`, `readCellOrderedTable`), so the real table
+    # iterates as the model did. An enumeration is this table's when, in the
+    # model, it holds exactly these keys (its size is theirs, each is
+    # present) at the distinct positions `0 ..< len`, which the path's facts
+    # give the enumeration it took; one off the path has free positions. The
+    # enumeration over this very presence array is tried first.
+    var keyTerms: seq[Z3AnyAst]
+    for k in keyList:
+      keyTerms.add(
+        if kty.kind == itString: toAnyAst(mkString(k))
+        else: toAnyAst(mkBitVec[64](parseBiggestInt(k))))
+    proc visitOrder(e: tuple[present: Z3AnyAst, size: Z3Int,
+                             pos: Z3AnyAst]): seq[int] =
+      let n = keyList.len
+      if int64(m.evalInt(e.size)) != int64(n): return @[]
+      var at = newSeq[int](n)
+      var seen = newSeq[bool](n)
+      for i, kt in keyTerms:
+        if not m.evalBool(wrap[Z3Bool](ctx,
+             checkedSelect(ctx, e.present.raw, kt.raw))): return @[]
+        let p = int64(m.evalInt(wrap[Z3Int](ctx,
+          checkedSelect(ctx, e.pos.raw, kt.raw))))
+        if p < 0 or p >= int64(n) or seen[int(p)]: return @[]
+        seen[int(p)] = true
+        at[int(p)] = i
+      at
+    var order: seq[int]
+    for e in containerCard.tabFreeOrders:
+      if e.present.raw == present.raw:
+        order = visitOrder(e)
+        if order.len > 0: break
+    if order.len == 0:
+      for e in containerCard.tabFreeOrders:
+        if e.present.raw != present.raw:
+          order = visitOrder(e)
+          if order.len > 0: break
+    if order.len > 0:
+      let byModel = keyList
+      for j, i in order: keyList[j] = byModel[i]
   w.tabKeys[path] = keyList
 
 proc extractSeqElements*(m: Z3Model, w: var RawWitness, path: string,

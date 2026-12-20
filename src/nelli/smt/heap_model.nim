@@ -374,6 +374,15 @@ type ContainerCardRegistry* = object
     ## RFC-0016 PRC-42e. Every INPUT `CountTable`: a real one holds a key
     ## iff its count is not 0 (`rawGet` stops at a 0 cell), so `present(k)
     ## => data(k) /= 0` holds at every key term (`containerCardConds`).
+  tabFreeOrders*: seq[tuple[present: Z3AnyAst, size: Z3Int, pos: Z3AnyAst]]
+    ## RFC-0016 HRV-85e-b. Every free-order enumeration of a table whose
+    ## order is not known (`walkTabKeysArm`'s `feTableIterOrder` fork): the
+    ## presence array and size it enumerated and its position array (`key ->
+    ## visit index`, `__tabKeyPos`). On the winning path the present keys sit
+    ## at the distinct positions `0 ..< size`; `extractTableEntries` renders
+    ## a table those keys match in that order, so an `OrderedTable` (an
+    ## `OrderedSet`) witness inserts its keys in the order the model iterated
+    ## them and the replay iterates as the walk did.
   cellWfBuilt*: int
     ## RFC-0016 slice 114mt'. How many input-cell well-formedness fact sets
     ## (`heapCellWfConds`, a type that has any) this run has built. A read of

@@ -7,7 +7,7 @@
 ## later read observes it): a Table or OrderedTable `del` (an absent key is
 ## a no-op, no `KeyError`), a seq `add` of an element or of an `openArray`
 ## (an append: no bounds check), a HashSet `incl`/`excl`, and a string `add`
-## (a tuple element's). HRV-85g (987) did a table store and an OrderedSet `incl`.
+## (a tuple element's, an object's field: the old value is a copy). HRV-85g (987) did a table store and an OrderedSet `incl`.
 ## A hit that writes such a global and never reads it is no read of its
 ## entry value: trusted, where the witness does not carry the global (a
 ## table, a set, a seq of tuples, a tuple holding a table).
@@ -117,6 +117,12 @@ proc obSeqAdd(n: int) =
 proc obSeqAddNo(n: int) =
   gob.q.add n
   if n == 4 and n != 4: symexTarget("hit")
+proc obStrAdd(n: int) =
+  gob.s.add "x"
+  if n == 4: symexTarget("hit")
+proc obStrAddNo(n: int) =
+  gob.s.add "x"
+  if n == 4 and n != 4: symexTarget("hit")
 proc obTabDel(n: int) =
   gob.t.del n
   if n == 4: symexTarget("hit")
@@ -220,6 +226,12 @@ suite "RFC-0016 HRV-85g: a non-observing mutation of an object global's field":
     check r.status == sxSat
     check r.trusted
     unsat obTabDelNo
+  test "a string add":
+    let r = pinFind(obStrAdd, tLabel("hit"))
+    checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+    check r.status == sxSat
+    check r.trusted
+    unsat obStrAddNo
 
 suite "RFC-0016 HRV-85g: an observing mutation stays a read":
   test "a seq []= checks the length":

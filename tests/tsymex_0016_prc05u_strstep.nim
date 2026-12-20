@@ -520,3 +520,32 @@ suite "INT-117, INT-118: shapes once declined, now exact":
     # returns, so `inc(p[][i])` reads it (INT-118; tsymex_0016_int118_heapown).
     check pinExact(ptrCalleeInc, k, tLabel("ptrCalleeInc_ok")).status == sxSat
     check pinExact(ptrCalleeInc2, k, tLabel("ptrCalleeInc2_ok")).status == sxSat
+
+# RFC-0016 PRC-05u': a character store into a string a byte store built.
+# `s[0] = s[n]` makes `s` the one-character string of a byte followed by
+# "b", whose length `Z3_simplify` does not fold, so the store `s[n] = 'a'`
+# after it took `seq.mapi` where the store into "ab" itself unrolls. Its
+# length is now read off its structure (`knownStrLen`) and the second store
+# unrolls as the first. The pointer swap above (`wStrSwapAlias`) is the shape
+# that went undecided through `seq.mapi` (`beSolverUndef`); this local twin
+# was decided either way and pins that the unrolled form keeps it so.
+proc lStrStoreByteBuilt(n: int) =
+  if n < 0 or n > 1: return
+  var s = "ab"
+  s[0] = s[n]
+  s[n] = 'a'
+  if s[0] == 'b': symexTarget("lStrStoreByteBuilt_b")
+  if s[0] == 'a': symexTarget("lStrStoreByteBuilt_a")
+  if s == "aa": symexTarget("lStrStoreByteBuilt_aa")
+
+suite "PRC-05u': a character store into a string a byte store built":
+  let k = cellKey(faGeneric, "prc05u_bytebuilt")
+  test "walker 993 or later":
+    check parseInt(symexWalkerVersion) >= 993
+  test "the second store unrolls: each verdict decided":
+    check pinExact(lStrStoreByteBuilt, k,
+                   tLabel("lStrStoreByteBuilt_b")).status == sxSat
+    check pinExact(lStrStoreByteBuilt, k,
+                   tLabel("lStrStoreByteBuilt_a")).status == sxSat
+    check pinExact(lStrStoreByteBuilt, k,
+                   tLabel("lStrStoreByteBuilt_aa")).status == sxUnsat

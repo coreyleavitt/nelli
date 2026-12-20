@@ -39365,6 +39365,10 @@ proc dottedFieldMutate(fieldNode: NimNode, op: DottedOp, args: seq[IRExpr],
     let d = lvalueCallDecline(fieldNode, fieldNode, ctx)
     if d != nil: return d
   let oldVal = parseExpr(fieldNode, preamble, ctx)
+  # RFC-0016 HRV-85g (989): a mutation that observes nothing of the field
+  # (`nonObservingOps`, a string `add` among them) carries its old value
+  # into the rebuild by a copy (`vCopy`), as `tupleElemTarget`'s does.
+  if op in nonObservingOps: markFieldChainCopy(oldVal)
   let fw = valueFieldWrite(fieldNode, dottedOpExpr(op, oldVal, args),
                            preamble, ctx)
   fw.toStmt

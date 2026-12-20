@@ -1770,3 +1770,165 @@ crashForms:
   of "cwAfterLabel": cwAfterLabel(3)
   else: discard
 
+# ---- RFC-0016 PRC-55f: an aggregate cursor over a path, a built value, a formal
+type
+  WrapM = object
+    t: int
+    o: Mix
+  WrapR = object
+    t: int
+    h: HolderR
+proc mkMix(k: int): Mix = Mix(n: k, s: @[k, k])
+proc fgSeqSrc(k: int) =
+  ## a field path source: plain leaves snapshot, the seq leaf is shared
+  guardK()
+  var w = WrapM(t: k, o: Mix(n: k, s: @[k, k]))
+  var c {.cursor.} = w.o
+  w.o.n = 9
+  w.o.s[0] = 5
+  w.t = 1
+  if c.n == k and c.s[0] == 5 and c.s[1] == k: symexTarget("hit")
+proc fgSeqSrcOld(k: int) =
+  guardK()
+  var w = WrapM(t: k, o: Mix(n: k, s: @[k, k]))
+  var c {.cursor.} = w.o
+  w.o.n = 9
+  if c.n == 9: symexTarget("hit")
+proc fgSeqSrcOld2(k: int) =
+  guardK()
+  var w = WrapM(t: k, o: Mix(n: k, s: @[k, k]))
+  var c {.cursor.} = w.o
+  w.o.s[0] = 5
+  if c.s[0] == k: symexTarget("hit")
+proc fgSeqThrough(k: int) =
+  guardK()
+  var w = WrapM(t: k, o: Mix(n: k, s: @[k, k]))
+  var c {.cursor.} = w.o
+  c.s[1] = 6
+  c.n = 8
+  if w.o.s[1] == 6 and w.o.n == k and w.o.s[0] == k: symexTarget("hit")
+proc fgSeqThroughOld(k: int) =
+  guardK()
+  var w = WrapM(t: k, o: Mix(n: k, s: @[k, k]))
+  var c {.cursor.} = w.o
+  c.n = 8
+  if w.o.n == 8: symexTarget("hit")
+proc fgRef(k: int) =
+  guardK()
+  var w = WrapR(t: k, h: HolderR(r: RR(x: k), n: k))
+  var c {.cursor.} = w.h
+  w.h.r.x = 5
+  w.h.n = 9
+  if c.r.x == 5 and c.n == k: symexTarget("hit")
+proc fgRefOld(k: int) =
+  guardK()
+  var w = WrapR(t: k, h: HolderR(r: RR(x: k), n: k))
+  var c {.cursor.} = w.h
+  w.h.r.x = 5
+  if c.r.x == k: symexTarget("hit")
+proc dgGrow(k: int) =
+  guardK()
+  var w = WrapM(t: k, o: Mix(n: k, s: @[k, k]))
+  var c {.cursor.} = w.o
+  w.o.s.add 1
+  if c.s[0] == k: symexTarget("hit")
+proc dgReplace(k: int) =
+  guardK()
+  var w = WrapM(t: k, o: Mix(n: k, s: @[k, k]))
+  var c {.cursor.} = w.o
+  w.o = Mix(n: 1, s: @[1])
+  if c.s[0] == k: symexTarget("hit")
+proc dgWhole(k: int) =
+  guardK()
+  var w = WrapM(t: k, o: Mix(n: k, s: @[k]))
+  var c {.cursor.} = w.o
+  if takesMix(c) == k: symexTarget("hit")
+proc fbSeq(k: int) =
+  ## a call result is the cursor's own value
+  guardK()
+  var c {.cursor.} = mkMix(k)
+  c.s[0] = 5
+  c.n = 8
+  if c.s[0] == 5 and c.s[1] == k and c.n == 8 and c.s.len == 2:
+    symexTarget("hit")
+proc fbSeqOld(k: int) =
+  guardK()
+  var c {.cursor.} = mkMix(k)
+  c.n = 8
+  if c.n == k: symexTarget("hit")
+proc fbCons(k: int) =
+  guardK()
+  var c {.cursor.} = Mix(n: k, s: @[k])
+  c.s[0] = 3
+  if c.s[0] == 3 and c.s.len == 1 and c.n == k: symexTarget("hit")
+proc fbConsOld(k: int) =
+  guardK()
+  var c {.cursor.} = Mix(n: k, s: @[k])
+  c.s[0] = 3
+  if c.s[0] == k: symexTarget("hit")
+proc mkS1(k: int): seq[int] = @[k]
+proc dfAddCons(k: int) =
+  ## growth through a cursor over a constructor frees the temporary's buffer
+  guardK()
+  var c {.cursor.} = Mix(n: k, s: @[k])
+  c.s.add 3
+  if c.s.len == 2: symexTarget("hit")
+proc dfAddCall(k: int) =
+  guardK()
+  var c {.cursor.} = mkMix(k)
+  c.s.add 3
+  if c.s.len == 3: symexTarget("hit")
+proc dfReplace(k: int) =
+  guardK()
+  var c {.cursor.} = Mix(n: k, s: @[k])
+  c.s = @[7, 8, 9]
+  if c.s.len == 3: symexTarget("hit")
+proc dfSeqAdd(k: int) =
+  guardK()
+  var c {.cursor.} = mkS1(k)
+  c.add 3
+  if c.len == 2: symexTarget("hit")
+proc dfSeqRead(k: int) =
+  ## a read and an element write through the cursor stay exact
+  guardK()
+  var c {.cursor.} = mkS1(k)
+  c[0] = 4
+  if c[0] == 4 and c.len == 1: symexTarget("hit")
+proc dfSeqReadOld(k: int) =
+  guardK()
+  var c {.cursor.} = mkS1(k)
+  c[0] = 4
+  if c[0] == k: symexTarget("hit")
+proc fgvRead(m: Mix; k: int): bool =
+  var c {.cursor.} = m
+  result = c.n == k and c.s[0] == k and c.s.len == 2
+proc fgvReadOld(m: Mix; k: int): bool =
+  var c {.cursor.} = m
+  result = c.s[0] == k + 1
+proc fgvWrite(m: Mix; k: int): bool =
+  var c {.cursor.} = m
+  c.s[0] = 5
+  result = c.s[0] == k
+proc fgvCall(m: Mix; k: int): bool =
+  var c {.cursor.} = m
+  wg()
+  result = c.s[0] == k
+proc fgFormal(k: int) =
+  guardK()
+  if fgvRead(Mix(n: k, s: @[k, k]), k): symexTarget("hit")
+proc fgFormalOld(k: int) =
+  guardK()
+  if fgvReadOld(Mix(n: k, s: @[k, k]), k): symexTarget("hit")
+proc dgFormalWrite(k: int) =
+  guardK()
+  if fgvWrite(Mix(n: k, s: @[k, k]), k): symexTarget("hit")
+proc dgFormalCall(k: int) =
+  guardK()
+  gs = @[0]
+  if fgvCall(Mix(n: k, s: @[k, k]), k): symexTarget("hit")
+proc deElem(k: int) =
+  guardK()
+  var a = @[Mix(n: k, s: @[k])]
+  var c {.cursor.} = a[0]
+  if c.s[0] == k: symexTarget("hit")
+

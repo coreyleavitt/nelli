@@ -2077,8 +2077,12 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 K9d-gN8 (979->981): a routine's `{.global.}` is carried only when its owner is a top-level proc/func; a nested owner's stays ambient. Verdicts and key bytes change for those.
     ## RFC-0016 K9d integration (980 + 981 -> 982): the wit1 and gN lanes merged and renumbered; no semantics beyond the two.
     ## RFC-0016 K9d-gN9 (982->984, 983 is held by another lane): a variant global whose every field is carriable is carried by the witness; verdicts change, key bytes change for a program with a carried variant global.
-    check symexWalkerVersion == "984"
+    check parseInt(symexWalkerVersion) >= 984
     check parseInt(symexWalkerVersion) >= 797
+    # RFC-0016 PRC-55f (797->985: the lane renumbered past the K9d integration): an aggregate cursor
+    # over a field path, a built value or a by-value formal is exact.
+    check symexWalkerVersion == "985"
+    check parseInt(symexWalkerVersion) >= 985
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

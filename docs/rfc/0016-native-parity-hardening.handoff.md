@@ -9580,3 +9580,28 @@ Disposition:
 Pinned by five tests in t0016_114q_generator_defect (RED without the flag: 3 of 5 fail; stopOnFirstCrash=false twin unchanged); c and cpp green on the 15-suite verification set.
 
 K9d-witness (in progress). `tsymex_0016_k9d_census` now also classifies every `check`/`require`/`doAssert`/`assert` line asserting `X.status == sxSat` (or `in {.., sxSat, ..}`) and fails unless the result was bound from a K9 verb or a native idiom is applied to `X` in its block, or a `# k9d-witness: <reason>` comment (12+ characters) sits on or above the line. No list, ceiling 0. At 2ba12d55 the gap was 1199 checks in 314 suites (132 suites with one, 53 with two); 8 suites are converted to `pinFind` and the rest is open. The census is therefore RED by design until the remaining suites are converted; do not loosen it.
+||||||| 38d3398a
+## 2026-12-12 PRC-55f closed on `wip/w5-p55f` (walker 913, a placeholder), remainder PRC-55g
+
+An aggregate `{.cursor.}` (an object, tuple or array holding managed memory) is exact over three more sources, reusing PRC-55b's per-leaf spelling.
+
+Field path (`var c {.cursor.} = w.o`): `cursorAggReason` takes the root and path with `cursorPathRoot` (value objects only) and proves each shared leaf with `cursorPathReason` over the path `pfs & leaf path` of the same root, so a sibling write moves nothing and a write, resize or replacement of the leaf or of `w.o` declines. Built value (a call or constructor, `cursorFreshValue`): a plain local, as for a seq; `rewriteCursorList` keeps the declaration and no spelling. By-value formal: `cursorAggFormalLeafReason` mirrors PRC-56b's formal proof per seq or ref leaf (no write through the cursor, no routine called or declared, no pointer write); a string leaf over a formal declines.
+
+Pins in `tests/tsymex_0016_prc39_cursor.nim` (each exact pin has a refuting twin, native replay by `pinExact`): `fgSeqSrc` (two twins), `fgSeqThrough`, `fgRef`, `fbSeq`, `fbCons`, `fgFormal`. Declines: `dgGrow` ("resized"), `dgReplace` ("dangles"), `dgWhole` ("whole use"), `dgFormalWrite`, `dgFormalCall`, `deElem` ("an element"). `CR2_cachekey`: `== "913"`, `>= 913`; the 797 equality is gone.
+
+Runs (logs `p55f-*` in the scratchpad): GREEN c prc39_cursor 61 OK rc=0, CR2_cachekey 12 rc=0, k2a_census 24 rc=0, crh07_rawhold_census 15 rc=0; cpp prc39_cursor 61 rc=0. There was no RED run: the parser change was written before the first build. The first run failed to compile (a loop over procs, which `symexFind` rejects), the second failed on the built-value group, whose `c.s.add 3` through a cursor over a constructor was sat in the walker and not a hit natively; that shape was replaced by a write through the cursor and is PRC-55g item 3. Not run: other cursor and K8c suites, the sweep, wiring, universe gates, Windows, eos, arc, `-d:release`.
+
+## 2026-12-12 PRC-55g item 3 explained: growth through a cursor over a built value declines (walker 913, a placeholder)
+
+The PRC-55f disagreement (`var c {.cursor.} = Mix(n: k, s: @[k]); c.s.add 3`, sat in the walker, no native hit) is a native double free, not a walker model gap. `--expandArc` (c and cpp, orc, identical) shows the constructor's seq is built in its own temporary, the cursor is a bitwise copy of the object, and the temporary is destroyed at scope end (not statement end):
+
+    c_cursor = Mix(n: k, s: (:tmpD = @[k]; :tmpD))
+    add(c_cursor.s, 3)
+    ...
+    finally: `=destroy_1`(:tmpD)
+
+`add` reallocates the buffer the temporary still names, so the destroy frees it again. With a capacity-one buffer (`@[k]`, `mkMix` of one element) the program dies with SIGSEGV in the allocator (every run); with `mkMix(k)` (capacity two, one add) three runs were clean, so the outcome is allocator-dependent. The same holds for `c.s = @[...]` (replacement) and for a seq cursor over a call result (`var c {.cursor.} = mkS1(k); c.add 3`, SIGSEGV). Reads (`c.s.len`, `c.s`, `c.n`) and element writes (`c.s[0] = 4`) are deterministic and correct on both backends, because the temporary lives to scope end: the "built value is a plain local" admission is sound for them and is kept.
+
+Fix (`dsl_parser.nim`): `cursorFreshReason` runs for a built value, seq or aggregate. A seq cursor declines when `mayResizeSeq` holds on the scope; an aggregate declines when it holds for any seq leaf's uses (the same per-leaf analysis tree as `cursorAggReason`). Reason text: "its source is a built value whose temporary is destroyed at scope end ... frees it twice natively (allocator-dependent)". Pins in `tests/tsymex_0016_prc39_cursor.nim`: declines `dfAddCons`, `dfAddCall`, `dfReplace`, `dfSeqAdd`; exact `dfSeqRead` with refuting twin `dfSeqReadOld` (existing `fbSeq`, `fbCons` cover aggregate reads and element writes). No native crash pin: the crash is allocator-dependent. No walker bump beyond the 913 placeholder.
+
+Runs (logs `p55fx-*` in the scratchpad): c prc39_cursor 62 OK rc=0; cpp prc39_cursor 62 OK rc=0; c k2a_census 24 OK rc=0. Not run: CR2_cachekey, other suites.

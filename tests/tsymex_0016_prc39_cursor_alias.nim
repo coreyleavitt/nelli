@@ -154,3 +154,38 @@ suite "RFC-0016 PRC-39: an exact local cursor (alias)":
     pinDecline(dAggCursorGrow, cur, feLocalPragma, needle = "cursor is resized")
     pinDecline(dAggMoved, cur, feLocalPragma, needle = "dangles")
     pinDecline(dAggUnknown, cur, feLocalPragma, needle = "unknown leaf")
+
+  test "an aggregate cursor over a field path is exact per leaf (PRC-55f)":
+    discard pinExact(fgSeqSrc, cur)
+    discard pinExact(fgSeqSrcOld, cur)
+    discard pinExact(fgSeqSrcOld2, cur)
+    discard pinExact(fgSeqThrough, cur)
+    discard pinExact(fgSeqThroughOld, cur)
+    discard pinExact(fgRef, cur)
+    discard pinExact(fgRefOld, cur)
+
+  test "an aggregate cursor over a built value is a plain local (PRC-55f)":
+    discard pinExact(fbSeq, cur)
+    discard pinExact(fbSeqOld, cur)
+    discard pinExact(fbCons, cur)
+    discard pinExact(fbConsOld, cur)
+
+  test "growth through a cursor over a built value declines (PRC-55g)":
+    discard pinExact(dfSeqRead, cur)
+    discard pinExact(dfSeqReadOld, cur)
+    pinDecline(dfAddCons, cur, feLocalPragma, needle = "destroyed at scope end")
+    pinDecline(dfAddCall, cur, feLocalPragma, needle = "destroyed at scope end")
+    pinDecline(dfReplace, cur, feLocalPragma, needle = "destroyed at scope end")
+    pinDecline(dfSeqAdd, cur, feLocalPragma, needle = "destroyed at scope end")
+
+  test "an aggregate cursor over a by-value formal is exact while nothing writes (PRC-55f)":
+    discard pinExact(fgFormal, cur)
+    discard pinExact(fgFormalOld, cur)
+    pinDecline(dgFormalWrite, cur, feLocalPragma, needle = "written through")
+    pinDecline(dgFormalCall, cur, feLocalPragma, needle = "a routine is called")
+
+  test "an aggregate cursor over a path whose source moves, or an element, declines (PRC-55f)":
+    pinDecline(dgGrow, cur, feLocalPragma, needle = "resized")
+    pinDecline(dgReplace, cur, feLocalPragma, needle = "dangles")
+    pinDecline(dgWhole, cur, feLocalPragma, needle = "whole use")
+    pinDecline(deElem, cur, feLocalPragma, needle = "an element")

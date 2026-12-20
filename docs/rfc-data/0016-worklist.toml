@@ -6159,12 +6159,25 @@ pins = ["tsymex_0016_prc39_cursor_alias"]
 id = "PRC-55f"
 table = "5.2m"
 title = "the aggregate cursor's remainder: a source that is not a plain variable, a hooked aggregate holding managed memory, an array indexed by a variable, and a global ref leaf"
-state = "open"
-note = "PRC-55b left it, each declined by name or unpinned, none probed natively. (1) The source of an aggregate cursor is a field path, an element, a by-value formal or a call result (`cursorAggReason`: not a plain variable). (2) A hooked aggregate that holds managed memory now reaches the leaf rewrite (the walk never sees a hook, the route scan reads each hook) but no pin or native probe covers it. (3) A variable index into an array of managed leaves (`c.q[i]`), and an index that reads the cursor. (4) A ref leaf of a module-level source (`cursorPathReason` declines a global root's ref). (5) The seq len snapshot after an in-capacity `add` on the source (native: the cursor keeps the old len) stays declined with every resize while the cursor lives (PRC-57). (6) An aggregate with a base type, a `case` part, a generic instance holding managed memory, or a distinct one."
+state = "closed"
+note = "closed at walker 985 (landed as 913, a placeholder, on its own lane; renumbered past the K9d integration). An aggregate `{.cursor.}` is exact over (1) a value-object field path (`w.o`; `cursorAggReason` takes the path root with `cursorPathRoot` and proves each shared leaf as the longer path of the same root, so a sibling write moves nothing and a write or resize of the leaf, or a replacement of `w.o`, declines), (2) a built value (a call or constructor: a plain local, as for a seq), (3) a by-value formal with seq and ref leaves (`cursorAggFormalLeafReason`: nothing writes the caller's storage in scope). Pinned with refuting twins on c and cpp (`fg*`, `fb*`, `fgFormal*`); declines `dgGrow`, `dgReplace`, `dgWhole`, `dgFormalWrite`, `dgFormalCall`, `deElem`. Not done, now PRC-55g: an element source, a string leaf of a formal, growth through a cursor over a built constructor, a hooked aggregate holding managed memory, a variable index into an array of managed leaves, a global ref leaf, the len snapshot after an in-capacity add, a base type, `case` part, generic or distinct aggregate."
 home = "W1-b"
 source = "PRC-55b (split 2026-12-12)"
 moves = "each shape either exact with native pins on c and cpp, or declined with a measured native reason"
-evidence = "declines named in `cursorAggReason` and `aggLeafReason` (`dsl_parser.nim`); no probe yet"
+evidence = "GREEN p55f-prc39_cursor-c (monolithic suite, 61 OK, rc=0), p55f-prc39_cursor-cpp (61 OK, rc=0), p55f-CR2_cachekey-c (12), p55f-k2a_census-c (24), p55f-crh07-c (15); no separate RED run; native agreement by `pinExact` in `tests/tsymex_0016_prc39_cursor.nim`"
+cells = []
+pins = ["tsymex_0016_prc39_cursor_alias"]
+
+[[row]]
+id = "PRC-55g"
+table = "5.2m"
+title = "the aggregate cursor's remainder after PRC-55f: an element source, a formal's string leaf, growth through a built-value cursor, and the unprobed shapes"
+state = "open"
+note = "PRC-55f left, each declined by name or unpinned. (1) An element source (`var c {.cursor.} = a[0]` of an aggregate: declined, `deElem`). (2) A string leaf over a by-value formal (declined). (3) DONE: `c.s.add` through an aggregate cursor over a constructor is a native double free (the cursor shares the seq buffer with the constructor's temporary, destroyed at scope end), allocator-dependent; a resize or replacement of a seq through a cursor over a built value now declines (`cursorFreshReason`, pins `dfAddCons`, `dfAddCall`, `dfReplace`, `dfSeqAdd`); reads and element writes stay exact. (4) A hooked aggregate holding managed memory (hooks running are PRC-55e). (5) A variable index into an array of managed leaves, and an index that reads the cursor. (6) A ref leaf of a module-level source. (7) The seq len snapshot after an in-capacity `add` on the source (PRC-57). (8) An aggregate with a base type, a `case` part, a generic instance holding managed memory, or a distinct one."
+home = "W1-b"
+source = "PRC-55f (split 2026-12-12)"
+moves = "each shape either exact with native pins on c and cpp, or declined with a measured native reason"
+evidence = "declines named in `cursorAggReason`, `cursorAggFormalLeafReason` and `aggLeafReason` (`dsl_parser.nim`); (3) is the failing pin seen in the first p55f-prc39_cursor-c run"
 cells = []
 pins = ["tsymex_0016_prc39_cursor_alias"]
 

@@ -147,6 +147,10 @@ proc hostMain(mode: string) =
     symexCaptureBegin()
     symexHitSink = nativeSink
     labelThenQuit(123457)
+  of "nativeToo":
+    symexCaptureBegin()
+    symexHitSink = nativeSink
+    labelThenQuitToo(123457)
   of "nativeLossy":
     symexCaptureBegin()
     symexHitSink = nativeSink
@@ -418,8 +422,13 @@ suite "W2 / WA-9: a lossy winner is trusted only once replay confirms it":
     check r.status == sxUnknown           # a candidate, with replay off
     check r.errors.named(feGlobalHavoc)
     let r2 = symexFind(labelThenQuitToo, tLabel("t"))
-    # k9d-witness: the SUT quit()s at the label; pinFind refuses it, and its twin labelThenQuit runs natively in hostRun("native")
+    # k9d-witness: the SUT quit()s at the label, so pinFind refuses it; its
+    # one witness `k == 123457` runs natively in a child (`hostRun("nativeToo")`).
     check r2.status == sxSat
+    check r2.witness[0] == 123457
+    let nToo = hostRun("nativeToo")
+    check nToo.has("HIT|t")
+    check nToo.rc == 3
     check r2.soundness.replay == rsNotNeeded
     check trusted(r2)
     check replayExecutions() == n0

@@ -581,8 +581,10 @@ const buildCells* = axisTable[BuildSite, bool](axBuild, [
     "unsound by ADR-0001 and carrying its banner", iNever, nrByDesign)),
   ("semantics/globalLiteralEntry", refused[BuildSite, bool](none(SymexErrorKind),
     "AUD-09 (S8as item 3): a `var` global initialised by a literal is not " &
-    "read at its initialiser; the walker answers `sxUnknown`, never a trusted " &
-    "verdict, and no build axis moves it", iNever, nrByDesign)),
+    "read at its initialiser; its entry value is a carried input of the " &
+    "witness (K9d-gN, walker 979), so a hit through it is a replay-confirmed " &
+    "`sxSat` whose witness names the entry value, never a verdict from the " &
+    "initialiser, and no build axis moves it", iNever, nrByDesign)),
   ("sizeof/host", refused[BuildSite, bool](none(SymexErrorKind),
     "W-52: `sizeof` and shift widths are facts of the host the walker " &
     "reads from its own build, not modelled per target",

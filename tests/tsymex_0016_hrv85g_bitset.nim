@@ -311,3 +311,6 @@ suite "RFC-0016 HRV-85g, a builtin bit set: the walker version":
     # RFC-0016 HRV-85g, a bit set (990->991): a bit-set global's read is a
     # value of its declared type; its incl/excl is no read of it.
     check parseInt(symexWalkerVersion) >= 991
+    # RFC-0016 HRV-85g, a bit-set part (991->992): a bit-set part of a
+    # global holding a ref is havoc, not a decline.
+    check parseInt(symexWalkerVersion) >= 992

@@ -2094,7 +2094,9 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 990
     # RFC-0016 HRV-85g, a builtin bit set (990->991): a bit-set global is typed and its entry value modelled (bare, a field, a tuple element); its incl/excl is no read of it. Verdicts change (sxUnknown -> sxSat/sxUnsat); key bytes change for a program reading a bit-set global.
     check parseInt(symexWalkerVersion) >= 991
-    check symexWalkerVersion == "991"
+    # RFC-0016 HRV-85g, a bit-set part (991->992): a bit-set part of a global holding a ref beside it is phHavoc; its read settles rsAmbient (feGlobalHavoc) where it declined feGlobalReadUnmodelled. Verdicts change (sxUnknown -> sxSat/sxUnsat).
+    check parseInt(symexWalkerVersion) >= 992
+    check symexWalkerVersion == "992"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

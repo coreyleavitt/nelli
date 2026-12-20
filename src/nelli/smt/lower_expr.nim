@@ -4852,11 +4852,13 @@ proc registerUnwritten*(ctx: Z3Context; sv: SymVal; part: string;
     # `ref` beside it) still holds some value of its type. RFC-0016 HRV-85g
     # (990): so does a Table part, held as the free table a parameter of its
     # type gets (`allocateSym`; `globalInitValue` keeps its type facts).
+    # RFC-0016 HRV-85g (992): so does a builtin bit-set part (`svBitSet`),
+    # one bit-vector whose only fact is its width (its sort).
     glPartHavoc[part] =
       if carried: phCarried
       elif havoc or sv.kind in {svBV8, svBV16, svBV32, svBV64,
                                 svInt, svBool, svFloat32, svFloat64, svString,
-                                svTable}:
+                                svTable, svBitSet}:
         phHavoc
       else: phNone
     var acc: seq[RawZ3Ast]

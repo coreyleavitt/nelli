@@ -2588,6 +2588,7 @@ task test, "Run the test suite":
             # RFC-0016 K9d-int1: SymexResult.entryApply owns its witness copy (applied after the result is moved into a closure).
             "tsymex_0016_k9d_entryapply_lifetime",
             "tsymex_0016_k9d_helpers2",
+            "tsymex_0016_nocopy_domain",
             # RFC-0016 K9e: the pin-strength figure (scripts/pin-strength.sh, a mutation run over runtime.nim's arithmetic and raise arms) is at or above tests/0016-pinstrength.floor.
             "tsymex_0016_k9e_pinstrength",
             # RFC-0016 K9e: pins that kill the division/modulo survivors (truncated Int div/mod, unsigned and narrow BV div/mod, low(int8) div -1).

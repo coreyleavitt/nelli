@@ -118,13 +118,17 @@ type
     next: ref N42GoodHeap
     m: int
 
-var n42OwnSink: Atomic[bool]
 var n42LenSink: int
   ## RFC-0016 INT-86: a discarded read the C compiler does not load is no
   ## dereference (`discard p.next.t` walks nothing since walker 447: with
   ## both refs non-nil the label behind it is a native-confirmed sxSat), so
   ## each degrading read below stores its value, or the table's length, in
-  ## a global to stay live.
+  ## a global to stay live. The ownership case passes the atomic to a proc that
+  ## takes it by `var`: reading it into a global (`n42OwnSink = p.next.w`)
+  ## copies one, which the C++ backend rejects (`std::atomic` has no copy).
+
+proc n42Touch(a: var Atomic[bool]) {.noinline.} =
+  discard a
 
 proc n42OwnBefore(p: ref N42OuterOwn) =
   if p != nil:
@@ -133,7 +137,7 @@ proc n42OwnBefore(p: ref N42OuterOwn) =
 proc n42OwnAfter(p: ref N42OuterOwn) =
   if p != nil:
     if p.next != nil:
-      n42OwnSink = p.next.w
+      n42Touch(p.next.w)
       symexTarget("n42_own_after")
 
 proc n42TableBefore(p: ref N42OuterTable) =
@@ -202,7 +206,7 @@ proc n42OwnAfterNested(p: ref N42OuterOwn) =
     if p.next != nil:
       for i in 0 ..< 1:
         block:
-          n42OwnSink = p.next.w
+          n42Touch(p.next.w)
           symexTarget("n42_own_after_nested")
 
 proc n42TableAfterNested(p: ref N42OuterTable) =

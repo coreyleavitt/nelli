@@ -1147,6 +1147,9 @@ type
     of iekSeqConcat:   ## RFC-0016 INT-80
       scLeft*:  IRExpr
       scRight*: IRExpr
+      scAppend*: bool  ## RFC-0016 HRV-85g (989): `scLeft.add scRight` (an
+                       ## `openArray` add, `&=`), the value written back to
+                       ## `scLeft`: its left operand is a receiver
     of iekStrLit:
       sval*: string
     of iekContains:
@@ -3383,9 +3386,10 @@ proc mkSeqSplice*(base, at, part: IRExpr): IRExpr =
   ## (see `iekSeqSplice`).
   IRExpr(kind: iekSeqSplice, spBase: base, spAt: at, spPart: part)
 
-proc mkSeqConcat*(left, right: IRExpr): IRExpr =
+proc mkSeqConcat*(left, right: IRExpr; append = false): IRExpr =
   ## RFC-0016 INT-80. The seq `left & right` (see `iekSeqConcat`).
-  IRExpr(kind: iekSeqConcat, scLeft: left, scRight: right)
+  ## `append`: an add of `right` to `left`, written back to it (`scAppend`).
+  IRExpr(kind: iekSeqConcat, scLeft: left, scRight: right, scAppend: append)
 
 proc mkStrLit*(s: string): IRExpr =
   IRExpr(kind: iekStrLit, sval: s)

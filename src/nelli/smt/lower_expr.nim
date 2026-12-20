@@ -6533,6 +6533,9 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     # are here (a later write to either is a new store chain and does not
     # show through, Nim's copy), and a read stays quantifier-free: Z3
     # beta-reduces a select over the lambda to the `ite`.
+    # RFC-0016 HRV-85g (988->989): an add of an `openArray` (`scAppend`)
+    # observes nothing of the seq it appends to, as `iekSeqAdd`.
+    lowerAsReceiver = e.scAppend
     let left = lower(env, e.scLeft)
     let right = lower(env, e.scRight)
     if left.kind == svSeq and left.isUnsupportedFieldPlaceholder: # [placeholder-audited]
@@ -6620,6 +6623,10 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     # `lowerExnArm` (defined above, before this proc body).
     lowerExnArm(env, e)
   of iekSeqAdd:
+    # RFC-0016 HRV-85g (988->989): an append observes nothing of the seq it
+    # appends to (no bounds check, no branch); its parts flow back into the
+    # receiver, where a later read observes them.
+    lowerAsReceiver = true
     let recv = lower(env, e.mutRecv)
     if recv.kind != svSeq:
       # Round-6 R4 (W2b), defense in depth: `dsl_parser.nim` only ever
@@ -6737,6 +6744,10 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     let val = lower(env, e.tabVal, seqElemLitProto(recv.tabValTy))
     tableStoreSV(recv, keySV, val)
   of iekTableDel:
+    # RFC-0016 HRV-85g (988->989): `del` of an absent key is a no-op (no
+    # `KeyError`), so nothing branches or raises on the table it deletes
+    # from; its parts flow back into the receiver.
+    lowerAsReceiver = true
     let recv = lower(env, e.mutRecv)
     if containerRecvDeclined(recv, svTable, "`t.del(k)`"): return recv
     let keySV = lower(env, e.mutArg, seqElemLitProto(recv.tabKeyTy))
@@ -6785,12 +6796,14 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       ordered = ordered.withTabCap(recv.tabCap)
     ordered
   of iekSetIncl:
+    lowerAsReceiver = true   ## RFC-0016 HRV-85g (989): as `iekTableDel`
     let recv = lower(env, e.mutRecv)
     if containerRecvDeclined(recv, svSet, "`s.incl(x)`"): return recv
     # RFC-0005 S8z: the element at its own width, into its 64-bit cell.
     let elemSV = lower(env, e.mutArg, seqElemLitProto(recv.setElemTy))
     setInclSV(recv, elemSV)
   of iekSetExcl:
+    lowerAsReceiver = true   ## RFC-0016 HRV-85g (989): as `iekTableDel`
     let recv = lower(env, e.mutRecv)
     if containerRecvDeclined(recv, svSet, "`s.excl(x)`"): return recv
     # RFC-0005 S8z: the element at its own width, into its 64-bit cell.

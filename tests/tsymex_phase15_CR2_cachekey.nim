@@ -2088,7 +2088,9 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 987
     # RFC-0016 HRV-85e-b (987->988): a witness inserts a table's keys in the order the model iterated it under the free order (`tabFreeOrders`), so a parameter OrderedTable replays; verdicts change, no key bytes change.
     check parseInt(symexWalkerVersion) >= 988
-    check symexWalkerVersion == "988"
+    # RFC-0016 HRV-85g, the remainder (988->989): a mutation that observes nothing of its receiver (a Table `del`, a seq `add`, a set's `incl`/`excl`, a string `add` of a tuple element) is no read of an unwritten global's entry value (not ambient); verdicts change, key bytes change for an `openArray` add (`:app`) and such a tuple-element mutation (`:copy`).
+    check parseInt(symexWalkerVersion) >= 989
+    check symexWalkerVersion == "989"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

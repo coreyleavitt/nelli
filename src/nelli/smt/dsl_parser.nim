@@ -630,7 +630,8 @@ proc emitExpr*(e: IRExpr): NimNode =
     newCall(bindSym"mkSeqSplice", emitExpr(e.spBase),
             emitExpr(e.spAt), emitExpr(e.spPart))
   of iekSeqConcat:   ## RFC-0016 INT-80
-    newCall(bindSym"mkSeqConcat", emitExpr(e.scLeft), emitExpr(e.scRight))
+    newCall(bindSym"mkSeqConcat", emitExpr(e.scLeft), emitExpr(e.scRight),
+            newLit(e.scAppend))
   of iekStrLit:
     newCall(bindSym"mkStrLit", newLit(e.sval))
   of iekContains:
@@ -36376,6 +36377,24 @@ proc mutationOp(calleeName: string; fk: IRTypeKind; n: NimNode): DottedOp =
   of "excl": (if fk == itTable: doTabDel else: doSetExcl)
   else: doTabSet  # "[]="
 
+const nonObservingOps = {doTabSet, doOrdSetIncl, doTabDel, doSeqAdd,
+                         doSeqAddAll, doSetIncl, doSetExcl, doStrConcat}
+  ## RFC-0016 HRV-85g (987, 989). The mutations that observe nothing of their
+  ## receiver's old value: no branch, no raise and no value escaping into
+  ## another location depends on it (a store, `del` of a key, which is a
+  ## no-op when absent, an append, a set's `incl`/`excl`), and its parts
+  ## flow back into the receiver, where a later read observes them. A seq
+  ## `del`/`insert` (their `IndexDefect` check reads the length) and a
+  ## string's `[]=` (likewise) observe it.
+
+proc markFieldChainCopy(ir: IRExpr) =
+  ## RFC-0016 HRV-85g. The read `ir` of a non-observing mutation's receiver,
+  ## when it is field steps over a variable, only carries the value back
+  ## (`vCopy`): it observes no unwritten part.
+  var root = ir
+  while root != nil and root.kind == iekField: root = root.obj
+  if root != nil and root.kind == iekVar: root.vCopy = true
+
 proc elemLvalueBracket(n: NimNode): NimNode =
   ## RFC-0005 S8at. `n` as a two-child `nnkBracketExpr` (base, index), or
   ## nil: an array element is one already (`a[1]`); a `Table` value read
@@ -39137,7 +39156,7 @@ proc dottedOpExpr(op: DottedOp; old: IRExpr; args: seq[IRExpr]): IRExpr =
   ## over `mkVar(recvName)`.
   case op
   of doSeqAdd:    mkSeqAdd(old, args[0])
-  of doSeqAddAll: mkSeqConcat(old, args[0])   ## RFC-0016 INT-80
+  of doSeqAddAll: mkSeqConcat(old, args[0], append = true)   ## RFC-0016 INT-80
   of doSeqDel:    mkSeqDel(old, args[0])
   of doSeqInsert: mkSeqInsert(old, args[0], args[1])
   of doSeqInsertGrow: mkSeqInsert(old, args[0], args[1], grow = true)
@@ -42385,7 +42404,8 @@ proc parseStmtInner(n: NimNode,
             # RFC-0016 INT-80: `add` of an `openArray` (`s.add(@[..])`,
             # `s &= t`) appends every element: `s := s & t`.
             if isOpenArrayActual(n[2]):
-              mkAssign(recvName, mkSeqConcat(mkVar(recvName), val))
+              mkAssign(recvName, mkSeqConcat(mkVar(recvName), val,
+                                             append = true))
             else:
               mkAssign(recvName, mkSeqAdd(mkVar(recvName), val))
           # `s.del(i)` on a seq (Nim's swap-with-last)
@@ -42632,17 +42652,14 @@ proc parseStmtInner(n: NimNode,
                          fieldSeqElemTarget(recv1, n) == nil
           let op = mutationOp(calleeName, eltTy.kind, n)
           template readOld(): IRExpr =
-            # RFC-0016 HRV-85g (987): a table store (`iekTableSet`) observes
-            # nothing of the table it stores into, so the read that carries
-            # the element's old value into it is a copy (`vCopy`) when the
-            # chain is field steps only: an unwritten global's table written
-            # but never read is no read of its entry value. An index step
-            # keeps its observing read (its check reads the length).
+            # RFC-0016 HRV-85g (987, 989): a mutation that observes nothing
+            # of its receiver (`nonObservingOps`) carries the element's old
+            # value into it by a copy (`vCopy`) when the chain is field steps
+            # only: an unwritten global's element written but never read is
+            # no read of its entry value. An index step keeps its observing
+            # read (its check reads the length).
             let ir = parseExpr(recv1, preamble, ctx)
-            if op in {doTabSet, doOrdSetIncl}:
-              var root = ir
-              while root != nil and root.kind == iekField: root = root.obj
-              if root != nil and root.kind == iekVar: root.vCopy = true
+            if op in nonObservingOps: markFieldChainCopy(ir)
             ir
           if not readLate:
             preamble.add mkLet(oldTmp, eltTy, readOld())

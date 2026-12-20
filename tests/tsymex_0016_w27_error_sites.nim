@@ -62,6 +62,7 @@ const
     ("smt/dsl_typebridge.nim", "error(\"symex (Phase 5): Table type must be", "c"),
     ("smt/dsl_typebridge.nim", "error(\"symex (PRC-42c): Deque type must be", "c"),
     ("smt/dsl_typebridge.nim", "error(\"symex (PRC-42b): OrderedTable type", "c"),
+    ("smt/dsl_typebridge.nim", "error(\"symex (114ac''): OrderedSet type must be", "c"),
     ("smt/dsl_typebridge.nim", "error(\"symex (PRC-42b): CountTable type", "c"),
     ("smt/dsl_typebridge.nim", "error(\"symex (Phase 5): HashSet type must be", "c")]
 
@@ -104,7 +105,7 @@ suite "RFC-0016 W-27: the compile-time error() census":
       checkpoint s.file & ": " & s.prefix
       check hits >= 1
     # the totals the handoff records
-    check seen.len == 69
+    check seen.len == 70
 
 # ---- Part 2: the reachable shapes -------------------------------------------
 

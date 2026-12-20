@@ -7,6 +7,7 @@
 import std/[unittest, strutils, tables, sets, hashes]
 import nelli
 import nelli/symex
+import nelli/smt/soundness
 import ./s8cu_helpers
 
 let declKey = cellKey(faGeneric, "prc05n_eqgaps")
@@ -220,9 +221,26 @@ suite "tsymex_0016_prc05n_eqgaps":
       echo "NATIVE u8 len ", t.len
 
   test "a module-level Table":
-    # A module-level Table is not read by the walk at all.
-    pinDecline(globLen, declKey, feGlobalReadUnmodelled, tLabel("two"))
-    pinDecline(globLen, declKey, feGlobalReadUnmodelled, tLabel("one"))
+    # RFC-0016 HRV-85g (990): an unwritten module-level Table's entry value
+    # is the free table a parameter of its type gets (it declined,
+    # `feGlobalReadUnmodelled`). `len` compares no keys, so no `==` guard
+    # applies; a hit is replayed with the host's value (`NATIVE gH len 1`)
+    # and is not trusted (`feGlobalHavoc`, `rsAmbient`).
+    block:
+      let r = pinFind(globLen, tLabel("one"))
+      checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+      check r.status == sxSat
+      check r.soundness.replay == rsAmbient
+      check not r.trusted
+      check r.errors.named(feGlobalHavoc)
+    block:
+      # The free table reaches a length of two; the host's one-entry Table
+      # does not, so the replay refutes the hit: not trusted, not decided.
+      let r = symexFind(globLen, tLabel("two"), pinSettingsConst)
+      checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+      check r.status == sxUnknown
+      check not r.trusted
+      check r.errors.named(feGlobalHavoc)
     pinDecline(globPut, declKey, feUnsupportedOp, tLabel("two"),
                needle = "compares the")
     pinDecline(globPut, declKey, feUnsupportedOp, tLabel("one"),

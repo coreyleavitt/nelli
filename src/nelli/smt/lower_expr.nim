@@ -4820,21 +4820,29 @@ proc registerUnwritten*(ctx: Z3Context; sv: SymVal; part: string;
   ## `carried`: and the witness carries it (K9d-gN5a).
   case sv.kind
   of svTuple:
+    # RFC-0016 HRV-85g (990): a positional element is named as Nim prints
+    # its access (`gv[0]`), as `render` names an `iekField` of no name. It
+    # was `gv.`, shared by every element of an unnamed tuple, so the last
+    # element's havoc class (`glPartHavoc`) stood for all of them.
     for i, f in sv.fields:
-      registerUnwritten(ctx, f, part & "." &
-        (if i < sv.fieldNames.len: sv.fieldNames[i] else: $i), havoc,
-                        carried)
+      let named = i < sv.fieldNames.len and sv.fieldNames[i].len > 0
+      registerUnwritten(ctx, f,
+        (if named: part & "." & sv.fieldNames[i] else: part & "[" & $i & "]"),
+        havoc, carried)
   of svArray:
     for i, f in sv.arrElems:
       registerUnwritten(ctx, f, part & "[" & $i & "]", havoc, carried)
   else:
     # RFC-0005 S8bz (items 3, 4): written-ness per part. A scalar part of a
     # global whose whole entry value is not modelled (an object holding a
-    # `ref` beside it) still holds some value of its type.
+    # `ref` beside it) still holds some value of its type. RFC-0016 HRV-85g
+    # (990): so does a Table part, held as the free table a parameter of its
+    # type gets (`allocateSym`; `globalInitValue` keeps its type facts).
     glPartHavoc[part] =
       if carried: phCarried
       elif havoc or sv.kind in {svBV8, svBV16, svBV32, svBV64,
-                                svInt, svBool, svFloat32, svFloat64, svString}:
+                                svInt, svBool, svFloat32, svFloat64, svString,
+                                svTable}:
         phHavoc
       else: phNone
     var acc: seq[RawZ3Ast]
@@ -4849,6 +4857,23 @@ var globalEntryVals* {.threadvar.}: Table[string, SymVal]
   ## path and frame (`entryValueOf`). Reset per run. RFC-0005 batch 6: also
   ## S8bw's initial value of a global whose entry value is not modelled
   ## (`globalInitValue`); one store, one set of unwritten leaves.
+func tableGlobalFactsSafe(t: IRType): bool =
+  ## RFC-0016 HRV-85g (990). `t` reaches no heap cell, a Table counted by its
+  ## key and value types (`irTypeRefFree`, `varCopyHoldsNothing`): every
+  ## type fact `allocateSym` states for a fresh value of `t` (a Table's
+  ## length bounds, its slot count) is true of the global's entry value, and
+  ## none relates it to a cell a parameter or another global may share.
+  if t == nil: return false
+  case t.kind
+  of itTable: irTypeRefFree(t.tabKeyTy) and irTypeRefFree(t.tabValTy)
+  of itArray: tableGlobalFactsSafe(t.elemTy)
+  of itTuple:
+    if t.isPlaceholder: return false
+    for f in t.fields:
+      if not tableGlobalFactsSafe(f): return false
+    true
+  else: irTypeRefFree(t)
+
 proc globalInitValue*(name: string; ty: IRType): SymVal =
   ## The value the global `name` of declared type `ty` holds before its
   ## first write in the walk: its unwritten leaves. RFC-0005 batch 6: a
@@ -4860,6 +4885,10 @@ proc globalInitValue*(name: string; ty: IRType): SymVal =
   var facts: seq[Z3Bool]
   result = allocateSym(ty, "__glInit_" & displayName(name), facts)
   globalEntryVals[name] = result
+  # RFC-0016 HRV-85g (990): a Table part's entry value is modelled (its part
+  # `phHavoc`), so its type facts hold at entry, as `entryValueOf`'s do.
+  if tableGlobalFactsSafe(ty):
+    for f in facts: globalEntryFacts.add f
   block:   # RFC-0016 INT-82: a global's entry value is entry state
     var acc: seq[RawZ3Ast]
     svAsts(result, acc)

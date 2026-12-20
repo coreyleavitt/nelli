@@ -2083,8 +2083,9 @@ suite "Phase 15 CR-2 — version bumps":
     # over a field path, a built value or a by-value formal is exact.
     check parseInt(symexWalkerVersion) >= 985
     # RFC-0016 K9d-gN10 (985->986): a by-value module-level `let` is carried by the witness (written through its address); verdicts change, key bytes change for a program with a carried let global.
-    check symexWalkerVersion == "986"
     check parseInt(symexWalkerVersion) >= 986
+    # RFC-0016 HRV-85g (986->987): a table store observes nothing of the table it stores into, so an unwritten global's table written but never read is no read of its entry value (not ambient); verdicts change, key bytes change for a tuple-element store (`:copy`).
+    check symexWalkerVersion == "987"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

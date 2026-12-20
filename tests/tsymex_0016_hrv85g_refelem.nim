@@ -14,6 +14,7 @@
 ## `tsymex_0016_hrv85h_aliasheap`.
 import std/[unittest, strutils, tables, sequtils]
 import nelli/symex
+import nelli/smt/soundness
 import ./s8cu_helpers
 
 type
@@ -109,6 +110,20 @@ proc varLocalNo(n: int) =
   var p: Pair
   viaVar(p, n)
   if keysOf(p[0]) != 3 or p[0][3] != n: symexTarget("hit")
+
+# ---- an unwritten global's table written by a callee (986->987) ----
+# The store observes nothing of the table it stores into: a hit that never
+# reads `gv` is no read of its entry value (trusted); a later read is
+# (`rsAmbient`: the witness does not carry an OrderedTable global).
+proc writeOnlyGv(n: int) =
+  discard bumpGv()
+  if n == 4: symexTarget("hit")
+proc writeOnlyGvNo(n: int) =
+  discard bumpGv()
+  if n == 4 and n != 4: symexTarget("hit")
+proc writeThenReadGv(n: int) =
+  discard bumpGv()
+  if gv[0].len == 1 and n == 4: symexTarget("hit")
 
 # ---- a seq element through a ref, the call's effect seen ----
 proc boxSeqCall(n: int) =
@@ -261,6 +276,21 @@ suite "RFC-0016 HRV-85g: a tuple element through a ref, ptr or var step":
     satTrusted ptrLocal
     unsat ptrLocalNo
 
+suite "RFC-0016 HRV-85g: an unwritten global's table written, not read":
+  test "a store into it is no read of its entry value":
+    satTrusted writeOnlyGv
+    unsat writeOnlyGvNo
+  test "a later read of it still is":
+    gv = default(Pair)   # the host's value is what the replay child holds
+    let r = pinFind(writeThenReadGv, tLabel("hit"))
+    checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+    check r.status == sxSat
+    check r.soundness.replay == rsAmbient
+    check not r.trusted
+    check r.errors.named(feGlobalHavoc)
+
 suite "RFC-0016 HRV-85g: the walker version":
   test "a version floor":
     check parseInt(symexWalkerVersion) >= 714
+    # RFC-0016 HRV-85g (986->987): a table store observes nothing of its table.
+    check parseInt(symexWalkerVersion) >= 987

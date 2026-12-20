@@ -6719,6 +6719,13 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       grown.seqOwn = own.seqOwn
       grown
   of iekTableSet:
+    # RFC-0016 HRV-85g (986->987): a store observes nothing of the table it
+    # stores into: no branch and no raise depends on it, and its parts flow
+    # into the stored table, where a later read observes them. So an
+    # unwritten global's table written but never read (`g[k] = v`; a tuple
+    # element's store reads its old value as a copy, `tupleElemTarget`) is
+    # no read of its entry value.
+    lowerAsReceiver = true
     let recv = lower(env, e.tabRecv)
     if containerRecvDeclined(recv, svTable, "`t[k] = v`"): return recv
     # RFC-0005 S8z: a literal value is shaped at the value type's width.

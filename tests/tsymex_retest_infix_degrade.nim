@@ -12,6 +12,7 @@ import std/[unittest, strutils, sequtils]
 import nelli/symex
 import nelli/smt/canonicalize
 import nelli/smt/types
+import ./s8cu_helpers
 
 proc sliceValue(x: int) =
   if x > 0:
@@ -19,13 +20,27 @@ proc sliceValue(x: int) =
     discard r
     symexTarget("after-slice")
 
+proc sliceValueNo(x: int) =
+  ## The refuting twin: the slice is built only for `x > 0`.
+  if x > 0:
+    let r = 1 .. x
+    discard r
+    if x < 0: symexTarget("after-slice-no")
+
 suite "symex re-test — unmodeled infix degrades instead of aborting compile":
 
-  test "`a .. b` in expression position: classified sxUnknown (was a macro error)":
-    let r = symexFind(sliceValue, tLabel("after-slice"))
-    check r.status == sxUnknown
-    check r.errors.len > 0
-    check r.errors.anyIt(it.kind == feUnsupportedOp)
+  test "`a .. b` in expression position: an HSlice value, exact (was a macro error, then a decline)":
+    ## An int-bounded `1 .. x` is an `HSlice[int, int]` value the walker now
+    ## models (RFC-0016 W-27b/W-27c, 0f18cf81), so the run is exact where it
+    ## once declined with `feUnsupportedOp`. Native (c and cpp, `pinFind`)
+    ## reaches the label for any `x > 0` (plain Nim c and cpp: `sl(1)`,
+    ## `sl(5)` true, `sl(0)` false, the twin false for every x tried); the twin needs `x < 0` under
+    ## `x > 0` and is `sxUnsat`.
+    let r = pinFind(sliceValue, tLabel("after-slice"))
+    check r.status == sxSat
+    check r.errors.len == 0
+    let no = pinFind(sliceValueNo, tLabel("after-slice-no"))
+    check no.status == sxUnsat
 
 suite "symex re-test infix degrade — walker version pin":
 

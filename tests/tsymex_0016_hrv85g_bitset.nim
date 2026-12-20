@@ -11,6 +11,12 @@
 ## the set stays trusted, and a later read of it stays `rsAmbient`,
 ## untrusted, `feGlobalHavoc`. A local and a parameter bit set are the
 ## controls.
+##
+## A bit-set part of a global whose entry value is not modelled (an object
+## or tuple holding a `ref` beside it, so `globalInitValue` takes it) is
+## `phHavoc` like a scalar part (992): its read settles `rsAmbient`,
+## untrusted, `feGlobalHavoc` naming the part, where it declined
+## `feGlobalReadUnmodelled`.
 import std/[unittest, strutils]
 import nelli/symex
 import nelli/smt/soundness
@@ -21,10 +27,16 @@ type
     s: set[uint8]
     k: int
   BsPair = (int, set[uint8])
+  BrObj = object
+    r: ref int
+    s: set[uint8]
+  BrPair = (ref int, set[uint8])
 
 var gs: set[uint8]
 var gob: BsObj
 var gtp: BsPair
+var gro: BrObj
+var grt: BrPair
 
 # ---- the controls: a local and a parameter bit set ----
 proc localIncl(n: uint8) =
@@ -122,6 +134,29 @@ proc tpInclRead(n: uint8) =
 proc tpInclReadNo(n: uint8) =
   gtp[1].incl n
   if n == 4 and n notin gtp[1]: symexTarget("hit")
+
+# ---- a bit-set part of a global holding a ref (entry value not modelled) ----
+proc roRead(n: uint8) =
+  if n in gro.s and n == 9: symexTarget("hit")
+proc roReadNo(n: uint8) =
+  if n in gro.s and n notin gro.s: symexTarget("hit")
+proc roInclOnly(n: uint8) =
+  gro.s.incl n
+  if n == 4: symexTarget("hit")
+proc roInclOnlyNo(n: uint8) =
+  gro.s.incl n
+  if n == 4 and n != 4: symexTarget("hit")
+proc rtRead(n: uint8) =
+  if n in grt[1] and n == 9: symexTarget("hit")
+proc rtReadNo(n: uint8) =
+  if n in grt[1] and n notin grt[1]: symexTarget("hit")
+
+proc havocNames(errs: seq[SymexErrorInfo]; part: string): bool =
+  ## Some path-tainting `feGlobalHavoc` names `part` exactly.
+  for e in errs:
+    if e.kind == feGlobalHavoc and taintsRun(e) and
+       ("module-level variable '" & part & "' is read") in e.msg:
+      return true
 
 template unsat(f: untyped) = check pinFind(f, tLabel("hit")).status == sxUnsat
 
@@ -233,6 +268,43 @@ suite "RFC-0016 HRV-85g: a bit set in a global's field or tuple element":
     check not r.trusted
     check r.errors.named(feGlobalHavoc)
     unsat tpInclReadNo
+
+suite "RFC-0016 HRV-85g: a bit-set part of a global holding a ref":
+  test "an object field's read is havoc, naming gro.s":
+    gro = BrObj(r: nil, s: {9'u8})   # the host's value the replay reads
+    let r = pinFind(roRead, tLabel("hit"))
+    checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+    check r.status == sxSat
+    check r.soundness.replay == rsAmbient
+    check not r.trusted
+    check havocNames(r.errors, "gro.s")
+    check not r.errors.named(feGlobalReadUnmodelled)
+  test "an object field's infeasible read is a trusted unsat":
+    let r = pinFind(roReadNo, tLabel("hit"))
+    checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+    check r.status == sxUnsat
+    check r.trusted
+  test "an object field's incl stays trusted":
+    let r = pinFind(roInclOnly, tLabel("hit"))
+    checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+    check r.status == sxSat
+    check r.trusted
+    unsat roInclOnlyNo
+  test "a tuple element's read is havoc, naming grt[1]":
+    grt = (nil, {9'u8})
+    let r = pinFind(rtRead, tLabel("hit"))
+    checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+    check r.status == sxSat
+    check r.soundness.replay == rsAmbient
+    check not r.trusted
+    check havocNames(r.errors, "grt[1]")
+    check not havocNames(r.errors, "grt.")
+    check not r.errors.named(feGlobalReadUnmodelled)
+  test "a tuple element's infeasible read is a trusted unsat":
+    let r = pinFind(rtReadNo, tLabel("hit"))
+    checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
+    check r.status == sxUnsat
+    check r.trusted
 
 suite "RFC-0016 HRV-85g, a builtin bit set: the walker version":
   test "a version floor":

@@ -2585,6 +2585,8 @@ task test, "Run the test suite":
             "tsymex_0016_gn8_routineglobal_link",
             # RFC-0016 K9d-int1: a case-object module global is carried (trusted, both arms natively pinned); a non-carriable one stays rsAmbient.
             "tsymex_0016_k9d_variant_global",
+            # RFC-0016 K9d-gN10: a by-value module-level `let` is carried (written through its address)
+            "tsymex_0016_k9d_let_global",
             # RFC-0016 K9d-int1: SymexResult.entryApply owns its witness copy (applied after the result is moved into a closure).
             "tsymex_0016_k9d_entryapply_lifetime",
             "tsymex_0016_k9d_helpers2",

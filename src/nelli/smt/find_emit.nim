@@ -99,16 +99,19 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
       else:
         olds.add newVarStmt(old, newCall(ident"default",
           newCall(ident"typeof", g)))
+        # RFC-0016 K9d-gN10: a by-value `let` is written through its address.
+        let assignDirect = entryAssign(g, quote do: `extId`[`pos`][1])
+        let assignConv = entryAssign(g, quote do: typeof(`g`)(`extId`[`pos`][1]))
+        let assignOld = entryAssign(g, old)
         sets.add quote do:
           `old` = `g`
           when typeof(`extId`[`pos`][1]) is typeof(`g`):
-            if `extId`[`pos`][0]: `g` = `extId`[`pos`][1]
+            if `extId`[`pos`][0]: `assignDirect`
           elif compiles(typeof(`g`)(`extId`[`pos`][1])):
             # RFC-0016 K9d-gN5b: a by-value global the reader renders as its
             # carrier (an int-width or float-width difference).
-            if `extId`[`pos`][0]: `g` = typeof(`g`)(`extId`[`pos`][1])
-        restores.add quote do:
-          `g` = `old`
+            if `extId`[`pos`][0]: `assignConv`
+        restores.add assignOld
     # RFC-0016 PRC-15g: after every fixed global holds its witness cell's
     # fields, a pointer to a witness cell of a fixed global, in a global's
     # cell or a parameter's, is that global's own pointer.

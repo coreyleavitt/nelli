@@ -2081,8 +2081,10 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 797
     # RFC-0016 PRC-55f (797->985: the lane renumbered past the K9d integration): an aggregate cursor
     # over a field path, a built value or a by-value formal is exact.
-    check symexWalkerVersion == "985"
     check parseInt(symexWalkerVersion) >= 985
+    # RFC-0016 K9d-gN10 (985->986): a by-value module-level `let` is carried by the witness (written through its address); verdicts change, key bytes change for a program with a carried let global.
+    check symexWalkerVersion == "986"
+    check parseInt(symexWalkerVersion) >= 986
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

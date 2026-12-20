@@ -156,6 +156,26 @@ proc forceRoutineGlobalOwners*(globals: openArray[NimNode]): NimNode =
       block:
         let `forced` {.used.} = `o`
 
+proc letEntryWritable*(ty: IRType): bool =
+  ## RFC-0016 K9d-gN10. Whether a module-level `let` of the by-value type
+  ## `ty` is one whose entry value the replay must set and can write through
+  ## its address: a seq (a heap buffer the walk models as free). Probed on c:
+  ## a `let` array, tuple or object with a constant initialiser is emitted as
+  ## read-only data, so a write through its address is a SIGSEGV; a `let` int
+  ## or string literal is not free to the walk at all (its value is known, so
+  ## writing a model value would contradict it). Those stay ambient/known.
+  ty != nil and ty.kind == itSeq
+
+proc entryAssign*(g, val: NimNode): NimNode =
+  ## RFC-0016 K9d-gN10. `g = val` for a carried global. A module-level `let`
+  ## cannot be assigned, so a carried by-value `let` is written through its
+  ## address; a `var` is assigned.
+  if g.kind == nnkSym and g.symKind == nskLet:
+    result = quote do:
+      cast[ptr typeof(`g`)](unsafeAddr `g`)[] = `val`
+  else:
+    result = newAssignment(g, val)
+
 proc entryGlobals*(fn: NimNode):
     seq[tuple[g: NimNode; p: IRParam; fixed: bool]] =
   ## RFC-0016 PRC-15c. The module-level `var`s of `ref`/`ptr` type `fn` can
@@ -177,8 +197,7 @@ proc entryGlobals*(fn: NimNode):
   ## child sets it), and any other global's is (`unwrittenAmbient`).
   var seen: seq[string]
   for g in calleeOuterSyms(fn):
-    let fixed = g.symKind == nskLet and letAllocGlobal(g)
-    if not isModuleGlobal(g) or (g.symKind != nskVar and not fixed): continue
+    if not isModuleGlobal(g): continue
     if not routineGlobalOwnerForceable(g): continue   # K9d-gN8
     if globalIRName(g) in seen: continue
     seen.add globalIRName(g)
@@ -187,6 +206,14 @@ proc entryGlobals*(fn: NimNode):
     # K9d-gN5b: a `ref`/`ptr` (a heap position) or a by-value type the
     # witness renders as leaves and the replay assigns back.
     if ty.kind notin {itRef, itPtr} and not entryValueCarriable(ty): continue
+    # RFC-0016 K9d-gN10: a `let` bound to an allocation of a heap type is
+    # `fixed` (its cell's fields are written); a by-value `let` is carried
+    # like a `var` and written through its address (`entryAssign`), where the
+    # backend may place it: see `letEntryWritable`.
+    let fixed = g.symKind == nskLet and ty.kind in {itRef, itPtr} and
+                letAllocGlobal(g)
+    if g.symKind == nskLet and not fixed and
+       (ty.kind in {itRef, itPtr} or not letEntryWritable(ty)): continue
     let p = IRParam(name: entryGlobalParamName(globalIRName(g)), ty: ty)
     if paramsFidelity(@[p]) != wfFaithful: continue
     result.add (g: g, p: p, fixed: fixed)
@@ -290,12 +317,14 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
             if `childWitId`[`pos`][0] and not `childWitId`[`pos`][1].isNil:
               `g`[] = `childWitId`[`pos`][1][]
       else:
+        let assignDirect = entryAssign(g, quote do: `childWitId`[`pos`][1])
+        let assignConv = entryAssign(g, quote do: typeof(`g`)(`childWitId`[`pos`][1]))
         setEntry.add quote do:
           when typeof(`childWitId`[`pos`][1]) is typeof(`g`):
-            if `childWitId`[`pos`][0]: `g` = `childWitId`[`pos`][1]
+            if `childWitId`[`pos`][0]: `assignDirect`
           elif compiles(typeof(`g`)(`childWitId`[`pos`][1])):
             # RFC-0016 K9d-gN5b: a by-value global rendered as its carrier.
-            if `childWitId`[`pos`][0]: `g` = typeof(`g`)(`childWitId`[`pos`][1])
+            if `childWitId`[`pos`][0]: `assignConv`
     let disarmPanic = bindSym"disarmReplayPanic"
     result = quote do:
       var `escId`: ref Exception = nil

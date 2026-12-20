@@ -5419,6 +5419,7 @@ func irTypeRefFree*(t: IRType): bool =
   if t == nil: return false
   case t.kind
   of itInt, itBool, itFloat32, itFloat64, itString: true
+  of itBitSet: true   ## RFC-0016 HRV-85g (990): a builtin set is one bit-vector
   of itArray: irTypeRefFree(t.elemTy)
   of itSeq: irTypeRefFree(t.seqElemTy)
   of itSet: irTypeRefFree(t.setElemTy)

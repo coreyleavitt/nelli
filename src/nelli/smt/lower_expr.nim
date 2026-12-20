@@ -1306,6 +1306,9 @@ proc lowerPtrCast*(env: Env, e: IRExpr): SymVal =
   else:
     punned(dstTid)
 
+proc lowerReceiver(env: Env, e: IRExpr): SymVal
+  ## `lower` of a receiver (`lowerAsReceiver`); defined after the flag.
+
 proc lowerBitSet*(env: Env, e: IRExpr): SymVal =
   ## RFC-0005 S8bq (item 2). An `iekBitSet` operation. The arguments are
   ## lowered in order; an element is already converted to `T` (its range
@@ -1353,7 +1356,13 @@ proc lowerBitSet*(env: Env, e: IRExpr): SymVal =
       i += 2
     return bitSetSV(acc, elemTy)
   of bsoContains, bsoIncl, bsoExcl:
-    let s = lower(env, e.bsArgs[0])
+    # RFC-0016 HRV-85g (990): `incl`/`excl` observe nothing of the set's
+    # old value (it flows only back into the set, which `s = incl(s, k)`
+    # writes; no branch or raise depends on it), so the set is lowered as
+    # a receiver, as `iekSetIncl` lowers a HashSet's: an unwritten global's
+    # entry value is not read by them. A later read of the set observes it.
+    let s = if e.bsOp == bsoContains: lower(env, e.bsArgs[0])
+            else: lowerReceiver(env, e.bsArgs[0])
     let k = bsKeyCell(lower(env, e.bsArgs[1]))
     if s.kind != svBitSet: return fault("the set lowered to a " &
                                         plainEnglishSymValKind(s.kind))
@@ -4694,6 +4703,11 @@ var lowerAsReceiver* {.threadvar.}: bool
   ## Set by an access arm (`iekField`, `iekIndex`, `isIndex`) right before
   ## it lowers its receiver; consumed at `lower`'s entry. A receiver's value
   ## is not observed by itself: the access's result is.
+
+proc lowerReceiver(env: Env, e: IRExpr): SymVal =
+  ## RFC-0016 HRV-85g (990). `e` lowered as a receiver (`lowerAsReceiver`).
+  lowerAsReceiver = true
+  lower(env, e)
 
 proc glUnwrittenFresh*(ctx: Z3Context) =
   ## A new context is a new run: no unwritten leaf is live.

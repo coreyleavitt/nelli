@@ -466,6 +466,12 @@ proc globalVarTy(name: string): IRType =
        ntyArray, ntyTuple, ntyObject, ntySequence, ntyDistinct, ntyRange,
        ntyGenericInst}:
     result = classifyType(sym).ty
+  elif sym != nil and sym.typeKind == ntySet:
+    # RFC-0016 HRV-85g (990): a builtin `set[T]` the walk holds as one
+    # bit-vector (`itBitSet`). Untyped, its read was an `int` stand-in and
+    # its first `incl` faulted (`weInternalWalkerFault`).
+    let ty = classifyType(sym).ty
+    if ty != nil and ty.kind == itBitSet: result = ty
   globalTyCache[name] = result
 
 var nativeRoutineSyms {.compileTime.}: Table[string, NimNode]
@@ -22216,6 +22222,8 @@ proc bitSetLvalueStable(n: NimNode): bool =
                                               nskConst, nskForVar}))
   else: false  # k2: fail-closed: false: incl/excl declines feUnsupportedOp
 
+proc markFieldChainCopy(ir: IRExpr)
+
 proc parseBitSetInclExcl(n: NimNode; preamble: var seq[IRStmt];
                          ctx: ParseCtx): IRStmt =
   ## RFC-0005 S8bq (item 2). The statement `incl(s, k)` / `excl(s, k)` on a
@@ -22235,7 +22243,19 @@ proc parseBitSetInclExcl(n: NimNode; preamble: var seq[IRStmt];
       "`" & name & "` on `" & lv.repr & "` with `" & n[2].repr & "`: the " &
         "element may move the location it writes (feUnsupportedOp)",
       name & " on a location its element may move (feUnsupportedOp)")
-  let cur = parseAtomicOperand(lv, preamble, ctx)
+  # RFC-0016 HRV-85g (990): `incl`/`excl` observe nothing of the set's old
+  # value (`lowerBitSet` lowers a variable operand as a receiver), so a
+  # field-only chain's read carries it into the rebuild by a copy (`vCopy`),
+  # as a non-observing mutation of a field does (`nonObservingOps`); the
+  # read is hoisted as `parseAtomicOperand` hoists it.
+  let curIR = parseExpr(lv, preamble, ctx)
+  if curIR.kind == iekField: markFieldChainCopy(curIR)
+  let cur =
+    if ctx.inGuardCond or isAtomicIR(curIR) or lv.typeKind == ntyNone: curIR
+    else:
+      let tmp = freshSynth(ctx, "atomic")
+      preamble.add mkLet(tmp, classifyType(lv).ty, curIR)
+      mkVar(tmp)
   let k = parseAtomicOperand(n[2], preamble, ctx)
   let op = if name == "incl": bsoIncl else: bsoExcl
   parseAsgn(nnkAsgn.newTree(lv, newEmptyNode()),

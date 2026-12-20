@@ -2092,7 +2092,9 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 989
     # RFC-0016 HRV-85g, the table-global remainder (989->990): an unwritten Table or OrderedTable global's entry value is the free table a parameter of its type gets (`feGlobalHavoc`, `rsAmbient`; an infeasible target a trusted `sxUnsat`), not a decline; a positional tuple element is named `gv[0]`; verdicts change, no key bytes change.
     check parseInt(symexWalkerVersion) >= 990
-    check symexWalkerVersion == "990"
+    # RFC-0016 HRV-85g, a builtin bit set (990->991): a bit-set global is typed and its entry value modelled (bare, a field, a tuple element); its incl/excl is no read of it. Verdicts change (sxUnknown -> sxSat/sxUnsat); key bytes change for a program reading a bit-set global.
+    check parseInt(symexWalkerVersion) >= 991
+    check symexWalkerVersion == "991"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

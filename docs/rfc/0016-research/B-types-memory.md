@@ -109,7 +109,7 @@ or not probed).
 | `swap(a, b)` | modelled (read both, write both) on pure lvalues; a call in either lvalue declines | `:17793-17804` (read); `va_swap_k` (ran) | none | PRC-28 |
 | `zeroMem` / `copyMem` / `moveMem` on `addr x` | walker fault (FieldDefect) | — | — | PRC-16 |
 | `GC_ref`, `create`, `alloc0` behind a cast, `new(p, finalizer)` | declines / compile stop history | — | — | PRC-17..20, CRH-02 |
-| globals vs locals: entry value of a literal-initialised global | fresh (deliberate); a false `sxSat` from it is refuted only by replay | — | — | AUD-09 |
+| globals vs locals: entry value of a literal-initialised global | fresh (deliberate); a false `sxSat` from it is refuted only by replay. Restated after K9d-gN (walker 979): carried as an input of the witness, so the hit is a replay-confirmed `sxSat` (`tsymex_0016_k5b_refusals`) | — | — | AUD-09 |
 | closure capture of a local `var` (`inc c` in a lambda) | modelled-exact (ran `va_clo_*`) | — | p_varalias | — |
 | seq/string growth while a by-value formal holds the old payload (`wrStr(gs)` adds to `gs`) | declined (by-value: callee reaches `gs` by name) (ran `sv_grow_*`, also the loop budget) | — | — | PRC-04 |
 | Table value views: `mgetOrPut`, `t[k]` var, `withValue`, `hasKeyOrPut` | `mgetOrPut` modelled (22 sites); `withValue`/`hasKeyOrPut` have no arm (0 hits) → body-walked or declined; `t.clear`, `t.pop` decline | `dsl_parser.nim` grep counts (read) | — | PRC-05 |

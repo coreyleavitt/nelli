@@ -32,6 +32,9 @@ var gLit = 5
 proc sLitGlobal(x: int) =
   if gLit == 6 and x == 1: symexTarget("hit")
 
+proc sLitGlobalUnsat(x: int) =
+  if gLit == 6 and gLit == 7 and x == 1: symexTarget("hit")
+
 proc cell(k: static string): CellKey = cellKey(axBuild, k)
 
 suite "K5b: the build axis has a cell for every refusal":
@@ -177,11 +180,28 @@ suite "K5b: the hazards that stay (never cells)":
              "; opting in changes the settings key")
 
   test "AUD-09: a literal-initialised var global is not read at its initialiser":
-    # Natively `gLit` is 5 on entry, so the target is unreachable; the walker
-    # does not claim that: it answers sxUnknown, never a trusted verdict.
+    # Natively `gLit` is 5 on entry, so the target is unreachable from the
+    # initialiser. The walker does not read the initialiser: the entry value
+    # is a carried input of the witness (K9d-gN, walker 979), so the hit is a
+    # trusted, replay-confirmed sxSat whose witness sets gLit to 6, never 5.
     let r = symexFind(sLitGlobal, tLabel("hit"), pinSettingsConst)
+    var witnessEntry = -1
+    if r.entryApply.apply != nil:
+      r.entryApply.apply()
+      witnessEntry = gLit
+      r.entryApply.restore()
     pinNever(cell"semantics/globalLiteralEntry",
-             gLit == 5 and r.status == sxUnknown and not r.trusted,
+             gLit == 5 and r.status == sxSat and
+             r.soundness.replay == rsConfirmed and r.trusted and
+             witnessEntry == 6 and gLit == 5,
+             "native entry value " & $gLit & "; walker verdict " & $r.status &
+             " " & $r.soundness.replay & "; witness entry value " &
+             $witnessEntry)
+
+  test "AUD-09: no initialiser value makes the carried entry value two things":
+    let r = symexFind(sLitGlobalUnsat, tLabel("hit"), pinSettingsConst)
+    pinNever(cell"semantics/globalLiteralEntry",
+             gLit == 5 and r.status != sxSat,
              "native entry value " & $gLit & "; walker verdict " & $r.status)
 
   test "W-52: sizeof is the host's":

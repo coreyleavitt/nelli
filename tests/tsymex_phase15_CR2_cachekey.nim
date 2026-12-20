@@ -2096,7 +2096,9 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 991
     # RFC-0016 HRV-85g, a bit-set part (991->992): a bit-set part of a global holding a ref beside it is phHavoc; its read settles rsAmbient (feGlobalHavoc) where it declined feGlobalReadUnmodelled. Verdicts change (sxUnknown -> sxSat/sxUnsat).
     check parseInt(symexWalkerVersion) >= 992
-    check symexWalkerVersion == "992"
+    # RFC-0016 PRC-05u' (992->993): a character store at a symbolic index unrolls whenever the string's length is read off its structure (knownStrLen), not only when Z3_simplify folds it; a store into a string an earlier byte store built no longer takes seq.mapi. Verdicts change (sxUnknown -> sxSat/sxUnsat).
+    check parseInt(symexWalkerVersion) >= 993
+    check symexWalkerVersion == "993"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

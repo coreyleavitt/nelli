@@ -785,6 +785,91 @@ proc smallNumeral*(ctx: Z3Context; t: RawZ3Ast): Option[int] =
   if v < -(1'i64 shl 31) or v > (1'i64 shl 31): return
   some(int(v))
 
+proc appKindOf(ctx: Z3Context; t: RawZ3Ast): int =
+  ord(Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw, Z3_to_app(ctx.raw, t))))
+
+proc knownStrLen*(ctx: Z3Context; t: Z3String): int =
+  ## RFC-0016 PRC-05u'. The length every model gives `t`, read off its
+  ## structure, or -1. `Z3_simplify` folds `str.len` of a literal and of a
+  ## concatenation of literals, but not of `str.from_code(ubv_to_int(c))`,
+  ## the one-character string a byte `c` makes (`needleAsStr`): `from_code`
+  ## of a code past the alphabet is `""`, and the simplifier does not read
+  ## the code's range off the bit-vector's width. Every code an unsigned
+  ## bit-vector of at most 17 bits holds is a character (Z3's alphabet ends
+  ## at 0x2FFFF), so that string's length is 1. The rest:
+  ##   - a literal: its length;
+  ##   - `str.++`: the sum of the parts';
+  ##   - `str.substr(s, i, n)`, `str.at(s, i)`: from `s`'s, `i` and `n`
+  ##     numerals;
+  ##   - `ite(c, a, b)`: the arms' when they agree.
+  ## A string a character store at a symbolic index splices together
+  ## (`strSetAtValue`'s unrolled form) is all of these, so a second store
+  ## into it unrolls as the first did. Operators are matched by kind, read
+  ## off terms built here (`isConcatApp`).
+  let sv = mkStringVar(ctx, "__prc05u_len_s")
+  let iv = mkIntVar(ctx, "__prc05u_len_i")
+  let bv = mkBitVecVar[8](ctx, "__prc05u_len_b")
+  let pCat = sv & sv
+  let pSub = substr(sv, iv, iv)
+  let pAt = at(sv, iv)
+  let pCode = wrap[Z3String](ctx, ctx.checkErr Z3_mk_string_from_code(ctx.raw,
+                                                                      iv.raw))
+  let pU2I = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_bv2int(ctx.raw, bv.raw, false))
+  let kCat = appKindOf(ctx, pCat.raw)
+  let kSub = appKindOf(ctx, pSub.raw)
+  let kAt = appKindOf(ctx, pAt.raw)
+  let kCode = appKindOf(ctx, pCode.raw)
+  let kU2I = appKindOf(ctx, pU2I.raw)
+  var memo = initTable[int, int]()
+  proc go(t: RawZ3Ast; depth: int): int =
+    let id = astId(ctx, t)
+    if id in memo: return memo[id]
+    result = -1
+    if Z3_is_string(ctx.raw, t):
+      result = int(Z3_get_string_length(ctx.raw, t))
+    elif depth < 64 and Z3_get_ast_kind(ctx.raw, t) == Z3_APP_AST:
+      let app = Z3_to_app(ctx.raw, t)
+      let k = appKindOf(ctx, t)
+      let n = int(Z3_get_app_num_args(ctx.raw, app))
+      template arg(i: int): RawZ3Ast = Z3_get_app_arg(ctx.raw, app, cuint(i))
+      if k == kCat and n >= 2:
+        var sum = 0
+        for i in 0 ..< n:
+          let b = go(arg(i), depth + 1)
+          if b < 0: (sum = -1; break)
+          sum += b
+        result = sum
+      elif k == kCode and n == 1:
+        let c = arg(0)
+        let lit = smallNumeral(ctx, c)
+        if lit.isSome:
+          if lit.get >= 0 and lit.get <= 0x2FFFF: result = 1
+          elif lit.get < 0: result = 0
+        elif Z3_get_ast_kind(ctx.raw, c) == Z3_APP_AST and
+             appKindOf(ctx, c) == kU2I and
+             Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, c)) == 1:
+          let x = Z3_get_app_arg(ctx.raw, Z3_to_app(ctx.raw, c), 0)
+          if Z3_get_bv_sort_size(ctx.raw, Z3_get_sort(ctx.raw, x)) <= 17:
+            result = 1
+      elif (k == kSub and n == 3) or (k == kAt and n == 2):
+        let whole = go(arg(0), depth + 1)
+        let i = smallNumeral(ctx, arg(1))
+        let m = if k == kAt: some(1) else: smallNumeral(ctx, arg(2))
+        if whole >= 0 and i.isSome and m.isSome:
+          result =
+            if i.get < 0 or i.get >= whole or m.get <= 0: 0
+            else: min(m.get, whole - i.get)
+      elif isIteApp(ctx, t):
+        let x = go(arg(1), depth + 1)
+        if x >= 0 and go(arg(2), depth + 1) == x: result = x
+    memo[id] = result
+  result = go(t.raw, 0)
+  if result < 0:
+    let folded = simplify(len(t))
+    if getAstKind(folded) == akNumeral:
+      try: result = parseInt(getNumeralString(folded))
+      except CatchableError: result = -1
+
 # ---- RFC-0016 HRV-73d: `toHex(s: string)`, a byte string's hex digits --------
 #
 # `toHex(s)` (strutils) writes byte `i` of `s` as two upper-case hex digits at

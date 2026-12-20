@@ -1405,16 +1405,20 @@ proc strSetAtValue*(s: Z3String; i: Z3Int; cv: SymVal): SymVal =
   ## RFC-0005 S8ca; RFC-0016 W-42. `s` with the byte at `i` replaced by `cv`:
   ## the term `iekStrSetAt` lowers to, without its bounds sink (a caller that
   ## has read `s[i]` already forked the IndexDefect).
-  let lenFold = simplify(len(s))
-  if getAstKind(lenFold) == akNumeral:
-    # A string of known length (at most `strSetAtUnroll`): one splice per
-    # position, chosen by `i` (`ite`), each at constant offsets. The
-    # splice at a symbolic `i` took Z3 minutes to refute an UNSAT query
-    # (`s[k] = 'z'` then `s[k] != 'z'`: 110-350 s each, measured, and as
-    # long through `seq.mapi`); the unrolled form decides it at once.
-    var n = -1
-    try: n = parseInt(getNumeralString(lenFold))
-    except CatchableError: n = -1
+  # A string of known length (at most `strSetAtUnroll`): one splice per
+  # position, chosen by `i` (`ite`), each at constant offsets. The
+  # splice at a symbolic `i` took Z3 minutes to refute an UNSAT query
+  # (`s[k] = 'z'` then `s[k] != 'z'`: 110-350 s each, measured, and as
+  # long through `seq.mapi`); the unrolled form decides it at once.
+  # RFC-0016 PRC-05u': the length is read off the string's structure
+  # (`knownStrLen`), not only `Z3_simplify`'s fold, which leaves a byte's
+  # one-character string (`gstr[0] = gstr[0]`) unknown. `swap(p[][0],
+  # p[][n])` over "ab" then took `seq.mapi`, which Z3 5.1 left undecided
+  # at the full 20M `seqQueryRLimit` (a SAT the unrolled form finds in
+  # 0.46M units); it had been decided only because the query also held an
+  # input cell's unrelated well-formedness facts, until 114mt dropped them.
+  block:
+    let n = knownStrLen(requireCurrentContext(), s)
     if n >= 0 and n <= strSetAtUnroll:
       let ctx = requireCurrentContext()
       let c = needleAsStr(cv, "iekStrSetAt")

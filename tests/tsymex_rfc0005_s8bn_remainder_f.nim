@@ -120,6 +120,12 @@ proc sutGenDown(k: int) =
 proc sutGenValue(p: GPair8[int, int]) =
   if p.a == 5 and p.b.len == 1 and p.b[0] == 2: symexTarget("gv")
 
+proc sutGenList2(n: GNode8[int]) =
+  ## HRV-114ab9a: the placeholder the recursive instance leaves for its own
+  ## `next` is resolved in the pointee shapes at parse time (no typed node).
+  if n != nil and n.next != nil and n.next.next != nil and
+     n.next.next.v == 6: symexTarget("gl2")
+
 proc sutGenList(n: GNode8[int]) =
   if n != nil and n.next != nil and n.next.v == 4: symexTarget("gl")
 
@@ -144,6 +150,12 @@ suite "S8bn (8b): generic hierarchies":
     ## RED: sxUnknown, `feUnsupportedParamType`.
     confirmed(sutGenValue, "gv")
     confirmed(sutGenList, "gl")
+
+  test "a recursive generic ref parses (pointee shapes of an untyped instance)":
+    let n = GNode8[int](v: 1, next: GNode8[int](v: 2, next: GNode8[int](v: 6)))
+    sutGenList2(n)
+    check n.next.next.v == 6
+    confirmed(sutGenList2, "gl2")
 
 suite "S8bn: walker version":
 

@@ -2222,6 +2222,10 @@ proc classifyGenericInstance(head, impl: NimNode;
     var inst = nnkBracketExpr.newTree(head)
     for a in args: inst.add a.node
     witnessTypeSyms[id] = inst
+    # HRV-114ab9a: `inst` is built here and carries no type, so a reader
+    # that classifies the witness symbol (`collectPointeeShapes`) must not
+    # `getTypeInst` it.
+    syntheticTypes.add inst
     ph.typeKey = id
     return unranged(case wrap
       of nnkRefTy: tRef(ph)

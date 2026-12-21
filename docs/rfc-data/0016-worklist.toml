@@ -2865,7 +2865,7 @@ cells = []
 [[row]]
 id = "AUD-09"
 table = "5.8d"
-title = "A `var` global initialised by a literal is not read at its initialiser: its entry value is fresh. A deliberate sound choice (S8as item 3)"
+title = "A `var` global initialised by a literal is not read at its initialiser: its entry value is fresh. A deliberate sound choice (S8as item 3). Restated after K9d-gN (walker 979): the entry value is a carried input of the witness, so a hit through it is a trusted, replay-confirmed `sxSat` whose witness sets the global (`tsymex_0016_k5b_refusals`: native 5, witness 6); the initialiser is still never read, and the earlier `sxUnknown` answer (a false `sxSat` refuted by replay) no longer applies"
 class = "precision"
 state = "never"
 note = ": stays by design: `never(reason)` cell, written by K1a-test"

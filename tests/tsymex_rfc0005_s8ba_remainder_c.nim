@@ -179,9 +179,18 @@ suite "S8ba (5): split terms are built once, in a fixed order":
   test "B1-1 stays under its unit ceiling":
     symexQueryStats = @[]
     let r = pinFind(opDataStyleSlice, tLabel("opdata_slice_sat"))
-    var units = 0
-    for q in symexQueryStats: units += q.rlimitDelta
+    # The ceilings below were sourced in raw Z3 units, before RFC-0016
+    # HANG-1 began charging a sequence search `seqSearchUnitWeight` times
+    # its units against the walk budget. HANG-1 keeps the raw count as
+    # `rawDelta` for this reading (the solver's own work), as
+    # `tsymex_rfc0005_s8bm_stability` reads it. The charged total is a
+    # recorded reading here, not the gate (417,522 at walker 993).
+    var units, charged = 0
+    for q in symexQueryStats:
+      units += q.rawDelta
+      charged += q.rlimitDelta
     checkpoint symexQueryStatsSummary()
+    checkpoint "units=" & $units & " charged=" & $charged
     check r.status == sxSat
     ## A ceiling per linked Z3. S8ba measured 187199 units here on 5.1
     ## (380570 run alone) and 2293304 on 4.13.4, on S8au. The eager

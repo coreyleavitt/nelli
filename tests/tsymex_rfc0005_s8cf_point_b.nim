@@ -14,7 +14,12 @@ import nelli/smt/runtime
 import ./s8cu_helpers
 
 proc units(): int =
-  for st in symexQueryStats: result += st.rlimitDelta
+  ## The solver's own work, in raw Z3 units. The ceilings below were
+  ## sourced on 2026-11-02, before RFC-0016 HANG-1 (dacf81aa) began charging
+  ## a sequence search `seqSearchUnitWeight` times its units against the walk
+  ## budget; HANG-1 keeps the raw count as `rawDelta` for this reading, as
+  ## `tsymex_rfc0005_s8bm_stability` reads it.
+  for st in symexQueryStats: result += st.rawDelta
 
 proc lastLiteral() =
   let s = "abcde"

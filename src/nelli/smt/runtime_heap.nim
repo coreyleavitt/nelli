@@ -1006,7 +1006,7 @@ proc ownFactAtoms(ctx: Z3Context; facts: openArray[Z3Bool]):
   let pc = probeContext()
   let px = mkIntVar(pc, "__int135_probe_x")
   let py = mkIntVar(pc, "__int135_probe_y")
-  let pe = wrap[Z3Bool](pc, pc.checkErr Z3_mk_eq(pc.raw, px.raw, py.raw))
+  let pe = wrap[Z3Bool](pc, checkedEq(pc, px.raw, py.raw))
   let pb = mkBoolVar(pc, "__int135_probe_b")
   let ownFactKinds = (eq: ownDeclKind(toAnyAst(pe)),
                       andK: ownDeclKind(toAnyAst(pb and pe)),
@@ -1059,7 +1059,7 @@ proc strOwnCellKnown(ctx: Z3Context; p: Path; key: string;
   for (x, y) in atoms.neqs:
     for (u, v) in [(x, y), (y, x)]:
       flag = simplify(substitute(flag, wrap[Z3AnyAst](ctx,
-        ctx.checkErr Z3_mk_eq(ctx.raw, u.raw, v.raw)), toAnyAst(mkBool(false))))
+        checkedEq(ctx, u.raw, v.raw)), toAnyAst(mkBool(false))))
   if decided() == Z3_L_TRUE: return true
   if decided() == Z3_L_FALSE: return false
   for (x, y) in atoms.eqs:

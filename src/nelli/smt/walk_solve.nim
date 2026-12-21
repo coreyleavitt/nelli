@@ -5263,9 +5263,9 @@ proc ensureBvIntFormKinds() =
     bv2nat: kindOf(ctx.checkErr Z3_mk_bv2int(r, xr, false), [xr]),
     sbv2int: kindOf(ctx.checkErr Z3_mk_bv2int(r, xr, true), [xr]),
     int2bv: kindOf(ctx.checkErr Z3_mk_int2bv(r, 8, ir), [ir]),
-    eq: kindOf(ctx.checkErr Z3_mk_eq(r, xr, yr), [xr, yr]),
+    eq: kindOf(checkedEq(ctx, xr, yr), [xr, yr]),
     iff: kindOf(ctx.checkErr Z3_mk_iff(r, pr, qr), [pr, qr]),
-    ite: kindOf(ctx.checkErr Z3_mk_ite(r, pr, xr, yr), [pr, xr, yr]),
+    ite: kindOf(checkedIte(ctx, pr, xr, yr), [pr, xr, yr]),
     andK: kindOf(two(Z3_mk_and, pr, qr), [pr, qr]),
     orK: kindOf(two(Z3_mk_or, pr, qr), [pr, qr]),
     notK: kindOf(ctx.checkErr Z3_mk_not(r, pr), [pr]),
@@ -5400,13 +5400,13 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
     ## it differ by less than `2^w`).
     result = fresh(w)
     let q = keep(ctx.checkErr Z3_mk_fresh_const(r, "__bvi_q", intSort))
-    side.add keep(ctx.checkErr Z3_mk_eq(r, result,
+    side.add keep(checkedEq(ctx, result,
       nary(Z3_mk_sub, @[e, nary(Z3_mk_mul, @[pow2(w), q])])))
     side.add keep(ctx.checkErr Z3_mk_implies(r,
       nary(Z3_mk_and, @[le(lo(w), e), le(e, hi(w))]),
-      keep(ctx.checkErr Z3_mk_eq(r, q, lit(0)))))
+      keep(checkedEq(ctx, q, lit(0)))))
   proc unsignedOf(v: RawZ3Ast; w: int): RawZ3Ast =
-    keep(ctx.checkErr Z3_mk_ite(r, lt(v, lit(0)),
+    keep(checkedIte(ctx, lt(v, lit(0)),
                                 nary(Z3_mk_add, @[v, pow2(w)]), v))
   proc widthOf(t: RawZ3Ast): int =
     let s = Z3_get_sort(r, t)
@@ -5570,10 +5570,10 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
     elif k == K.int2bv:
       result = wrapW(args[0], w)
     elif k == K.ite:
-      result = keep(ctx.checkErr Z3_mk_ite(r, args[0], args[1], args[2]))
+      result = keep(checkedIte(ctx, args[0], args[1], args[2]))
     elif k == K.eq or k == K.iff:
       if n != 2: return default(RawZ3Ast)
-      result = keep(ctx.checkErr Z3_mk_eq(r, args[0], args[1]))
+      result = keep(checkedEq(ctx, args[0], args[1]))
     elif k == K.distinctK: result = nary(Z3_mk_distinct, args)
     elif k == K.andK: result = nary(Z3_mk_and, args)
     elif k == K.orK: result = nary(Z3_mk_or, args)
@@ -5630,7 +5630,7 @@ proc bvIntFormPins*(ctx: Z3Context; form: BvIntForm; s: Z3Solver): seq[Z3Bool] =
     let u = if w >= 64: cast[uint64](n)
             else: cast[uint64](n) and ((1'u64 shl w) - 1)
     let lit = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_unsigned_int64(r, u, srt))
-    result.add wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_eq(r, bv.raw, lit.raw))
+    result.add wrap[Z3Bool](ctx, checkedEq(ctx, bv.raw, lit.raw))
 
 const abstractionRounds* = 3
   ## RFC-0016 PRC-41b. The SAT rounds `familyAbstractionCheck` tries before
@@ -5753,7 +5753,7 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
       for a in app.args: st.add a
     true
   proc eqAny(a, b: Z3AnyAst): Z3Bool =
-    wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_eq(ctx.raw, a.raw, b.raw))
+    wrap[Z3Bool](ctx, checkedEq(ctx, a.raw, b.raw))
   template atPoint(m: Z3Model; leaves: static bool; bail: untyped) =
     ## Confirms the operand point `m` chose: returns the decided SAT, runs
     ## `bail` when the point cannot be judged, else refines (`blocks`).
@@ -5927,7 +5927,7 @@ proc nativeUnconfirmed*(ctx: Z3Context; sites: seq[int]; m: Z3Model): string =
     let nv = st.native(ctx, st.family, avs)
     let tv = m.eval(st.term, modelCompletion = true)
     let ok = nv.isSome and foldedBoolValue(wrap[Z3Bool](ctx,
-      ctx.checkErr Z3_mk_eq(ctx.raw, tv.raw, nv.get.raw))) == Z3_L_TRUE
+      checkedEq(ctx, tv.raw, nv.get.raw))) == Z3_L_TRUE
     if not ok and st.family notin bad: bad.add st.family
   if bad.len > 0:
     result = "libmUnconfirmed: the query holds a libm call (" &

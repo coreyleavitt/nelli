@@ -14442,7 +14442,7 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
       # graph past `flattenCellCap` (a cycle) gives no prediction.
       if p == nil or o.len > flattenCellCap: return false
       let ctx = requireCurrentContext()
-      let isNilRef = wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_eq(ctx.raw,
+      let isNilRef = wrap[Z3Bool](ctx, checkedEq(ctx,
         sv.refAst.raw, refNilAst(sv).raw))
       let nilNow = m.evalBool(isNilRef, modelCompletion = true)
       o.add refTagCell(nilNow)

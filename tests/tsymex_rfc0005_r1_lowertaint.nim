@@ -13,7 +13,7 @@
 ## natively unreachable.
 ##
 ## Each row runs the routine natively (`native`) beside the walk's verdict.
-import std/[unittest, tables]
+import std/[unittest, tables, strutils]
 import nelli
 import nelli/symex
 import ./s8cu_helpers
@@ -68,7 +68,29 @@ proc clean(r: SymexResult): bool =
   r.status == sxSat and r.soundness.pathTaint == {} and
     r.soundness.replay == rsNotNeeded
 
+# `gN` is a carried witness input (K9d-gN, walker 979): the walk chooses its
+# entry value (5), the witness records it, and the native replay applies it
+# through `entryApply` and restores it. The decline (`feGlobalHavoc`) still
+# taints the path, but the hit is real at that entry value, so it is a trusted
+# `rsConfirmed` sxSat. Both sides are pinned natively: at the witness's entry
+# value the routine hits; at the natural entry value 0 it does not.
+template witnessHits(r: untyped; call: untyped) =
+  var entry = -1
+  var atWitness = "unset"
+  if r.entryApply.apply != nil:
+    r.entryApply.apply()
+    entry = gN
+    atWitness = native(call)
+    r.entryApply.restore()
+  check entry == 5
+  check atWitness == "hit"
+  check gN == 0
+  check native(call) == "ran"
+
 suite "R1-04: a lowering decline taints the path that produced it":
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 979   # K9d-gN: gN is carried
+
 
   test "variant constructor over a forked discriminator":
     check native(ctorFork(4)) == "ran"
@@ -78,14 +100,22 @@ suite "R1-04: a lowering decline taints the path that produced it":
     checkpoint $r.status & " " & $r.soundness.pathTaint & " " &
       $r.soundness.replay
     check not r.clean                # was a clean sxSat
-    check not trusted(r) or r.status == sxUnsat
+    check r.status == sxSat          # k9d-witness: the carried gN is replayed
+    check r.errors.named(feGlobalHavoc)
+    check r.trusted
+    check r.soundness.replay == rsConfirmed
+    witnessHits(r, ctorFork(4))
 
   test "variant constructor on one path":
     check native(ctorOne(4, opWrq)) == "ran"
     let r = symexFind(ctorOne, tLabel("hit"))
     checkpoint show(r.errors)
     check not r.clean
-    check not trusted(r) or r.status == sxUnsat
+    check r.status == sxSat          # k9d-witness: the carried gN is replayed
+    check r.errors.named(feGlobalHavoc)
+    check r.trusted
+    check r.soundness.replay == rsConfirmed
+    witnessHits(r, ctorOne(4, opWrq))
 
   test "controls: a known plain field decides":
     check native(ctorKnown(5)) == "hit"

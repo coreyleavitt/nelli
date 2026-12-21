@@ -104,7 +104,10 @@ const
             "Z3_model_eval", "Z3_model_get_const_interp",
             "Z3_func_interp_get_else", "Z3_func_interp_get_entry",
             "Z3_ast_vector_get", "Z3_pattern_to_ast", "Z3_ast_map_find",
-            "Z3_solver_get_model", "Z3_solver_get_proof"]
+            "Z3_solver_get_model", "Z3_solver_get_proof",
+            # RFC-0005 S8m's sort-checked builders (`z3check.nim`): each one
+            # calls its `Z3_mk_*` builder, so it makes an AST like one.
+            "checkedStore", "checkedSelect", "checkedIte", "checkedEq"]
   ## Calls that return a handle BORROWED from their first handle argument: the
   ## result lives only as long as that parent does.
   borrowGetters = ["Z3_get_app_arg", "Z3_get_app_decl", "Z3_get_sort",

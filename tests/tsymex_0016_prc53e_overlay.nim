@@ -454,7 +454,20 @@ suite "RFC-0016 PRC-53e: a hooked multi-variant (c)":
       discard pinExact(hZeroSat, uk, domain = du2)
       discard pinExact(hOther, uk, domain = du2)
 
+# `onlyPacked` admits an object whose ONE pragma is `packed`: a packed object
+# that carries another pragma stays the pragma row's decline.
+type
+  PkMix {.packed, final.} = object
+    a: int8
+    b: int32
+
+proc pkMixHit(x: int) =
+  let r = PkMix(a: 1, b: 2)
+  if r.b == 2 and x == 5: symexTarget("hit")
+
 suite "RFC-0016 PRC-53e: a packed object":
+  test "a packed object with another pragma declines by the pragma row":
+    pinDecline(pkMixHit, pk, feUnsupportedOp, needle = "pragma:type/packed")
   test "one `case` part: the overlay is the derived packed layout":
     when defined(cpp):
       ubOnly(pkB)

@@ -66,6 +66,8 @@ proc d6d(x: float) =
 suite "W-36f formatFloat: ffDefault at the default precision 16":
   test "fixed and exponent style, the sign, zero":
     check pinFind(d1, tLabel("hit")).status == sxSat
+    check pinFind(d1, tLabel("hit"),
+                  cell = cellKey(axStdlibBody, "strutils.formatBiggestFloat")).status == sxSat
     check pinFind(d1d, tLabel("hit")).status == sxUnsat
     check pinFind(d2, tLabel("hit")).status == sxSat
     check pinFind(d2d, tLabel("hit")).status == sxUnsat
@@ -345,6 +347,8 @@ proc is4d(s: seq[int]) =
 suite "W-36f algorithm.isSorted":
   test "a concrete length, the default comparator and Descending":
     check pinFind(is1, tLabel("hit")).status == sxSat
+    check pinFind(is1, tLabel("hit"),
+                  cell = cellKey(axStdlibBody, "algorithm.isSorted")).status == sxSat
     check pinFind(is1d, tLabel("hit")).status == sxUnsat
     check pinFind(is2, tLabel("hit")).status == sxSat
     check pinFind(is2d, tLabel("hit")).status == sxUnsat

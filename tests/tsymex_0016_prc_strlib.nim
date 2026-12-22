@@ -227,6 +227,8 @@ proc bsEmpty(x: int) =
 suite "PRC-STRLIB: algorithm.binarySearch":
   test "a literal sorted seq, int key":
     check pinFind(bsHit, tLabel("hit")).status == sxSat
+    check pinFind(bsHit, tLabel("hit"),
+                  cell = cellKey(axStdlibBody, "algorithm.binarySearch")).status == sxSat
     check pinFind(bsHitDead, tLabel("hit")).status == sxUnsat
     check pinFind(bsMiss, tLabel("hit")).status == sxSat
     check pinFind(bsMissDead, tLabel("hit")).status == sxUnsat

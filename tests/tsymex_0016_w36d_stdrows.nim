@@ -166,6 +166,8 @@ suite "W-36d: cmp let, sorted with a closure, sort, formatFloat":
     check pinFind(sc1, tLabel("hit")).status == sxSat
     check pinFind(sc1d, tLabel("hit")).status == sxUnsat
     check pinFind(sc2, tLabel("hit")).status == sxSat
+    check pinFind(sc2, tLabel("hit"),
+                  cell = cellKey(axStdlibBody, "algorithm.mergeAlt")).status == sxSat
     check pinFind(sc2d, tLabel("hit")).status == sxUnsat
     check pinFind(sc3, tLabel("hit")).status == sxSat
     check pinFind(sc3d, tLabel("hit")).status == sxUnsat

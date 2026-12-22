@@ -41,6 +41,12 @@ suite "PRC-STRLIB-b: toSeq(a .. b)":
     check pinFind(tsEmptyDead, tLabel("hit")).status == sxUnsat
   test "a symbolic upper bound":
     check pinFind(tsSym, tLabel("hit")).status == sxSat
+    check pinFind(tsSym, tLabel("hit"),
+                  cell = cellKey(axStdlibBody, "system...")).status == sxSat
+    check pinFind(tsSym, tLabel("hit"),
+                  cell = cellKey(axStdlibBody, "system.HSlice")).status == sxSat
+    check pinFind(tsSym, tLabel("hit"),
+                  cell = cellKey(axStdlibBody, "system.len")).status == sxSat
     check pinFind(tsSymDead, tLabel("hit")).status == sxUnsat
 
 # ---- splitWhitespace ----------------------------------------------------------

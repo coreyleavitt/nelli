@@ -121,6 +121,8 @@ suite "symex Phase 15 — F6 std/math float ops + FP predicates":
     check r.status == sxUnknown
     check r.errors[0].kind == feUnsupportedOpAborted
     check r.errors[0].severity == sevError
+    pinDecline(fLog, cellKey(axConstruct, "k9c/feUnsupportedOpAborted"),
+               feUnsupportedOpAborted, target = tLabel("log"))
 
   test "unmodeled math.gcd on a float from nested frames is sxUnknown, never UNSAT":
     ## D3-fix-c: an unmodelled math routine reached from a nested frame.

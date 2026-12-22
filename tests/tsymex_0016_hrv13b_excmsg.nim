@@ -138,11 +138,23 @@ template notWrong(f: untyped) =
   check r.status != sxUnsat
   check not (r.status == sxSat and r.trusted)
 
+# a defect's message is not one the walk holds: a candidate that reads it as a
+# literal is refuted by the replay, and the run declines by name
+proc hDefect(x: int) =
+  var a = [1, 2, 3]
+  try:
+    if x >= 3 and x < 9: discard a[x]
+  except IndexDefect:
+    if getCurrentExceptionMsg() == "boom": symexTarget("hit")
+
 suite "HRV-13b: walker version":
   test "floor":
     check parseInt(symexWalkerVersion) >= 641
 
 suite "HRV-13b 7: an unheld message is a free string":
+  test "a defect's message declines by feExnMsgUnheld":
+    pinDecline(hDefect, cellKey(axConstruct, "k9c/feExnMsgUnheld"),
+               feExnMsgUnheld)
   test "!= \"\" on an unheld message is reachable (was a trusted unsat)":
     sat(hNe)
   test "== \"\" on the message is unsat (HRV-13e: held, `$x` is never empty)":

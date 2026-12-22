@@ -93,6 +93,7 @@ suite "PRC-STR-b: $ of seq, array, tuple, object, set, cstring":
 
   test "seq of int, a negative element, and the dead conjunct":
     check pinExact(seqI, dollarCell, domain = idom).status == sxSat
+    check pinExact(seqI, cellKey(axStdlibBody, "dollars.collectionToString"), domain = idom).status == sxSat
     check pinExact(seqIDead, dollarCell, domain = idom).status == sxUnsat
     check pinExact(seqNeg, dollarCell, domain = idom).status == sxSat
 
@@ -119,6 +120,7 @@ suite "PRC-STR-b: $ of seq, array, tuple, object, set, cstring":
 
   test "object":
     check pinExact(objP, dollarCell, domain = idom).status == sxSat
+    check pinExact(objP, cellKey(axStdlibBody, "objectdollar.$"), domain = idom).status == sxSat
 
   test "set of a range":
     check pinExact(setR, dollarCell, domain = idom).status == sxSat

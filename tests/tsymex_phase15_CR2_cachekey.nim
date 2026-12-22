@@ -2098,7 +2098,9 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 992
     # RFC-0016 PRC-05u' (992->993): a character store at a symbolic index unrolls whenever the string's length is read off its structure (knownStrLen), not only when Z3_simplify folds it; a store into a string an earlier byte store built no longer takes seq.mapi. Verdicts change (sxUnknown -> sxSat/sxUnsat).
     check parseInt(symexWalkerVersion) >= 993
-    check symexWalkerVersion == "993"
+    # RFC-0016 INT-137 (993->994): a variant constructor's omitted field is zeroed from its declared type, so an omitted Table/HashSet field is the empty container, not a tuple of its raw layout. Verdicts change (sxUnknown -> sxSat/sxUnsat).
+    check parseInt(symexWalkerVersion) >= 994
+    check symexWalkerVersion == "994"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

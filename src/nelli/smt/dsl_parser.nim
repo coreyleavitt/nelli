@@ -8808,7 +8808,14 @@ proc parseVariantCtorField(fieldName: string, fty: IRType,
   ## instead. `ctorNode` is the enclosing `nnkObjConstr`, used only for
   ## diagnostics.
   let isRefField = fty.kind in {itRef, itPtr}
-  if byName.hasKey(fieldName):
+  # RFC-0016 INT-137: the `zeroDefault(T)` semantic analysis fills an omitted
+  # field with is typed as `T`'s underlying object (a `Table`'s is its raw
+  # `object`, classified a tuple), not as the field's own type. An omitted
+  # field is therefore zeroed from `fty`, the declared type, as one the
+  # constructor never mentions is. A ref field keeps its own arm.
+  let given = byName.hasKey(fieldName) and
+              (isRefField or not ctorFilledDefault(byName[fieldName], ctorNode))
+  if given:
     let valNode = byName[fieldName]
     if isRefField and valNode.kind == nnkNilLit:
       return mkNil(fty)

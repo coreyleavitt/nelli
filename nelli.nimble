@@ -1849,6 +1849,8 @@ task test, "Run the test suite":
             "tsymex_0016_int136_postcrash",
             # RFC-0016 INT-129: a newString and a literal concat stay ground strings.
             "tsymex_0016_int129_strground",
+            # RFC-0016 INT-137: an omitted Table or HashSet variant field is the empty container.
+            "tsymex_0016_int137_omitted_coll",
             # RFC-0016 slice 114mt: a read of a stored ref cell asserts no input-cell facts.
             "tsymex_0016_114mt_storedcell",
             # RFC-0016 slice 114mt: a zero times an integer-sourced float is a signed zero.

@@ -70,15 +70,18 @@ suite "PRC-41b part 2: exp and ln":
   test "(a) exp(-inf) is +0 (unsat)":
     check timed("expInf", pinFind(expInf, tLabel("hit"), libm)).status == sxUnsat
   test "(b) exp(x) > 10 past 700 (sat, confirmed natively)":
-    let r = timed("expBig", pinFind(expBig, tLabel("hit"), libm))
+    let r = timed("expBig", pinFind(expBig, tLabel("hit"), libm,
+                                  cell = cellKey(axStdlibBody, "math.exp")))
     check r.status == sxSat
     check r.trusted
   test "(b) ln(x) > -1 past 2 (sat, confirmed natively)":
-    let r = timed("lnSat", pinFind(lnSat, tLabel("hit"), libm))
+    let r = timed("lnSat", pinFind(lnSat, tLabel("hit"), libm,
+                                  cell = cellKey(axStdlibBody, "math.ln")))
     check r.status == sxSat
     check r.trusted
   test "(b) float32 exp (expf) past 80 (sat, confirmed natively)":
-    let r = timed("expF32", pinFind(expF32, tLabel("hit"), libm))
+    let r = timed("expF32", pinFind(expF32, tLabel("hit"), libm,
+                                  cell = cellKey(axStdlibBody, "math.exp")))
     check r.status == sxSat
     check r.trusted
   test "(c) exp(1.0) is the platform's value (unsat after one refinement)":

@@ -23,7 +23,8 @@ import ./w19e_fix_off
 import ./s8cu_helpers
 
 const slotWalk = cellKey(axConstruct, "for/table/lenChangedAssertOff")
-  ## RFC-0016 W-19f: the decline that stays.
+  ## RFC-0016 W-19f: the cell of a Table walk over a changed length with the
+  ## assert compiled out; W-19i simulates the slot order, so its pins are exact.
 
 # ---- instances first compiled under the fixture's push: no assert ---------
 
@@ -148,7 +149,7 @@ proc mitemsSharedOn(v: int) =
 {.pop.}
 
 template exactSat(f: untyped) =
-  check pinFind(f, tLabel("hit")).status == sxSat
+  check pinFind(f, tLabel("hit"), cell = slotWalk).status == sxSat
   check pinFind(f, tRaisedExn("AssertionDefect")).status == sxUnsat
 
 template exactRaise(f: untyped; exn, other: string) =

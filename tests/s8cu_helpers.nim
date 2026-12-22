@@ -2623,7 +2623,10 @@ macro pinFind*(fn: typed; target: untyped;
                rest: varargs[untyped]): untyped =
   ## `symexFind(fn, target, rest...)`, its result returned as is, with a
   ## definite verdict pinned natively (`pinFindJudge`). The cell is
-  ## `family:generic:k9d/<file>/<fn>/<target>`. A SUT whose own body calls
+  ## `family:generic:k9d/<file>/<fn>/<target>`, or the `CellKey` of a trailing
+  ## `cell = <key>` argument (not passed on to `symexFind`): a suite that
+  ## evidences a ledger row (a stdlib routine, say) names it so. A SUT whose
+  ## own body calls
   ## `quit` is refused at compile time: its native runs are in this process,
   ## which the first one would end (a routine it calls is not inspected).
   let impl = (if fn.kind == nnkSym: fn.getImpl else: fn)
@@ -2635,7 +2638,13 @@ macro pinFind*(fn: typed; target: untyped;
   let file = lineInfoObj(fn).filename.splitFile.name
   let key = "k9d/" & file & "/" & fn.repr & "/" & target.repr
   let find = newCall(ident"symexFind", fn, target)
-  for a in rest: find.add a
+  var cellKeyExpr: NimNode = nil
+  for a in rest:
+    if a.kind == nnkExprEqExpr and a[0].eqIdent("cell"): cellKeyExpr = a[1]
+    else: find.add a
+  if cellKeyExpr == nil:
+    cellKeyExpr = newCall(bindSym("cellKey", brOpen), bindSym("faGeneric"),
+                          newLit(key))
   let res = genSym(nskLet, "res")
   let need = genSym(nskLet, "need")
   # A parameter type with no native domain (`unsizedNative`) is never given
@@ -2809,7 +2818,7 @@ macro pinFind*(fn: typed; target: untyped;
       let `res` = (if `need`: `find` else: default(typeof(`find`)))
       `tdefs`
       `doms`
-      pinFindJudge(`res`, cellKey(faGeneric, `key`), `target`, `file` & ".nim",
+      pinFindJudge(`res`, `cellKeyExpr`, `target`, `file` & ".nim",
         proc (`w`: typeof(`res`.witness)): NativeRun = `wbody`,
         proc (`hit`: proc (n: NativeRun): bool; `cap`: int): string =
           var `found` = ""

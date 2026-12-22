@@ -134,12 +134,13 @@ func constructRows(): seq[ConstructKey] =
     "a `for` bound read through an address the body may move (a seq it may " &
     "resize, an index it writes beside the container) is not modelled " &
     "(CR3 H4)")
-  result.add declines(some(feUnsupportedOp), ["for/table/lenChangedAssertOff"],
+  result.add decided(["for/table/lenChangedAssertOff"],
     "a Table iterator whose instance has its length `assert` compiled out, " &
     "over a table whose length changed: Nim walks on over the table's slots, " &
-    "whose order is the keys' hashes and the capacity, which are not " &
-    "modelled (RFC-0016 W-19f). An OrderedTable's walk ends after its last " &
-    "entry, whatever the body did there: exact (W-19g)")
+    "whose order is the keys' hashes and the capacity; the slot layout is " &
+    "simulated (RFC-0016 W-19i) and the walk is exact where it is, a layout " &
+    "it does not simulate declines by name. An OrderedTable's walk ends " &
+    "after its last entry, whatever the body did there: exact (W-19g)")
   result.add decided(
     ["for/counter/unsigned", "for/counter/narrowSigned"],
     "a loop counter of `..`, `..<`, `countup` or `countdown` is held in its " &
@@ -303,9 +304,11 @@ func constructRows(): seq[ConstructKey] =
     "the replay wire codec reads a zero-size element, allocates and nests " &
     "only as its bytes and `wireDepthLimit` allow (INT-30)", iNever,
     nrByDesign)
-  result.add declines(some(feUncheckedDiscBytes), ["uncheckedAssign/diff"],
+  result.add decided(["uncheckedAssign/diff"],
     "a discriminator written under an unchecked assignment reinterprets the " &
-    "object's bytes")
+    "object's bytes: the arm's bytes are the overlay's (PRC-53b to PRC-53f, " &
+    "exact and native-confirmed); a write the overlay cannot place still " &
+    "declines `feUncheckedDiscBytes`")
   # --- cap/: a run cut by a budget (`pinCap`, K7a): the kind its one producing
   # site reports, which `capExpectation` (s8cu_helpers) states per member.
   result.add declines(some(beBudgetExhausted), ["cap/ckLoopUnwind"],

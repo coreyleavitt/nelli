@@ -94,6 +94,9 @@ suite "PRC-LIBM1: math.mod is C fmod":
 proc degHit(a: float) =
   if same(a, 180.0) and same(degToRad(a), 3.1415926535897931): symexTarget("hit")
 
+proc radHit(a: float) =
+  if same(a, 180.0) and same(radToDeg(a), 10313.240312354817): symexTarget("hit")
+
 proc degTable(a: float) =
   if same(a, 0.0):
     if not same(degToRad(a), 0.0) or not same(radToDeg(a), 0.0): symexTarget("hit")
@@ -142,6 +145,8 @@ suite "PRC-LIBM1: degToRad and radToDeg":
   const dom32 = sampled([180.0'f32, 1.0'f32, 0.0'f32])
   test "a SAT witness hits natively":
     check pinExact(degHit, dk, domain = dom).status == sxSat
+  test "radToDeg: a SAT witness hits natively":
+    check pinExact(radHit, rk, domain = dom).status == sxSat
   test "degToRad: every native result of the table is the model's":
     check pinExact(degTable, dk, domain = dom).status == sxUnsat
   test "radToDeg: every native result of the table is the model's":

@@ -28,11 +28,12 @@ template unsatCase(sut: untyped; label: string; cond: untyped) =
   test label & " (unsat by an Annex F point)":
     check timed(astToStr(sut), pinFind(sut, tLabel("hit"), libm)).status == sxUnsat
 
-template satCase(sut: untyped; label: string; T: typedesc; cond: untyped) =
+template satCase(sut: untyped; cname: static string; label: string; T: typedesc; cond: untyped) =
   proc sut(x {.inject.}: T) =
     if cond: symexTarget("hit")
   test label & " (sat, confirmed natively)":
-    let r = timed(astToStr(sut), pinFind(sut, tLabel("hit"), libm))
+    let r = timed(astToStr(sut), pinFind(sut, tLabel("hit"), libm,
+                                    cell = cellKey(axStdlibBody, "math." & cname)))
     check r.status == sxSat
     check r.trusted
 
@@ -86,27 +87,27 @@ suite "PRC-41b part 2: the one-operand libm functions, Annex F points":
   unsatCase(uLgammaNegInt, "lgamma(-2) is +inf", x == -2.0 and lgamma(x) != Inf)
 
 suite "PRC-41b part 2: the one-operand libm functions, native confirmation":
-  satCase(sCbrt, "cbrt past 1", float, x > 1.0 and cbrt(x) > 0.5)
-  satCase(sLog10, "log10 past 10", float, x > 10.0 and log10(x) > 0.5)
-  satCase(sLog2, "log2 past 4", float, x > 4.0 and log2(x) > 1.0)
-  satCase(sSin, "sin on (0, 1)", float, x > 0.0 and x < 1.0 and sin(x) > 0.0)
-  satCase(sSinF32, "float32 sin (sinf) on (0, 1)", float32,
+  satCase(sCbrt, "cbrt", "cbrt past 1", float, x > 1.0 and cbrt(x) > 0.5)
+  satCase(sLog10, "log10", "log10 past 10", float, x > 10.0 and log10(x) > 0.5)
+  satCase(sLog2, "log2", "log2 past 4", float, x > 4.0 and log2(x) > 1.0)
+  satCase(sSin, "sin", "sin on (0, 1)", float, x > 0.0 and x < 1.0 and sin(x) > 0.0)
+  satCase(sSinF32, "sin", "float32 sin (sinf) on (0, 1)", float32,
           x > 0.0'f32 and x < 1.0'f32 and sin(x) > 0.0'f32)
-  satCase(sCos, "cos on (0, 1)", float, x > 0.0 and x < 1.0 and cos(x) > 0.5)
-  satCase(sTan, "tan on (0, 1)", float, x > 0.0 and x < 1.0 and tan(x) > 0.0)
-  satCase(sSinh, "sinh past 1", float, x > 1.0 and sinh(x) > 1.0)
-  satCase(sCosh, "cosh past 1", float, x > 1.0 and cosh(x) > 1.0)
-  satCase(sTanh, "tanh past 1", float, x > 1.0 and tanh(x) > 0.5)
-  satCase(sArcsin, "arcsin on (0.5, 1)", float,
+  satCase(sCos, "cos", "cos on (0, 1)", float, x > 0.0 and x < 1.0 and cos(x) > 0.5)
+  satCase(sTan, "tan", "tan on (0, 1)", float, x > 0.0 and x < 1.0 and tan(x) > 0.0)
+  satCase(sSinh, "sinh", "sinh past 1", float, x > 1.0 and sinh(x) > 1.0)
+  satCase(sCosh, "cosh", "cosh past 1", float, x > 1.0 and cosh(x) > 1.0)
+  satCase(sTanh, "tanh", "tanh past 1", float, x > 1.0 and tanh(x) > 0.5)
+  satCase(sArcsin, "arcsin", "arcsin on (0.5, 1)", float,
           x > 0.5 and x < 1.0 and arcsin(x) > 0.5)
-  satCase(sArccos, "arccos on (-1, 0)", float,
+  satCase(sArccos, "arccos", "arccos on (-1, 0)", float,
           x > -1.0 and x < 0.0 and arccos(x) > 1.5)
-  satCase(sArctan, "arctan past 1", float, x > 1.0 and arctan(x) > 0.5)
-  satCase(sArcsinh, "arcsinh past 1", float, x > 1.0 and arcsinh(x) > 0.5)
-  satCase(sArccosh, "arccosh past 2", float, x > 2.0 and arccosh(x) > 1.0)
-  satCase(sArctanh, "arctanh on (0.5, 1)", float,
+  satCase(sArctan, "arctan", "arctan past 1", float, x > 1.0 and arctan(x) > 0.5)
+  satCase(sArcsinh, "arcsinh", "arcsinh past 1", float, x > 1.0 and arcsinh(x) > 0.5)
+  satCase(sArccosh, "arccosh", "arccosh past 2", float, x > 2.0 and arccosh(x) > 1.0)
+  satCase(sArctanh, "arctanh", "arctanh on (0.5, 1)", float,
           x > 0.5 and x < 1.0 and arctanh(x) > 0.5)
-  satCase(sErf, "erf past 1", float, x > 1.0 and erf(x) > 0.5)
-  satCase(sErfc, "erfc past 1", float, x > 1.0 and erfc(x) < 0.5)
-  satCase(sGamma, "gamma past 3", float, x > 3.0 and gamma(x) > 1.0)
-  satCase(sLgamma, "lgamma past 3", float, x > 3.0 and lgamma(x) > 0.5)
+  satCase(sErf, "erf", "erf past 1", float, x > 1.0 and erf(x) > 0.5)
+  satCase(sErfc, "erfc", "erfc past 1", float, x > 1.0 and erfc(x) < 0.5)
+  satCase(sGamma, "gamma", "gamma past 3", float, x > 3.0 and gamma(x) > 1.0)
+  satCase(sLgamma, "lgamma", "lgamma past 3", float, x > 3.0 and lgamma(x) > 0.5)

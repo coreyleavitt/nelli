@@ -31,11 +31,12 @@ template unsat2(sut: untyped; label: string; cond: untyped) =
   test label & " (unsat)":
     check timed(astToStr(sut), pinFind(sut, tLabel("hit"), libm)).status == sxUnsat
 
-template sat2(sut: untyped; label: string; T: typedesc; cond: untyped) =
+template sat2(sut: untyped; cname: static string; label: string; T: typedesc; cond: untyped) =
   proc sut(x {.inject.}, y {.inject.}: T) =
     if cond: symexTarget("hit")
   test label & " (sat, confirmed natively)":
-    let r = timed(astToStr(sut), pinFind(sut, tLabel("hit"), libm))
+    let r = timed(astToStr(sut), pinFind(sut, tLabel("hit"), libm,
+                                    cell = cellKey(axStdlibBody, "math." & cname)))
     check r.status == sxSat
     check r.trusted
 
@@ -45,11 +46,12 @@ template unsat1(sut: untyped; label: string; cond: untyped) =
   test label & " (unsat)":
     check timed(astToStr(sut), pinFind(sut, tLabel("hit"), libm)).status == sxUnsat
 
-template sat1(sut: untyped; label: string; T: typedesc; cond: untyped) =
+template sat1(sut: untyped; cname: static string; label: string; T: typedesc; cond: untyped) =
   proc sut(x {.inject.}: T) =
     if cond: symexTarget("hit")
   test label & " (sat, confirmed natively)":
-    let r = timed(astToStr(sut), pinFind(sut, tLabel("hit"), libm))
+    let r = timed(astToStr(sut), pinFind(sut, tLabel("hit"), libm,
+                                    cell = cellKey(axStdlibBody, "math." & cname)))
     check r.status == sxSat
     check r.trusted
 
@@ -63,12 +65,12 @@ suite "PRC-41b part 2: arctan2 (F.10.1.4)":
   # F.10 para 11: a NaN operand gives a NaN
   unsat2(uAtan2NaN, "arctan2(y, NaN) is NaN",
          isNaN(x) and arctan2(y, x) == arctan2(y, x))
-  sat2(sAtan2, "arctan2 past 1", float,
+  sat2(sAtan2, "arctan2", "arctan2 past 1", float,
        x > 1.0 and y > 1.0 and arctan2(y, x) > 0.5)
-  sat2(sAtan2F32, "float32 arctan2 (atan2f)", float32,
+  sat2(sAtan2F32, "arctan2", "float32 arctan2 (atan2f)", float32,
        x > 1.0'f32 and y > 1.0'f32 and arctan2(y, x) > 0.5'f32)
   # atan2(+0, -0) = +pi: not representable, left free and confirmed natively
-  sat2(sAtan2Pi, "arctan2(+0, -0) is pi (a free cell)", float,
+  sat2(sAtan2Pi, "arctan2", "arctan2(+0, -0) is pi (a free cell)", float,
        y == 0.0 and not signbit(y) and x == 0.0 and signbit(x) and
          arctan2(y, x) > 3.0)
 
@@ -84,7 +86,7 @@ suite "PRC-41b part 2: hypot (F.10.4.3)":
          x == -3.0 and y == 0.0 and hypot(x, y) != 3.0)
   unsat2(uHypotNaN, "hypot(NaN, 1) is NaN",
          isNaN(x) and y == 1.0 and not isNaN(hypot(x, y)))
-  sat2(sHypot, "hypot past 1", float, x > 1.0 and y > 1.0 and hypot(x, y) > 1.5)
+  sat2(sHypot, "hypot", "hypot past 1", float, x > 1.0 and y > 1.0 and hypot(x, y) > 1.5)
 
 suite "PRC-41b part 2: pow (F.10.4.4)":
   # pow(x, +-0) = 1 for any x, even a NaN
@@ -122,18 +124,18 @@ suite "PRC-41b part 2: pow (F.10.4.4)":
   # pow(+inf, y) = +0 for y < 0
   unsat2(uPowInfNeg, "pow(+inf, y < 0) is +0",
          x == Inf and y < 0.0 and pow(x, y) != 0.0)
-  sat2(sPow, "pow past 1", float, x > 1.0 and y > 1.0 and pow(x, y) > 1.5)
-  sat2(sPowF32, "float32 pow (powf)", float32,
+  sat2(sPow, "pow", "pow past 1", float, x > 1.0 and y > 1.0 and pow(x, y) > 1.5)
+  sat2(sPowF32, "pow", "float32 pow (powf)", float32,
        x > 1.0'f32 and y > 1.0'f32 and pow(x, y) > 1.5'f32)
   # A negative base and an integer exponent off the table: free, confirmed
-  sat2(sPowNegBase, "pow(negative, 3) is negative", float,
+  sat2(sPowNegBase, "pow", "pow(negative, 3) is negative", float,
        x < -1.0 and y == 3.0 and pow(x, y) < -1.0)
 
 suite "PRC-41b part 2: the compositions, as std/math defines them":
   # log(x, b) = ln(x) / ln(b): ln(0) = -inf, ln(1) = +0, -inf / +0 = -inf
   unsat2(uLogZeroOne, "log(0, 1) is -inf (Annex F parts)",
          x == 0.0 and y == 1.0 and log(x, y) != -Inf)
-  sat2(sLogExact, "log(8, 2) is ln(8) / ln(2)", float,
+  sat2(sLogExact, "log", "log(8, 2) is ln(8) / ln(2)", float,
        x == 8.0 and y == 2.0 and log(x, y) == ln(x) / ln(y))
   # csc(x) = 1.0 / sin(x): sin(-0) = -0, 1 / -0 = -inf
   unsat1(uCscNegZero, "csc(-0.0) is -inf",
@@ -150,31 +152,31 @@ suite "PRC-41b part 2: the compositions, as std/math defines them":
   unsat1(uArcsechAbove, "arcsech above 1 is NaN",
          x > 1.0 and arcsech(x) == arcsech(x))
   # One exact value each: the composition equals its definition, run natively.
-  sat1(sCot, "cot(0.5) is 1.0 / tan(0.5)", float,
+  sat1(sCot, "cot", "cot(0.5) is 1.0 / tan(0.5)", float,
        x == 0.5 and cot(x) == 1.0 / tan(x))
-  sat1(sCotF32, "float32 cot(0.5) is 1.0 / tan(0.5)", float32,
+  sat1(sCotF32, "cot", "float32 cot(0.5) is 1.0 / tan(0.5)", float32,
        x == 0.5'f32 and cot(x) == 1.0'f32 / tan(x))
-  sat1(sSec, "sec(0.5) is 1.0 / cos(0.5)", float,
+  sat1(sSec, "sec", "sec(0.5) is 1.0 / cos(0.5)", float,
        x == 0.5 and sec(x) == 1.0 / cos(x))
-  sat1(sCsc, "csc(0.5) is 1.0 / sin(0.5)", float,
+  sat1(sCsc, "csc", "csc(0.5) is 1.0 / sin(0.5)", float,
        x == 0.5 and csc(x) == 1.0 / sin(x))
-  sat1(sCoth, "coth(0.5) is 1.0 / tanh(0.5)", float,
+  sat1(sCoth, "coth", "coth(0.5) is 1.0 / tanh(0.5)", float,
        x == 0.5 and coth(x) == 1.0 / tanh(x))
-  sat1(sSech, "sech(0.5) is 1.0 / cosh(0.5)", float,
+  sat1(sSech, "sech", "sech(0.5) is 1.0 / cosh(0.5)", float,
        x == 0.5 and sech(x) == 1.0 / cosh(x))
-  sat1(sCsch, "csch(0.5) is 1.0 / sinh(0.5)", float,
+  sat1(sCsch, "csch", "csch(0.5) is 1.0 / sinh(0.5)", float,
        x == 0.5 and csch(x) == 1.0 / sinh(x))
-  sat1(sArccot, "arccot(3) is arctan(1.0 / 3)", float,
+  sat1(sArccot, "arccot", "arccot(3) is arctan(1.0 / 3)", float,
        x == 3.0 and arccot(x) == arctan(1.0 / x))
-  sat1(sArcsec, "arcsec(3) is arccos(1.0 / 3)", float,
+  sat1(sArcsec, "arcsec", "arcsec(3) is arccos(1.0 / 3)", float,
        x == 3.0 and arcsec(x) == arccos(1.0 / x))
-  sat1(sArccsc, "arccsc(3) is arcsin(1.0 / 3)", float,
+  sat1(sArccsc, "arccsc", "arccsc(3) is arcsin(1.0 / 3)", float,
        x == 3.0 and arccsc(x) == arcsin(1.0 / x))
-  sat1(sArccoth, "arccoth(3) is arctanh(1.0 / 3)", float,
+  sat1(sArccoth, "arccoth", "arccoth(3) is arctanh(1.0 / 3)", float,
        x == 3.0 and arccoth(x) == arctanh(1.0 / x))
-  sat1(sArcsech, "arcsech(0.5) is arccosh(1.0 / 0.5)", float,
+  sat1(sArcsech, "arcsech", "arcsech(0.5) is arccosh(1.0 / 0.5)", float,
        x == 0.5 and arcsech(x) == arccosh(1.0 / x))
-  sat1(sArccsch, "arccsch(3) is arcsinh(1.0 / 3)", float,
+  sat1(sArccsch, "arccsch", "arccsch(3) is arcsinh(1.0 / 3)", float,
        x == 3.0 and arccsch(x) == arcsinh(1.0 / x))
   # A pinned value the refinement learns: cot(0.5) is about 1.830, so a
   # model needs tan(0.5) natively, and the query is then refuted.

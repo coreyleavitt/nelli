@@ -66,6 +66,8 @@ proc fiRaise(x: int) =
 suite "PRC-STRLIB-d: fmt of an integer with a specifier":
   test "a width, an alignment, a fill and a sign are exact":
     check pinFind(fiWidth, tLabel("hit")).status == sxSat
+    check pinFind(fiWidth, tLabel("hit"),
+                  cell = cellKey(axStdlibBody, "strformat.formatValue")).status == sxSat
     check pinFind(fiWidthDead, tLabel("hit")).status == sxUnsat
     check pinFind(fiNeg, tLabel("hit")).status == sxSat
     check pinFind(fiNegDead, tLabel("hit")).status == sxUnsat
@@ -154,6 +156,8 @@ proc wsMany(s: string) =
 proc wsManyImpossible(s: string) =
   if s.splitWhitespace().len > 5 and s.len == 4: symexTarget("hit")
 
+let wsCell = cellKey(axStdlibBody, "strutils.splitWhitespace/symbolicReceiver")
+
 suite "PRC-STRLIB-d: splitWhitespace of a symbolic receiver":
   test "up to 4 parts is exact":
     check pinFind(wsCount, tLabel("hit")).status == sxSat
@@ -165,3 +169,5 @@ suite "PRC-STRLIB-d: splitWhitespace of a symbolic receiver":
   test "past 4 parts the path is tainted: never an UNSAT":
     check symexFind(wsMany, tLabel("hit")).status != sxUnsat
     check pinFind(wsManyImpossible, tLabel("hit")).status == sxUnsat
+  test "past 4 parts declines by the splitWhitespace facet":
+    pinDecline(wsMany, wsCell, seZ3StringIncomplete, needle = render(wsCell))

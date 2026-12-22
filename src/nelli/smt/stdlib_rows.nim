@@ -417,7 +417,7 @@ const explicitRows: seq[StdlibRow] = @[
     "that is not a literal declines; a set of chars is the same 6 parts " &
     "over a fresh part, separator and remainder per step with a char-class " &
     "regex (PRC-STRLIB-e; a min over `indexof` hung Z3); a literal receiver " &
-    "is folded by Nim's own `split`", nrTheory, feUnsupportedOp),
+    "is folded by Nim's own `split`", nrTheory, seZ3StringIncomplete),
 
   # PRC-STRLIB-b (W-41b). `splitWhitespace` of a literal receiver is folded
   # by Nim's own routine; of a symbolic one its part count is unbounded.
@@ -428,7 +428,7 @@ const explicitRows: seq[StdlibRow] = @[
     "part numbered `maxsplit` is the rest of the receiver from its first " &
     "byte, trailing whitespace kept (PRC-STRLIB-e); a `maxsplit` that is " &
     "not a literal declines; a literal receiver is folded by Nim's own " &
-    "`splitWhitespace`", nrTheory, feUnsupportedOp),
+    "`splitWhitespace`", nrTheory, seZ3StringIncomplete),
 
   # PRC-STRLIB (W-41). `cmp[T]` (system.nim:876) is `==` then `<` on the
   # operands, so it is exact at every type whose operators are; the string
@@ -484,7 +484,7 @@ const explicitRows: seq[StdlibRow] = @[
     "string into the nearest double; SMT-LIB's string theory has no " &
     "string-to-float conversion and the correctly rounded decimal-to-binary " &
     "map has no closed form in the FP theory", nrTheory,
-    feUnsupportedOp),
+    seUnsupportedStringOp),
 
   # STY-06: what the walker cannot model of the stdlib, one `never` cell each.
   neverFacet("algorithm.sort/symbolicLength",

@@ -56,6 +56,8 @@ proc alCapDead(s: string) =
 suite "W-41g: alignment past a byte above 0x7f is exact":
   test "a valid string pads by its runes":
     check pinFind(alValid, tLabel("hit")).status == sxSat
+    check pinFind(alValid, tLabel("hit"),
+                  cell = cellKey(axStdlibBody, "strformat.alignString")).status == sxSat
     check pinFind(alValidDead, tLabel("hit")).status == sxUnsat
     check pinFind(alFull, tLabel("hit")).status == sxSat
     check pinFind(alFullDead, tLabel("hit")).status == sxUnsat
@@ -84,6 +86,12 @@ proc cuShortDead(s: string) =
   if fmt"{s:.1}" == "\xe2a" and s.len == 3: symexTarget("hit")
 
 # a precision above 64 keeps the tainted count (W-41h): natively always a hit
+# natively never a hit: four two-byte leads spend eight bytes on four runes, so
+# the 65 runes kept span at least 69 bytes, never 66; the tainted count is free
+proc cuWideNever(s: string) =
+  if fmt"{s:.65}".len == 66 and s.len == 70 and s[0] == '\xc3' and
+     s[2] == '\xc3' and s[4] == '\xc3' and s[6] == '\xc3': symexTarget("hit")
+let nonAsciiCell = cellKey(axStdlibBody, "strformat.alignString/nonAscii")
 proc cuWide(s: string) =
   if fmt"{s:.65}" == s and s.len == 2 and s[0] == '\xc3': symexTarget("hit")
 
@@ -95,6 +103,9 @@ suite "W-41g: a precision past a byte above 0x7f is exact":
     check pinFind(cuShortDead, tLabel("hit")).status == sxUnsat
   test "a precision above 64 past a byte above 0x7f is never an UNSAT (W-41h)":
     check pinFind(cuWide, tLabel("hit")).status != sxUnsat
+  test "that tainted count declines by the alignString/nonAscii facet":
+    pinDecline(cuWideNever, nonAsciiCell, seZ3StringIncomplete,
+               needle = render(nonAsciiCell))
 
 # ---- a refutation across a precision and an alignment --------------------------
 # a cut keeps at most two runes, and any text ending "abc" after a pad of

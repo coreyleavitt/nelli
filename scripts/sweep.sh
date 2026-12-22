@@ -63,6 +63,14 @@
 # `<rc> <backend> <file> <warnings>` format, so sweep-diff.sh is unaffected.
 # The per-row seven-day freshness check runs inside the universe test.
 #
+# The join is scoped to the sweep's build row, as CI's scripts/universe-join.sh
+# scopes it (NELLI_UNIVERSE_ROW), so the `rows=`-scoped allowlist entries apply
+# the same way here: `linux-c` or `linux-cpp`, and `linux-c-z3-4.13.4` when the
+# probed Z3 is 4.13.4 on the c backend (there is no cpp row for that Z3; the
+# row stays unset and the join is unscoped). A NELLI_UNIVERSE_ROW already set in
+# the caller's environment wins. The row is exported for the held-out universe
+# run only.
+#
 # Output contract, one line per test, in completion order:
 #
 #     <rc> <backend> <file>
@@ -423,7 +431,14 @@ export -f run_one
 universe_fail=
 if [ -n "$universe_file" ]; then
   pin_n=$(find "$pin_dir" -name '*.jsonl' -size +0 2>/dev/null | wc -l | tr -d ' ')
-  universe_joined=1 run_one "$backend" "$universe_file" "$timeout_secs" >> "$outlog"
+  universe_row="${NELLI_UNIVERSE_ROW-}"
+  if [ -z "$universe_row" ]; then
+    case "$z3_full" in
+      4.13.4*) [ "$backend" = c ] && universe_row=linux-c-z3-4.13.4 ;;
+      *) universe_row="linux-$backend" ;;
+    esac
+  fi
+  NELLI_UNIVERSE_ROW="$universe_row" universe_joined=1 run_one "$backend" "$universe_file" "$timeout_secs" >> "$outlog"
   urc=$(awk -v f="$universe_file" '$3 == f {r=$1} END{print r}' "$outlog")
   if [ "$pin_n" -eq 0 ]; then
     universe_fail="empty record directory $pin_dir (no pin record was written by this sweep)"

@@ -1900,6 +1900,7 @@ task test, "Run the test suite":
             "tsymex_0016_k5b_cfg_setjmp",
             "tsymex_0016_k5b_cfg_release",
             "tsymex_0016_k5b_cfg_fwrapv",
+            "tsymex_0016_int137_backstop",   # RFC-0016 INT-137: -d:nelliFaultInject (its .nim.cfg) injects the walker and Z3 backstop faults
             # RFC-0016 K7a: Survivors, CapKind and the halted/continued sites.
             "tsymex_0016_k7a_survivors",
             "tsymex_0016_k7b_unsupported",

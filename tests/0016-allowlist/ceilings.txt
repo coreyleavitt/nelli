@@ -11,7 +11,7 @@ ceiling-offenders-z3-4.13.4.txt	743
 census.txt	51
 skipsites.txt	98
 defined.txt	0
-errorkind.txt	1
+errorkind.txt	0
 declines.txt	0
 ids.txt	9
 linux-host-known-red.txt	0

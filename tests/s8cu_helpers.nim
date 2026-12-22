@@ -2893,6 +2893,60 @@ proc pinHintJudge*[T](res: SymexResult[T]; key: CellKey; tgt: SymexTarget;
   writeDeclineRecord(res, key, tgt, kind, file,
                      "not run: the kind is a hint on the verdict")
 
+# --- pinBackstop -----------------------------------------------------------
+
+const backstopKinds* = {weInternalWalkerFault, ekZ3Error}
+  ## The last-resort kinds of `runSymexCaught`. No correct program reaches
+  ## them, and `pinDecline` refuses a walker fault by design, so the one way a
+  ## pin records them is the fault injected under `-d:nelliFaultInject`
+  ## (RFC-0016 INT-137).
+
+const backstopEnv* = "NELLI_FAULT_INJECT"
+
+proc pinBackstopJudge*[T](res: SymexResult[T]; kind: SymexErrorKind;
+                          tgt: SymexTarget; file: string) =
+  ## The injected fault was classified, not crashed on: the run is untrusted
+  ## and `kind` is recorded at error severity. Writes the `pvDeclined` record
+  ## that evidences `errorkind:<kind>`.
+  let cell = "backstop/" & $kind
+  if kind notin backstopKinds:
+    pinFail("pinBackstop " & cell & ": only " & $backstopKinds &
+            " are backstop kinds")
+  if res.trusted:
+    pinFail("pinBackstop " & cell & ": the verdict " & $res.status &
+            " is trusted; the injected fault should leave it untrusted")
+  var found = false
+  for e in res.errors:
+    if e.kind == kind and e.severity == sevError and taintsRun(e):
+      found = true
+  if not found:
+    pinFail("pinBackstop " & cell & ": no " & $kind &
+            " at error severity was recorded; errors: " & kindsOf(res.errors))
+  writeDeclineRecord(res, CellKey(scope: axConstruct, key: cell), tgt, kind,
+                     file, "not run: the kind is a walker backstop")
+
+template pinBackstop*(fn: untyped; kind: SymexErrorKind;
+                      target: untyped = tLabel("hit");
+                      inject: bool = true) =
+  ## RFC-0016 INT-137. Runs `fn` through `symexFind` with the fault for `kind`
+  ## injected (`NELLI_FAULT_INJECT`, read only in a `-d:nelliFaultInject`
+  ## build) and judges it (`pinBackstopJudge`). `inject = false` leaves the
+  ## variable unset: the RED check that the pin fails on a clean run. A kind
+  ## outside `backstopKinds` is refused.
+  block:
+    if kind notin backstopKinds:
+      pinFail("pinBackstop: " & $kind & " is no backstop kind; only " &
+              $backstopKinds & " are")
+    let pbPrev = getEnv(backstopEnv)
+    delEnv(backstopEnv)
+    if inject:
+      putEnv(backstopEnv, (if kind == ekZ3Error: "z3" else: "walker"))
+    let pbRes =
+      try: symexFind(fn, target, pinSettingsConst)
+      finally:
+        if pbPrev.len > 0: putEnv(backstopEnv, pbPrev) else: delEnv(backstopEnv)
+    pinBackstopJudge(pbRes, kind, target, instantiationInfo(-1).filename)
+
 template pinDecline*(fn: untyped; key: CellKey; kind: SymexErrorKind;
                      target: untyped = tLabel("hit"); needle: string = "";
                      excluding: set[SymexErrorKind] = {}) =

@@ -11707,6 +11707,24 @@ proc abortScope(): DeclineScope =
   ## the walk at the site it was walking (`dskWalkSite`).
   if paramBoundaryAbort: signatureScope() else: walkSite()
 
+when defined(nelliFaultInject):
+  from std/os import getEnv
+
+  proc injectBackstopFault() =
+    ## RFC-0016 INT-137. A test-only seam, compiled out of every product build:
+    ## no program reaches the two last-resort backstops of `runSymexCaught`
+    ## (`weInternalWalkerFault`, `ekZ3Error`), so a test that must record them
+    ## asks for the fault by environment variable, and the raise happens inside
+    ## the very `try` the backstop arms guard, where a real fault would.
+    ## `NELLI_FAULT_INJECT=walker` raises a stray `ValueError`; `=z3` raises a
+    ## `Z3Error`. Unset, or any other value, injects nothing.
+    case getEnv("NELLI_FAULT_INJECT")
+    of "walker":
+      raise newException(ValueError, "injected walker fault (nelliFaultInject)")
+    of "z3":
+      raise newException(Z3Error, "injected Z3 error (nelliFaultInject)")
+    else: discard
+
 proc runSymexCaught(prog: SymexProgram,
                target: SymexTarget,
                settings: SymexSettings;
@@ -11719,6 +11737,7 @@ proc runSymexCaught(prog: SymexProgram,
   ## are real bugs in the symex layer and must surface.
   paramBoundaryAbort = false   # RFC-0005 S8: see `abortScope`
   try:
+    when defined(nelliFaultInject): injectBackstopFault()
     # v64 (catalog #11): on Windows the solve runs on a 16 MB fiber stack —
     # the fiber trampoline re-raises any escaped exception HERE on the main
     # fiber with its dynamic type intact, so the arms below are unaffected.

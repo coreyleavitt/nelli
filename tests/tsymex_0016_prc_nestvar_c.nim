@@ -60,8 +60,28 @@ type
     of j3: z: int
   WRef = ref Wd
 
+  KN = enum na, nb
+  Inn = object
+    a: int
+  HookedN = object              ## a hook the model cannot read, and a nominal plain field
+    n: Inn
+    case k: KN
+    of na: x: int
+    of nb: y: int
+
+proc `=copy`(a: var HookedN; b: HookedN) {.error.}
+
 let objCell = cellKey(axTypeClass, "object")
 
+# INT-137: a write of the discriminator of an object that has a hook and a
+# nominal field holds no byte image (`vNoCopyMem`) and is no destructor-only
+# object (a macro cannot read the nominal field's hooks), so the new arm is the
+# havoc model, on c as on cpp.
+proc dHook(a: int) =
+  var v = HookedN(n: Inn(a: a), k: na, x: a)
+  {.cast(uncheckedAssign).}:
+    v.k = nb
+  if v.y == 3: symexTarget("hit")
 # -- a write of the parent's discriminator, unchecked --
 proc pSame(a: int) =
   var v = Wd(k: ka, j: ja, x: a)
@@ -314,3 +334,6 @@ suite "PRC-NESTVAR-c: unchecked writes of a nested case object":
       # W-71f slice D: a ref's inner arm read is the cell's bytes (`y` is
       # `x`'s): exact on c
       check pinFind(oInner, tLabel("hit")).status == sxSat
+  test "INT-137: a hooked object with a nominal field takes the havoc model on c":
+    pinDecline(dHook, objCell, feUncheckedDiscBytes,
+               needle = "holds the old bytes or zero")

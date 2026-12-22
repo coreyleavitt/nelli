@@ -2901,7 +2901,9 @@ const backstopKinds* = {weInternalWalkerFault, ekZ3Error}
   ## pin records them is the fault injected under `-d:nelliFaultInject`
   ## (RFC-0016 INT-137).
 
-const backstopEnv* = "NELLI_FAULT_INJECT"
+when defined(nelliFaultInject):
+  from nelli/smt/runtime import BackstopFault, injectedBackstopFault
+  export BackstopFault, injectedBackstopFault
 
 proc pinBackstopJudge*[T](res: SymexResult[T]; kind: SymexErrorKind;
                           tgt: SymexTarget; file: string) =
@@ -2929,23 +2931,28 @@ template pinBackstop*(fn: untyped; kind: SymexErrorKind;
                       target: untyped = tLabel("hit");
                       inject: bool = true) =
   ## RFC-0016 INT-137. Runs `fn` through `symexFind` with the fault for `kind`
-  ## injected (`NELLI_FAULT_INJECT`, read only in a `-d:nelliFaultInject`
-  ## build) and judges it (`pinBackstopJudge`). `inject = false` leaves the
-  ## variable unset: the RED check that the pin fails on a clean run. A kind
-  ## outside `backstopKinds` is refused.
+  ## injected (`injectedBackstopFault`, declared only in a
+  ## `-d:nelliFaultInject` build) and judges it (`pinBackstopJudge`).
+  ## `inject = false` injects nothing: the RED check that the pin fails on a
+  ## clean run. A kind outside `backstopKinds` is refused, and so is a build
+  ## without the define (there is no seam to drive).
   block:
     if kind notin backstopKinds:
       pinFail("pinBackstop: " & $kind & " is no backstop kind; only " &
               $backstopKinds & " are")
-    let pbPrev = getEnv(backstopEnv)
-    delEnv(backstopEnv)
-    if inject:
-      putEnv(backstopEnv, (if kind == ekZ3Error: "z3" else: "walker"))
-    let pbRes =
-      try: symexFind(fn, target, pinSettingsConst)
-      finally:
-        if pbPrev.len > 0: putEnv(backstopEnv, pbPrev) else: delEnv(backstopEnv)
-    pinBackstopJudge(pbRes, kind, target, instantiationInfo(-1).filename)
+    when not defined(nelliFaultInject):
+      pinFail("pinBackstop: this build has no fault seam; compile the test " &
+              "with -d:nelliFaultInject")
+    else:
+      let pbPrev = injectedBackstopFault
+      injectedBackstopFault =
+        if not inject: bfNone
+        elif kind == ekZ3Error: bfZ3
+        else: bfWalker
+      let pbRes =
+        try: symexFind(fn, target, pinSettingsConst)
+        finally: injectedBackstopFault = pbPrev
+      pinBackstopJudge(pbRes, kind, target, instantiationInfo(-1).filename)
 
 template pinDecline*(fn: untyped; key: CellKey; kind: SymexErrorKind;
                      target: untyped = tLabel("hit"); needle: string = "";

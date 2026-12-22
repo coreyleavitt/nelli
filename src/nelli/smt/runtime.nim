@@ -11708,22 +11708,32 @@ proc abortScope(): DeclineScope =
   if paramBoundaryAbort: signatureScope() else: walkSite()
 
 when defined(nelliFaultInject):
-  from std/os import getEnv
+  type BackstopFault* = enum
+    ## RFC-0016 INT-137. The fault `injectBackstopFault` raises.
+    bfNone    ## inject nothing
+    bfWalker  ## a stray `ValueError`: the `weInternalWalkerFault` catch-all
+    bfZ3      ## a `Z3Error`: the `ekZ3Error` arm
+
+  var injectedBackstopFault*: BackstopFault
+    ## Set by the test helper (`pinBackstop`) around one `symexFind` and
+    ## restored after it. A module variable, not the environment: product
+    ## source reads no environment (`tsymex_0016_d3b_walklog`'s census), and
+    ## this declaration exists only in a `-d:nelliFaultInject` build.
 
   proc injectBackstopFault() =
     ## RFC-0016 INT-137. A test-only seam, compiled out of every product build:
     ## no program reaches the two last-resort backstops of `runSymexCaught`
     ## (`weInternalWalkerFault`, `ekZ3Error`), so a test that must record them
-    ## asks for the fault by environment variable, and the raise happens inside
-    ## the very `try` the backstop arms guard, where a real fault would.
-    ## `NELLI_FAULT_INJECT=walker` raises a stray `ValueError`; `=z3` raises a
-    ## `Z3Error`. Unset, or any other value, injects nothing.
-    case getEnv("NELLI_FAULT_INJECT")
-    of "walker":
-      raise newException(ValueError, "injected walker fault (nelliFaultInject)")
-    of "z3":
-      raise newException(Z3Error, "injected Z3 error (nelliFaultInject)")
-    else: discard
+    ## asks for the fault through `injectedBackstopFault`, and the raise
+    ## happens inside the very `try` the backstop arms guard, where a real
+    ## fault would.
+    {.cast(gcsafe).}:
+      case injectedBackstopFault
+      of bfWalker:
+        raise newException(ValueError, "injected walker fault (nelliFaultInject)")
+      of bfZ3:
+        raise newException(Z3Error, "injected Z3 error (nelliFaultInject)")
+      of bfNone: discard
 
 proc runSymexCaught(prog: SymexProgram,
                target: SymexTarget,

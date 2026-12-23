@@ -2902,8 +2902,17 @@ const backstopKinds* = {weInternalWalkerFault, ekZ3Error}
   ## (RFC-0016 INT-137).
 
 when defined(nelliFaultInject):
-  from nelli/smt/runtime import BackstopFault, injectedBackstopFault
-  export BackstopFault, injectedBackstopFault
+  from nelli/smt/runtime import backstopFaultHook
+  from z3 import Z3Error
+  export backstopFaultHook
+
+  proc raiseWalkerFault() {.nimcall, gcsafe.} =
+    ## A stray exception: what `weInternalWalkerFault` catches.
+    raise newException(ValueError, "injected walker fault (nelliFaultInject)")
+
+  proc raiseZ3Fault() {.nimcall, gcsafe.} =
+    ## What `runSymexCaught`'s `Z3Error` arm (`ekZ3Error`) catches.
+    raise newException(Z3Error, "injected Z3 error (nelliFaultInject)")
 
 proc pinBackstopJudge*[T](res: SymexResult[T]; kind: SymexErrorKind;
                           tgt: SymexTarget; file: string) =
@@ -2931,8 +2940,8 @@ template pinBackstop*(fn: untyped; kind: SymexErrorKind;
                       target: untyped = tLabel("hit");
                       inject: bool = true) =
   ## RFC-0016 INT-137. Runs `fn` through `symexFind` with the fault for `kind`
-  ## injected (`injectedBackstopFault`, declared only in a
-  ## `-d:nelliFaultInject` build) and judges it (`pinBackstopJudge`).
+  ## injected (`backstopFaultHook`, declared only in a `-d:nelliFaultInject`
+  ## build) and judges it (`pinBackstopJudge`).
   ## `inject = false` injects nothing: the RED check that the pin fails on a
   ## clean run. A kind outside `backstopKinds` is refused, and so is a build
   ## without the define (there is no seam to drive).
@@ -2944,14 +2953,14 @@ template pinBackstop*(fn: untyped; kind: SymexErrorKind;
       pinFail("pinBackstop: this build has no fault seam; compile the test " &
               "with -d:nelliFaultInject")
     else:
-      let pbPrev = injectedBackstopFault
-      injectedBackstopFault =
-        if not inject: bfNone
-        elif kind == ekZ3Error: bfZ3
-        else: bfWalker
+      let pbPrev = backstopFaultHook
+      backstopFaultHook =
+        if not inject: nil
+        elif kind == ekZ3Error: raiseZ3Fault
+        else: raiseWalkerFault
       let pbRes =
         try: symexFind(fn, target, pinSettingsConst)
-        finally: injectedBackstopFault = pbPrev
+        finally: backstopFaultHook = pbPrev
       pinBackstopJudge(pbRes, kind, target, instantiationInfo(-1).filename)
 
 template pinDecline*(fn: untyped; key: CellKey; kind: SymexErrorKind;

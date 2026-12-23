@@ -11708,32 +11708,20 @@ proc abortScope(): DeclineScope =
   if paramBoundaryAbort: signatureScope() else: walkSite()
 
 when defined(nelliFaultInject):
-  type BackstopFault* = enum
-    ## RFC-0016 INT-137. The fault `injectBackstopFault` raises.
-    bfNone    ## inject nothing
-    bfWalker  ## a stray `ValueError`: the `weInternalWalkerFault` catch-all
-    bfZ3      ## a `Z3Error`: the `ekZ3Error` arm
-
-  var injectedBackstopFault*: BackstopFault
-    ## Set by the test helper (`pinBackstop`) around one `symexFind` and
-    ## restored after it. A module variable, not the environment: product
-    ## source reads no environment (`tsymex_0016_d3b_walklog`'s census), and
-    ## this declaration exists only in a `-d:nelliFaultInject` build.
+  var backstopFaultHook*: proc() {.nimcall, gcsafe.}
+    ## RFC-0016 INT-137. A test-only seam, declared only in a
+    ## `-d:nelliFaultInject` build. No program reaches the two last-resort
+    ## backstops of `runSymexCaught` (`weInternalWalkerFault`, `ekZ3Error`),
+    ## so a test that must record them installs a hook that raises the fault
+    ## (`pinBackstop`, `tests/s8cu_helpers.nim`), and `injectBackstopFault`
+    ## calls it inside the very `try` the backstop arms guard, where a real
+    ## fault would arise. The raise lives in the test, not here: product
+    ## source carries no unaudited raise (`tsymex_r6_n36_raise_class_audit`)
+    ## and reads no environment (`tsymex_0016_d3b_walklog`).
 
   proc injectBackstopFault() =
-    ## RFC-0016 INT-137. A test-only seam, compiled out of every product build:
-    ## no program reaches the two last-resort backstops of `runSymexCaught`
-    ## (`weInternalWalkerFault`, `ekZ3Error`), so a test that must record them
-    ## asks for the fault through `injectedBackstopFault`, and the raise
-    ## happens inside the very `try` the backstop arms guard, where a real
-    ## fault would.
     {.cast(gcsafe).}:
-      case injectedBackstopFault
-      of bfWalker:
-        raise newException(ValueError, "injected walker fault (nelliFaultInject)")
-      of bfZ3:
-        raise newException(Z3Error, "injected Z3 error (nelliFaultInject)")
-      of bfNone: discard
+      if backstopFaultHook != nil: backstopFaultHook()
 
 proc runSymexCaught(prog: SymexProgram,
                target: SymexTarget,

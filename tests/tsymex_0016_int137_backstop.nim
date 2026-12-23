@@ -2,7 +2,7 @@
 ## `weInternalWalkerFault` (the catch-all for an unanticipated exception) and
 ## `ekZ3Error` (the `Z3Error` arm), are reached by no correct program, so the
 ## fault is injected: `-d:nelliFaultInject` (this file's `.nim.cfg`) compiles a
-## seam into `runSymexCaught`'s own `try`, driven by `injectedBackstopFault`, and
+## seam into `runSymexCaught`'s own `try`, which calls a hook (`backstopFaultHook`) the test installs, and
 ## absent from every build without the define. `pinBackstop` runs a SUT
 ## through `symexFind` with the fault asked for and records the `errorkind`
 ## decline the universe join reads.
@@ -21,7 +21,7 @@ suite "INT-137: the walker backstops":
   test "an injected Z3 error is a classified ekZ3Error":
     pinBackstop(sut, ekZ3Error)
   test "the seam injects nothing without a request":
-    injectedBackstopFault = bfNone
+    backstopFaultHook = nil
     let r = pinFind(sut, tLabel("hit"))
     check r.status == sxSat
     check not r.errors.named(weInternalWalkerFault)
@@ -37,8 +37,8 @@ suite "INT-137: the walker backstops":
     expect PinFailure:
       pinBackstop(sut, ekZ3Error, inject = false)
   test "the request is restored after a pin":
-    injectedBackstopFault = bfNone
+    backstopFaultHook = nil
     pinBackstop(sut, ekZ3Error)
-    check injectedBackstopFault == bfNone
+    check backstopFaultHook.isNil
     pinBackstop(sut, weInternalWalkerFault)
-    check injectedBackstopFault == bfNone
+    check backstopFaultHook.isNil

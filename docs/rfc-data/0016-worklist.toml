@@ -6624,7 +6624,7 @@ evidence = "Linux, Z3 4.13.4, -d:nelliReplayReexec: prc_nestvar_c and k9d_let_gl
 home = "W5"
 moves = "prc15e_letnew, prc15f_paramglobal, k9d_let_global and prc_nestvar_c assert one verdict under fork and re-exec"
 cells = []
-pins = ["tsymex_0016_wini4_ptrwire", "tsymex_0016_wini4_hooktext", "tsymex_0016_prc15e_letnew", "tsymex_0016_prc15f_paramglobal", "tsymex_0016_k9d_let_global", "tsymex_0016_prc_nestvar_c"]
+pins = ["tsymex_0016_wini4_ptrwire", "tsymex_0016_wini4_hooktext", "tsymex_0016_wini4_alias", "tsymex_0016_prc15e_letnew", "tsymex_0016_prc15f_paramglobal", "tsymex_0016_k9d_let_global", "tsymex_0016_prc_nestvar_c"]
 
 [[row]]
 id = "WIN-I2"

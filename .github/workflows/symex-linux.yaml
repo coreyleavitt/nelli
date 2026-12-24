@@ -7,7 +7,10 @@ name: symex-linux
 #
 # SHAPE. `derive` cuts every test registered in nelli.nimble's `test` task
 # into shards (scripts/derive-linux-shards.py: the Linux twin of
-# derive-ci-suites.ps1, placed by scripts/ci-suite-seconds.tsv). Each `sweep`
+# derive-ci-suites.ps1, placed by the measured per-test seconds in
+# scripts/ci-suite-seconds-linux.tsv; the shard COUNT is derived from the
+# `sweep` job's own timeout-minutes with a 2.0 headroom, so a longer timeout is
+# never the fix: raise the count by refreshing the table). Each `sweep`
 # shard runs scripts/sweep.sh --host --derive on its slice and uploads the
 # log with the .summary / .env / .drift / .warnings sidecars sweep.sh writes.
 # `gate` joins the shard logs and fails on
@@ -69,6 +72,12 @@ jobs:
         id: derive
         env:
           NELLI_TESTS_REGEX: ${{ github.event_name == 'workflow_dispatch' && inputs.tests_regex || '' }}
+          # The shard count follows from the sweep job's own timeout-minutes
+          # and the measured per-test seconds (see derive-linux-shards.py).
+          NELLI_WORKFLOW: .github/workflows/symex-linux.yaml
+          NELLI_JOB: sweep
+          NELLI_TIMES: scripts/ci-suite-seconds-linux.tsv
+          NELLI_HEADROOM: "2.0"
         run: python3 -I scripts/derive-linux-shards.py
 
   sweep:

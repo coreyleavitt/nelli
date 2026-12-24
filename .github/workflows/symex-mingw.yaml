@@ -144,8 +144,8 @@ jobs:
       shards_json: ${{ steps.derive.outputs.shards_json }}
       # RFC-0005 S8aj: the corpus job's matrix. RFC-0005 S8cm: its size is
       # derive-ci-suites.ps1's, from the measured suite times in
-      # scripts/ci-suite-seconds.tsv (at least `$minShardCount`, 14; it was
-      # 3, written here and there by hand, then 8, 10, 12 and 14).
+      # scripts/ci-suite-seconds.tsv (shards = ceil(total measured min /
+      # (the corpus job's 40-min budget / 1.4)), 74 on run 51493468129's times).
       shard_ids: ${{ steps.derive.outputs.shard_ids }}
     steps:
       - uses: actions/checkout@v6
@@ -276,8 +276,11 @@ jobs:
           # it did not run (with time left for the examples step and the
           # log upload); past $budgetMin it fails even when every suite
           # passed, since the next suite added would push it toward the
-          # limit. Either way: raise `$shardCount` in
-          # scripts/derive-ci-suites.ps1. Every suite's compile-plus-run
+          # limit. Either way the shard count is too low for the measured
+          # times: refresh scripts/ci-suite-seconds.tsv (scripts/ci-suite-times.py),
+          # from which scripts/derive-ci-suites.ps1 derives the count as
+          # ceil(total min / ($budgetMin / 1.4)); do not raise $budgetMin
+          # or the job timeout. Every suite's compile-plus-run
           # time is recorded, and the slowest are printed and written to
           # the job summary, green or red.
           $budgetMin = 40
@@ -351,10 +354,10 @@ jobs:
             $bad = $true
           }
           if ($notRun.Count -gt 0) {
-            Write-Host "NOT RUN (shard stopped at $stopMin min to stay inside the 60-minute job limit; raise `$shardCount in scripts/derive-ci-suites.ps1): $($notRun -join ', ')"
+            Write-Host "NOT RUN (shard stopped at $stopMin min to stay inside the 60-minute job limit; refresh scripts/ci-suite-seconds.tsv; the shard count derives from it): $($notRun -join ', ')"
             $bad = $true
           } elseif ($shardMin -gt $budgetMin) {
-            Write-Host "SHARD OVER BUDGET: $shardMin min > $budgetMin min (the job limit is 60). Every suite ran, but the next one added may not; raise `$shardCount in scripts/derive-ci-suites.ps1."
+            Write-Host "SHARD OVER BUDGET: $shardMin min > $budgetMin min (the job limit is 60). Every suite ran, but the next one added may not; refresh scripts/ci-suite-seconds.tsv, the shard count derives from it."
             $bad = $true
           }
           if ($bad) { exit 1 }

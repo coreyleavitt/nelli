@@ -9,7 +9,8 @@ least-loaded shard, with as many shards as keep each near TARGET_SHARD_MIN.
 Unlike the Windows script this covers EVERY registered test, not only
 tsymex_*: the Linux leg is the one that runs the fuzzer and base suites.
 
-The table was measured on the symex-mingw leg (Windows, one test at a time),
+In derived mode (below) the table is scripts/ci-suite-seconds-linux.tsv instead.
+Otherwise the table was measured on the symex-mingw leg (Windows, one test at a time),
 so on Linux it is a relative weight, not a duration; TIME_SCALE converts it
 to the Linux wall time at JOBS parallel workers. Calibration (run 42434778262, 8 shards at scale 0.5 / 25 min): the shards ran
 20 to 35 min of wall time, about 2.4 times the prediction, and unevenly (the
@@ -18,12 +19,31 @@ mingw table is only a rough proxy for Linux cost), so the target is held low
 45-minute cap. Retune TIME_SCALE or the target from a run's per-shard times
 (the shard summary prints them).
 
+DERIVED MODE (symex-linux). When NELLI_WORKFLOW and NELLI_JOB name a job, the
+shard count is not a target but follows from that job's own `timeout-minutes`:
+    shards >= ceil(total_seconds / JOBS / (timeout_min * 60 / headroom))
+where total_seconds is the sum of each test's seconds in NELLI_TIMES (a test the
+table does not list counts at the mean of the ones it does; the mean, not the
+median, because a killed shard leaves its heavy tests unlisted), JOBS is the
+sweep's -j (the seconds are per test while JOBS tests share the runner), and
+headroom is NELLI_HEADROOM. symex-linux uses
+scripts/ci-suite-seconds-linux.tsv (measured on hosted runners, run
+51493468169) and headroom 2.0: on that run the same work took 1.04 to 1.87
+times its eos time per shard, and three shards that were killed at the 45-min
+cap had about 2x, so the 1.4 the fuzzer-msvc walker leg uses would have
+lowered the count while shards were still being killed. The count is raised to
+meet the rule, never the timeout. The derivation fails if the longest shard's
+predicted wall time exceeds the job timeout. TIME_SCALE and MIN_SHARDS do not
+apply in this mode. Without NELLI_WORKFLOW the TARGET_SHARD_MIN rule above
+stands (symex-nightly).
+
 Outputs (to $GITHUB_OUTPUT under Actions, else stdout):
   shards_json  {"0": ["tsymex_a", ...], ...}
   shard_ids    [0, 1, ...]
   regexes_json {"0": "^(tsymex_a|tsymex_b)$", ...}  the sweep.sh -f value
 """
 import json
+import math
 import os
 import re
 import sys
@@ -39,6 +59,10 @@ OUT_PREFIX = os.environ.get("NELLI_OUTPUT_PREFIX", "")   # e.g. msvc_ -> msvc_sh
 TIME_SCALE = float(os.environ.get("NELLI_LINUX_TIME_SCALE", "1.2"))
 MIN_SHARDS = int(os.environ.get("NELLI_MIN_SHARDS", "8"))
 CORPUS_FLOOR = 200 if NAME_PREFIX else 500
+WORKFLOW = os.environ.get("NELLI_WORKFLOW", "")   # derived mode: the workflow file ...
+JOB = os.environ.get("NELLI_JOB", "")             # ... and the job whose timeout bounds a shard
+TIMES = os.environ.get("NELLI_TIMES", "scripts/ci-suite-seconds.tsv")
+HEADROOM = float(os.environ.get("NELLI_HEADROOM", "1.4"))
 
 
 def registered():
@@ -50,9 +74,23 @@ def registered():
     return sorted(set(re.findall(r'"([^"]+)"', body)))
 
 
+def job_timeout(workflow, job):
+    """`timeout-minutes` of one job of a workflow file, by indentation scan."""
+    in_job = False
+    for line in open(os.path.join(ROOT, workflow), encoding="utf-8"):
+        if re.match(r"^  [A-Za-z0-9_-]+:\s*$", line):
+            in_job = line.strip() == job + ":"
+            continue
+        if in_job:
+            m = re.match(r"^    timeout-minutes:\s*(\d+)\s*$", line)
+            if m:
+                return int(m.group(1))
+    sys.exit("derive-linux-shards: no timeout-minutes for job %r in %s" % (job, workflow))
+
+
 def measured():
     out = {}
-    path = os.path.join(ROOT, "scripts", "ci-suite-seconds.tsv")
+    path = os.path.join(ROOT, TIMES)
     for line in open(path):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
@@ -75,10 +113,26 @@ def main():
                  % (len(names), floor))
     meas = measured()
     known = sorted(meas[n] for n in names if n in meas)
-    default = known[len(known) // 2] if known else 45.0
-    est = {n: meas.get(n, default) * TIME_SCALE for n in names}
+    derived = bool(WORKFLOW)
+    if derived:
+        default = sum(known) / len(known) if known else 45.0
+        scale = 1.0
+    else:
+        default = known[len(known) // 2] if known else 45.0
+        scale = TIME_SCALE
+    est = {n: meas.get(n, default) * scale for n in names}
     total = sum(est.values())
-    count = max(1 if only else MIN_SHARDS, -(-int(total) // int(60 * TARGET_SHARD_MIN * JOBS)))
+    if derived:
+        timeout_min = job_timeout(WORKFLOW, JOB)
+        window = timeout_min * 60.0 / HEADROOM
+        count = max(1, math.ceil(total / JOBS / window))
+        print("derivation: %d tests, %d timed, %d untimed at the mean %.1f s, %.0f core-min of work; "
+              "window %g min / %g = %.1f min at -j %d; shards = ceil(%.0f / %d / %.1f) = %d"
+              % (len(names), len(known), len(names) - len(known), default, total / 60,
+                 timeout_min, HEADROOM, window / 60, JOBS, total / 60, JOBS, window / 60, count),
+              file=sys.stderr)
+    else:
+        count = max(1 if only else MIN_SHARDS, -(-int(total) // int(60 * TARGET_SHARD_MIN * JOBS)))
     count = min(count, len(names))
     shards = [[] for _ in range(count)]
     loads = [0.0] * count
@@ -88,7 +142,10 @@ def main():
         loads[i] += est[n]
     shards = [sorted(s) for s in shards]
     assert sum(len(s) for s in shards) == len(names) == len(set(sum(shards, [])))
-    print("corpus: %d tests, %.1f weighted core-min, %d untimed at median %.1f s: %d shards"
+    if derived and max(loads) / JOBS > timeout_min * 60.0:
+        sys.exit("derive-linux-shards: the longest shard is predicted at %.1f min, over the %g-min job timeout"
+                 % (max(loads) / JOBS / 60, timeout_min))
+    print("corpus: %d tests, %.1f weighted core-min, %d untimed at the default %.1f s: %d shards"
           % (len(names), total / 60, len([n for n in names if n not in meas]), default, count),
           file=sys.stderr)
     for i, s in enumerate(shards):

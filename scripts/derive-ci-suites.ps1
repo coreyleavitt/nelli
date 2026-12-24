@@ -26,9 +26,10 @@
       corpus == total tsymex_* count)
     - places the corpus into deterministic shards by measured time
       (scripts/ci-suite-seconds.tsv), longest suite first into the
-      least-loaded shard, with as many shards as keep each near
-      $targetShardMin (RFC-0005 S8cm; before it, a round-robin by name into
-      a fixed $shardCount)
+      least-loaded shard, with as many shards as the corpus job's own time
+      budget needs: shards >= ceil(total measured min / (budget / 1.4)),
+      where budget is the `$budgetMin` the corpus job's `Run shard` step
+      fails past (read from symex-mingw.yaml so the two cannot drift)
     - emits `shards_json`, and `shard_ids` (the corpus job's matrix, so the
       count is written in this script alone), via $env:GITHUB_OUTPUT when
       running under GitHub Actions (the env var is set), or prints them to
@@ -251,20 +252,32 @@ if ($accountedFor -ne $allTsymex.Count) {
 # the 40-min check at 41.1 min, every suite run.
 #
 # RFC-0005 S8cm: shards are placed by measured time, and their number
-# follows from it. A round-robin by name evens out the suite count, not the
-# time: on runs 41627471335 and 41647143526 the 14 shards took 24.5 to 37.9
-# min. scripts/ci-suite-seconds.tsv holds each suite's measured compile plus
-# run time on this leg (refreshed by scripts/ci-suite-times.py); a suite it
-# does not list counts at the table's median. The suites go longest first,
-# each into the shard with the least time so far, and there are as many
-# shards as it takes to keep each one near $targetShardMin. Runs of the same
-# shard vary by up to ~1.3x, so the target sits below the 30-minute typical
-# time the shards aim for, and further below the corpus job's 40-minute
-# check. $minShardCount (batch 11's count) keeps the count from falling when
-# the table is short. The target was 25 until run 41679548648 (9ebe2a46),
-# whose 22 shards, predicted at about 24 min each, took up to 29.2.
-$targetShardMin = 23
-$minShardCount = 17
+# follows from it. scripts/ci-suite-seconds.tsv holds each suite's measured
+# compile plus run time on this leg (refreshed by scripts/ci-suite-times.py
+# from a run's log; the table now comes from symex-mingw run 51493468129, which
+# measured 1677 of the 1696 corpus suites; the 19 it did not reach keep their
+# earlier values). The suites go longest first, each into the shard with the
+# least time so far.
+#
+# The count is the headroom rule the fuzzer-msvc walker leg uses
+# (scripts/shard-walker-tests.py):
+#     shards >= ceil(total measured min / (budget / 1.4))
+# where budget is the corpus job's `$budgetMin` (40), read from
+# symex-mingw.yaml, not the 60-minute job limit: past `$budgetMin` the job
+# fails even if every suite is green, so that is the time a shard has. 1.4
+# lets a shard run 40% over its prediction before the check bites. A suite
+# the table does not list counts at the table's mean. A fixed target (23 min)
+# and a floor (17 shards) came before this; the table then covered only 1284
+# of 1696 suites and its times were low, so shards finished at about 1.8x the
+# plan (run 51493468129: 28 of 38 failed shards over 40 min, 9 red only on
+# that check, 19 suites NOT RUN at the 48-min stop). Never raise `$budgetMin`
+# or the job timeout to make a plan fit; the count rises instead.
+$headroom = 1.4
+$budgetMatch = [regex]::Match($selfText, '\$budgetMin\s*=\s*(?<m>\d+)')
+if (-not $budgetMatch.Success) {
+  throw "derive-suites: could not read `$budgetMin from $selfWorkflowPath -- the shard-count rule is out of sync with the file"
+}
+$budgetMin = [int]$budgetMatch.Groups['m'].Value
 $timesPath = Join-Path $RepoRoot 'scripts/ci-suite-seconds.tsv'
 $measured = @{}
 if (Test-Path $timesPath) {
@@ -275,16 +288,16 @@ if (Test-Path $timesPath) {
   }
 }
 $known = @($corpus | Where-Object { $measured.ContainsKey($_) } | ForEach-Object { $measured[$_] } | Sort-Object)
-$defaultSec = if ($known.Count -gt 0) { $known[[int][math]::Floor($known.Count / 2)] } else { 45.0 }
+$defaultSec = if ($known.Count -gt 0) { ($known | Measure-Object -Average).Average } else { 45.0 }
 $estSec = @{}
 foreach ($s in $corpus) {
   $estSec[$s] = if ($measured.ContainsKey($s)) { $measured[$s] } else { $defaultSec }
 }
 $totalSec = ($corpus | ForEach-Object { $estSec[$_] } | Measure-Object -Sum).Sum
-$shardCount = [math]::Max($minShardCount, [int][math]::Ceiling($totalSec / 60.0 / $targetShardMin))
+$shardCount = [math]::Max(1, [int][math]::Ceiling($totalSec / 60.0 / ($budgetMin / $headroom)))
 $untimed = @($corpus | Where-Object { -not $measured.ContainsKey($_) })
-Write-Host ("corpus: {0:N1} measured min over {1} suites ({2} untimed, counted at the median {3:N1} s): {4} shards for a {5}-min target" -f `
-  ($totalSec / 60.0), $corpus.Count, $untimed.Count, $defaultSec, $shardCount, $targetShardMin)
+Write-Host ("corpus: {0:N1} measured min over {1} suites ({2} untimed, counted at the mean {3:N1} s): {4} shards = ceil(total / ({5} / {6}))" -f `
+  ($totalSec / 60.0), $corpus.Count, $untimed.Count, $defaultSec, $shardCount, $budgetMin, $headroom)
 
 $shards = @()
 $loads = New-Object 'double[]' $shardCount
@@ -300,6 +313,11 @@ foreach ($s in $ordered) {
   }
   $shards[$best].Add($s)
   $loads[$best] += $estSec[$s]
+}
+# The longest shard must fit the budget the corpus job enforces.
+$maxLoadMin = ($loads | Measure-Object -Maximum).Maximum / 60.0
+if ($maxLoadMin -gt $budgetMin) {
+  throw ("derive-suites: the longest shard is predicted at {0:N1} min, over the {1}-min budget" -f $maxLoadMin, $budgetMin)
 }
 # Each shard runs its suites in name order.
 for ($i = 0; $i -lt $shardCount; $i++) {

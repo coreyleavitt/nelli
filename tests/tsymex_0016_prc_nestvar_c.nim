@@ -37,6 +37,7 @@ import nelli/symex
 import nelli/smt/admission
 import nelli/smt/canonicalize
 import ./s8cu_helpers
+from ./s8ct_platform import replayReexecs
 
 type
   K = enum ka, kb
@@ -314,7 +315,15 @@ suite "PRC-NESTVAR-c: unchecked writes of a nested case object":
     check pinFind(oRead, tLabel("hit")).status == sxSat
     check pinFind(oWrite, tLabel("hit")).status == sxSat
     check pinFind(oDisc, tLabel("hit")).status == sxSat
-    check pinExact(oParam, objCell, domain = boundaryOf(WRef)).status == sxSat
+    when replayReexecs:
+      # A ref parameter of a case object does not cross to a re-executed child
+      # (Windows; Linux under `-d:nelliReplayReexec`), so the hit is a sat the
+      # replay never confirmed: untrusted, never refuted.
+      let r = pinFind(oParam, tLabel("hit"))
+      check r.status == sxSat
+      check not r.trusted
+    else:
+      check pinExact(oParam, objCell, domain = boundaryOf(WRef)).status == sxSat
   test "outside the parent's branch the bytes are the other branch's":
     # W-71f slices D and E: a ref's out-of-arm read and write are exact on c
     # (the bytes of the cell); cpp keeps no image

@@ -839,6 +839,16 @@ proc replayLimitSignals*(): seq[tuple[signal: int, limit: string]] =
   else:
     @[]
 
+const statusAccessViolation* = 0xC0000005
+  ## `STATUS_ACCESS_VIOLATION`, the exception code a Windows child that
+  ## dereferences an invalid address exits with (`childEnd`).
+
+func accessViolationFromOutside*(c: ReplayChild; useMalloc: bool): bool =
+  ## RFC-0016 WIN-I. A child that ended of a Windows access violation, in a
+  ## build whose allocator reports failure by returning nil (`useMalloc`): see
+  ## `signalledFromOutside`. A function of its inputs, so a Linux test pins it.
+  useMalloc and c.ending == reSignalled and c.code == statusAccessViolation
+
 func signalledFromOutside*(c: ReplayChild): bool =
   ## RFC-0016 INT-32 (R1-33). The child was ended by a signal the SUT's own
   ## run does not raise: one sent from outside it (`SIGKILL` from the OOM
@@ -862,7 +872,12 @@ func signalledFromOutside*(c: ReplayChild): bool =
                      int(SIGABRT), int(SIGTRAP), int(SIGSYS)] or
        (defined(useMalloc) and c.code == int(SIGSEGV)))
   else:
-    false
+    ## RFC-0016 WIN-I. Windows reports a system exception code, which is the
+    ## program's own on every run, except under `-d:useMalloc`: there the job's
+    ## memory limit makes an allocation return nil, nothing checks it, and the
+    ## child dies of an access violation no run can tell from a SUT's own nil
+    ## dereference. The same conservative reading as the `SIGSEGV` above.
+    accessViolationFromOutside(c, defined(useMalloc))
 
 func killedAtBound*(c: ReplayChild): bool =
   ## RFC-0016 INT-32 (R4-07). The child ran past `replayTimeoutMs` and was

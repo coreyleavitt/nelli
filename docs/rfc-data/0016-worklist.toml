@@ -6599,3 +6599,41 @@ source = "WIN-H2"
 evidence = "CI symex-linux run 51565190296 on f994cd2b. Standalone probe: trampoline alone under setjmp, first call SIGSEGV with the restore, 42/caught/-1 over eight alternating entries without it."
 cells = []
 pins = ["tsymex_0016_winh3_setjmp"]
+
+[[row]]
+id = "WIN-I"
+table = "5.8c"
+title = "prc15e_letnew, prc15f_paramglobal, k9d_let_global, prc_nestvar_c and replay3_oom_malloc fail only on Windows: they expect what a forked replay child decides, and Windows re-executes the binary"
+class = "test portability (the product's refusal is correct), plus one replay-classification soundness gap"
+state = "closed"
+note = "The premise that WIN-H2 moved the walk onto another thread is false: the Windows `runOnBigStack` is a fiber on the calling thread (since v64), so TLS, the CRT and the exception state are the caller's, and the POSIX one is a `swapcontext` on the same thread. The four sxUnknown suites reproduce on Linux under `-d:nelliReplayReexec` (the replay Windows runs) with Z3 4.13.4, with the same messages as the MSVC log, and none of them reproduces without it. Cause per suite: prc15e_letnew `a ptr from create` and prc15f_paramglobal `ptr twin` read a non-nil `ptr` global, which `replaywire` refuses to marshal, so the sat is the named decline `replay not marshallable` (never a trusted sat); k9d_let_global `a let array and a let tuple` expects a forked child's `rsAmbient` confirmation, and a re-executed child holds only what the witness carries, so the hit stays `sxUnknown` (untrusted, `feGlobalHavoc`); prc_nestvar_c `a nested axis through a ref` has a ref-to-case-object parameter the re-executed child cannot be handed, so `pinExact` sees an untrusted sat. Those tests now read `replayReexecs` (as the S8ct suites do) and pin the re-exec outcome beside the forked one. replay3_oom_malloc is a product defect: under `-d:useMalloc` a failed allocation at the job's memory limit returns nil and the child dies of STATUS_ACCESS_VIOLATION (0xC0000005), which `signalledFromOutside` called the program's own on Windows, so the verdict was cached (`fromCache`) and not marked run-dependent; it is now run-dependent (`accessViolationFromOutside`), the Windows analogue of the SIGSEGV arm."
+source = "WIN-H2"
+evidence = "MSVC run 51565190527 (f994cd2b). Linux, Z3 4.13.4, -d:nelliReplayReexec: prc15e_letnew, k9d_let_global and prc_nestvar_c fail with the MSVC messages before the change and pass after; replay3_oom gains a pin of the classification function, run on Linux for both settings of the allocator."
+cells = []
+pins = ["tsymex_0016_prc15e_letnew", "tsymex_0016_prc15f_paramglobal", "tsymex_0016_k9d_let_global", "tsymex_0016_prc_nestvar_c", "tsymex_0016_replay3_oom"]
+
+[[row]]
+id = "WIN-I2"
+table = "5.8c"
+title = "pkdom_packed_variant_domain asserts C's sizeof of a packed variant is 9, which is gcc's layout; MSVC packs the union too and gives 6"
+class = "test portability (cc layout)"
+state = "closed"
+note = "The defect the suite pins is gcc/clang's: `__attribute__((packed))` on the struct leaves the anonymous union of the `case` part unpacked, so C's sizeof is 9 against Nim's 6. MSVC emits `#pragma pack(push, 1)`, which packs the union, so there is no defect: the MSVC log prints `Nim sizeof(Pk) = 6, C sizeof = 6`. The expected C size is now keyed on `buildProvenance.ccFamily` (vcc: 6, otherwise 9), and the tripwire's `cSize == nimSize` branch fires only off vcc. The prc53c/d/e declines stay, as they hold for gcc and clang."
+source = "WIN-I"
+evidence = "MSVC run 51565190527 log: `Nim sizeof(Pk) = 6, C sizeof = 6`; the suite was already in msvc-fail.tsv before WIN-H2."
+cells = []
+pins = ["tsymex_0016_pkdom_packed_variant_domain"]
+
+[[row]]
+id = "WIN-I3"
+table = "5.8c"
+title = "w52_hostfacts, k9c_kinds_c and hrv09d_hof fail on Windows and none reproduces on Linux (forked or re-executed); snd19_nansign and strlit_view_g were killed at 240 s on mingw once"
+class = "unclassified until a Windows run (MSVC codegen or replay difference; Linux with Z3 4.13.4 passes both, also under -d:nelliReplayReexec)"
+state = "open"
+note = "Both pass on Linux at Z3 4.13.4 with and without `-d:nelliReplayReexec`, so neither is the Z3 version nor the re-exec replay. w52: a `{.push overflowChecks: off.}` `int16` `low(T) div -1` whose result is compared with `low(int16)` does not hit under MSVC (hits=[] raised=-); the C operand is promoted to int, so the cause is a vcc codegen or constant-folding difference in the emitted compare, not read from the log. k9c_kinds_c: `extractBoth` (two `ptr` parameters of different sorts at one address) is a trusted sat under MSVC where Linux declines `feExtractionFailed`. hrv09d_hof (`o1r`: the walker says `sxRaised(OverflowDefect)`, the witness natively hit `caught`) is red on mingw and MSVC at 1baae1d8 with Z3 4.13.4 and passes on Linux forked and re-executed. It is not a WIN-H2 or WIN-H3 effect: the mingw baseline run (51565190238) is at f994cd2b, which already has WIN-H2, and between f994cd2b and 1baae1d8 the only `src/` change is inside the POSIX `runOnBigStack` branch (plus an unused constant), so the Windows code is the same; the Windows `runOnBigStack` is a fiber on the calling thread, which keeps TLS, the exception chain and `setjmp` state. It sits beside hrv09c_hofbig and hrv09h_havocmap (already red on Windows, `sxRaised` expected); a peak working set of 1294 MB over 63 s makes a solver budget on the dead-raise refutation the first suspect, not read from the log. snd19_nansign (858 MB) and strlit_view_g (96 MB) are `pinFind` suites, so they enter the same fiber as at the baseline; no new switch or join exists on Windows to block in, so they are probable runner load until a rerun says otherwise. A Windows probe printing the emitted C of the two procs, and a rerun of those three, decide each."
+source = "WIN-I"
+evidence = "MSVC run 51565190527 (f994cd2b), shard 13 and 27 logs; Linux c at Z3 4.13.4, forked and -d:nelliReplayReexec, rc=0 for both."
+home = "W5"
+moves = "w52_hostfacts `sDivU16`/`sDivU8` pinExact hits natively under MSVC, and k9c_kinds_c `extractBoth` declines `feExtractionFailed` there"
+cells = []
+pins = ["tsymex_0016_w52_hostfacts", "tsymex_0016_k9c_kinds_c", "tsymex_0016_hrv09d_hof", "tsymex_0016_snd19_nansign", "tsymex_0016_strlit_view_g"]

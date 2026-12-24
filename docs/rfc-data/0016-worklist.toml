@@ -6587,3 +6587,15 @@ source = "WIN-H"
 evidence = "Linux, gcc -O0 -fstack-reuse=none, ulimit -s 1024, POSIX big stack in place: k9d_pinfind, hrv13h_mappedtbl, hrv13h_mapped_flatmap, hrv13h_closure_path, k8c_local_str rc=0 (the first four died or failed before). The pin fails under -d:symexNoBigStack. Windows MSVC run 51511400155 listed 67 suites at 0xC00000FD; the same trampoline is the door for all of them."
 cells = []
 pins = ["tsymex_0016_winh2_smallstack"]
+
+[[row]]
+id = "WIN-H3"
+table = "5.8c"
+title = "WIN-H2's POSIX big stack crashed every walk under --exceptions:setjmp, and three audit and census suites went red with it"
+class = "stack-frame"
+state = "closed"
+note = "Cause 1 (k5b_cfg_setjmp, k8b_axes_build_setjmp, s8cu_nil_setjmp): the POSIX `runOnBigStack` copied the Windows fiber's `getFrameState` / `setFrameState` pair around `swapcontext`. Under setjmp exceptions that restore crashed the process (SIGSEGV in `runSymexCaught`) on the way back from the first walk, even when `setFrameState(getFrameState())` wrote only unchanged values; reproduced standalone with the trampoline alone (no Z3). The pair is not needed on POSIX: the trampoline returns through its own epilogue, so the frame chain, the handler chain and the current exception are already what they were (the Windows fiber never returns and must unlink by hand). Fix: the POSIX branch no longer saves or restores frame state. Cause 2 (s1_lattice): WIN-H2 moved the concolic flip's work into `runConcolicFlipBody`, so the drain pin named `runConcolicFlipImpl`; it names the body now (still exactly one drain per run entry). Cause 3 (k2a_census, also red on rfc-0016-win): WIN-H2's tests added platform arms (`when defined(posix)`, `defined(windows)` in `bigStackRuns`) that the census counts; the new files now read `buildSemantics.os` and the exported `symexOwnsStack` instead, and the two stale skipsites lines for s8ca_stack are removed. No entry was added anywhere. Pin: `tsymex_0016_winh3_setjmp` (its .nims applies setjmp): a walk, a walk that raises on the big stack and is classified at the boundary, and repeated entries around the raise."
+source = "WIN-H2"
+evidence = "CI symex-linux run 51565190296 on f994cd2b. Standalone probe: trampoline alone under setjmp, first call SIGSEGV with the restore, 42/caught/-1 over eight alternating entries without it."
+cells = []
+pins = ["tsymex_0016_winh3_setjmp"]

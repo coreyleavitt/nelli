@@ -1459,6 +1459,14 @@ type
                                    ## "" when its `as e` is never raised.
                                    ## `raise e` of any enclosing handler's
                                    ## binding raises that slot's value.
+    handlerAliases*: seq[seq[NimNode]]
+                                   ## RFC-0016 PRC-38d. Parallel to
+                                   ## `handlerBinds`: the `let f = e` copies
+                                   ## of the handler's `as e` that the arm
+                                   ## only tests with `of`. Each names the
+                                   ## object `e` holds, so `f of T` reads the
+                                   ## handler's slot and the copy's own
+                                   ## declaration lowers to nothing.
     handlerBinds*: seq[NimNode]
                                    ## RFC-0016 HRV-21. LEXICAL stack, one entry
                                    ## per `except` handler whose body is being
@@ -3023,6 +3031,43 @@ proc ofTestsSym(n, sym: NimNode): bool =
     if u.kind == nnkSym and u == sym: return true
   for c in n:
     if ofTestsSym(c, sym): return true
+
+proc neverReassignedLocal(sym: NimNode): bool
+
+proc ofOnlyUses(n, sym: NimNode): bool =
+  ## RFC-0016 PRC-38d. Every mention of `sym` in `n` is the operand of an
+  ## `of` test, or its own declaration (whose initializer is checked).
+  if n.kind == nnkSym: return n != sym
+  if isOfTest(n):
+    var u = n[1]
+    while u.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkPar,
+                     nnkHiddenDeref, nnkDerefExpr} and u.len > 0:
+      u = u[u.len - 1]
+    if u.kind == nnkSym and u == sym: return ofOnlyUses(n[2], sym)
+  if n.kind == nnkIdentDefs and n.len >= 3 and n[0].kind == nnkSym and
+     n[0] == sym:
+    return ofOnlyUses(n[2], sym)
+  for c in n:
+    if not ofOnlyUses(c, sym): return false
+  true
+
+proc exnAliasesOf(n, bound, body: NimNode; into: var seq[NimNode]) =
+  ## RFC-0016 PRC-38d. The copies `let f = e` (or a never-written `var`) of
+  ## the handler binding `bound` in `n` that `body` only tests with `of`.
+  if n.kind in nestedRoutineScanBoundary: return
+  if n.kind in {nnkLetSection, nnkVarSection}:
+    for d in n:
+      if d.kind == nnkIdentDefs and d.len == 3 and d[0].kind == nnkSym and
+         d[0].symKind in {nskLet, nskVar} and d[0] notin into:
+        var u = d[2]
+        while u.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkPar} and
+              u.len > 0:
+          u = u[u.len - 1]
+        if u.kind == nnkSym and u == bound and
+           neverReassignedLocal(d[0]) and ofOnlyUses(body, d[0]) and
+           ofTestsSym(body, d[0]):
+          into.add d[0]
+  for c in n: exnAliasesOf(c, bound, body, into)
 
 proc neverReassignedLocal(sym: NimNode): bool =
   ## RFC-0016 HRV-21. A `var` local of a routine whose body never writes it
@@ -22651,7 +22696,8 @@ proc parseOfTest(n: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
     var slot = ""
     for k in countdown(ctx.procScoped.handlerBinds.high, 0):
       if ctx.procScoped.handlerBinds[k] != nil and
-         core == ctx.procScoped.handlerBinds[k]:
+         (core == ctx.procScoped.handlerBinds[k] or
+          core in ctx.procScoped.handlerAliases[k]):
         slot = ctx.procScoped.handlerSlots[k]
         break
     if slot.len == 0: break asBinding
@@ -32374,9 +32420,13 @@ proc parseTryParts(n: NimNode; tBody: IRStmt; ctx: ParseCtx): IRStmt =
          arm[0][2].symKind in {nskLet, nskVar} and
          neverReassignedLocal(arm[0][2]):
         bound = arm[0][2]
+      var aliases: seq[NimNode]
+      if bound != nil:
+        exnAliasesOf(arm[arm.len - 1], bound, arm[arm.len - 1], aliases)
       let slot = if bound != nil and
                     (raisesSym(arm[arm.len - 1], bound) or
-                     ofTestsSym(arm[arm.len - 1], bound)):
+                     ofTestsSym(arm[arm.len - 1], bound) or
+                     aliases.len > 0):
                    freshSynth(ctx, "exnslot")
                  else: ""
       # RFC-0016 HRV-21c: this arm is nested in another arm of the routine.
@@ -32384,11 +32434,13 @@ proc parseTryParts(n: NimNode; tBody: IRStmt; ctx: ParseCtx): IRStmt =
       let inArm = nBinds > 0
       ctx.procScoped.handlerBinds.add bound
       ctx.procScoped.handlerSlots.add slot
+      ctx.procScoped.handlerAliases.add aliases
       ctx.procScoped.handlerMsgOk.add(bound != nil and
         excBodyMsgOnly(arm[arm.len - 1], bound, nil, nil))
       var hbody = parseStmt(arm[arm.len - 1], ctx)
       discard ctx.procScoped.handlerBinds.pop()
       discard ctx.procScoped.handlerSlots.pop()
+      discard ctx.procScoped.handlerAliases.pop()
       discard ctx.procScoped.handlerMsgOk.pop()
       # RFC-0016 SND-18: a closure iterator is not on the stack while the
       # for-body runs, so a for-body raise never reaches its `except`
@@ -43668,6 +43720,12 @@ proc parseStmtBare(n: NimNode, ctx: ParseCtx): IRStmt =
 
 proc parseStmtBareCore(n: NimNode, ctx: ParseCtx): IRStmt =
   var preamble: seq[IRStmt]
+  block:   ## RFC-0016 PRC-38d: `let f = e`, `f` only tested with `of`, is `e`
+    if n.kind in {nnkLetSection, nnkVarSection} and n.len == 1 and
+       n[0].kind == nnkIdentDefs and n[0].len == 3 and
+       n[0][0].kind == nnkSym:
+      for al in ctx.procScoped.handlerAliases:
+        if n[0][0] in al: return mkBlock(@[])
   block:   ## RFC-0016 HRV-21d: an exception object written whole declines by name
     let w = exnHeaderWriteDecline(n, ctx)
     if w != nil: return w

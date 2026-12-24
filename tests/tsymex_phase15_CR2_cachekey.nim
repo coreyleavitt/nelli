@@ -2104,7 +2104,9 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 995
     # RFC-0016 PRC-38c (995->996): `e of T` over an `except ... as e` binding is decided over the record the arm caught, as `getCurrentException() of T` is. Verdicts change (sxUnknown -> sxSat/sxUnsat).
     check parseInt(symexWalkerVersion) >= 996
-    check symexWalkerVersion == "996"
+    # RFC-0016 PRC-38d (996->998): `f of T` over a `let f = e` copy of an `except ... as e` binding is decided over the record the arm caught. Verdicts change (sxUnknown -> sxSat/sxUnsat).
+    check parseInt(symexWalkerVersion) >= 998
+    check symexWalkerVersion == "998"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

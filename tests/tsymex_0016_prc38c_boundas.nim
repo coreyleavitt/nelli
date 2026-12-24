@@ -132,7 +132,7 @@ proc opqSubAOfB(x: int) =
     if e of SubB:
       symexTarget("t")
 
-# ---- an alias of the binding: not tied to the record, declined by name ----
+# ---- an alias of the binding (PRC-38d) ------------------------------------
 proc aliasLet(x: int) =
   try:
     raise newException(G[int], "m")
@@ -209,14 +209,13 @@ suite "PRC-38c e of T over an `as e` binding":
     check u.status == sxUnknown
     check u.errors.hasKind(feReplayRefuted)
 
-  test "an alias of the binding is declined by name (PRC-38d)":
-    # `e` is no local the walk binds, so a read of it other than `e of T`,
-    # `raise e` or `e.msg` is unbound: `let f = e` reads it
-    # (`feGlobalReadUnmodelled`, the symptom PRC-38b measured for `e of T`),
-    # and a `var f = e` copy is a ref the walk does not resolve.
+  test "an alias of the binding (PRC-38d)":
+    # `let f = e` is the caught object: decided over the arm's record
+    # (`tsymex_0016_prc38d_alias` holds the rest of its twins). A `var f = e`
+    # later reassigned is a different object natively and stays declined,
+    # never answered on the old record.
     let a = pinFind(aliasLet, tLabel("t"))
-    check a.status == sxUnknown
-    check a.errors.hasKind(feGlobalReadUnmodelled)
+    check a.status == sxSat
     let b = pinFind(aliasReassigned, tLabel("t"))
     check b.status == sxUnknown
     check b.errors.hasKind(feGlobalReadUnmodelled) or

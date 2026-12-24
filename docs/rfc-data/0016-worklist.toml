@@ -6399,13 +6399,25 @@ pins = ["tsymex_0016_prc38_genexc", "tsymex_0016_prc38c_boundas", "tsymex_phase1
 [[row]]
 id = "PRC-38d"
 table = "5.2m"
+state = "closed"
+note = "closed on `wip/w6-prc38b` (walker 998, a placeholder). Cause of `feGlobalReadUnmodelled`: the declaration `let f = e` reads the unbound `e` (PRC-38c). Design: no new mechanism, `f` is another name of the slot the arm already holds for `e`. `exnAliasesOf` finds, in the arm, the `let f = e` copies whose every mention is the operand of an `of` test (`ofOnlyUses`) and that are never written (`neverReassignedLocal`); the arm holds its slot for them (as for `ofTestsSym` of `e`), `ProcScopedCollectors.handlerAliases` (parallel to `handlerBinds`) lists them, `parseOfTest` resolves `f` to the handler's slot exactly as it does `e`, and the copy's own declaration lowers to nothing. An alias used any other way (`raise f`, `f.msg`, passed on, copied again) is not an alias and keeps the PRC-38c decline (`feGlobalReadUnmodelled`), so no read of `f` is ever answered on a record it does not name. Native (c and cpp): `let f = e` is the caught object; `var f = e; f = newException(..)` makes `f` the new one, and that shape is declined (`sxUnknown`), never answered on the old record. `e` passed to a routine that tests it is declined (`heUnresolvedRef`, pinned). Same instantiation `sxSat`, another `sxUnsat`; an opaque raise's refuting twin is `sxUnknown` with `feReplayRefuted`; a nested arm keeps the outer record. Pins: `tsymex_0016_prc38d_alias`; the PRC-38c suite's two alias decline pins are unchanged for the cases still declined. Remainder: PRC-38e."
+home = "CR-A"
+source = "PRC-38c"
+evidence = "see the handoff entry 2026-12-24 PRC-38d"
+moves = "an alias of an `except ... as e` binding (`let f = e`, or `var f = e` later reassigned) tested with `f of T` declines (`feGlobalReadUnmodelled` for the `let` copy, where `e` is read unbound; `heUnresolvedRef` for the `var` copy, measured on c, `tsymex_0016_prc38c_boundas`): native decides each over the object `f` holds (`let f = e` is the caught object, a reassigned `var f` the new one). Hold the copy's record in a slot when `f` is a never-reassigned `let` of `e`, and track the `var` through the HRV-21b tag plan, so the `sxSat` and refuting twins are exact"
+cells = []
+pins = ["tsymex_0016_prc38d_alias", "tsymex_0016_prc38c_boundas", "tsymex_phase15_CR2_cachekey"]
+
+[[row]]
+id = "PRC-38e"
+table = "5.2m"
 state = "open"
 note = ""
 home = "CR-A"
-source = "PRC-38c"
-moves = "an alias of an `except ... as e` binding (`let f = e`, or `var f = e` later reassigned) tested with `f of T` declines (`feGlobalReadUnmodelled` for the `let` copy, where `e` is read unbound; `heUnresolvedRef` for the `var` copy, measured on c, `tsymex_0016_prc38c_boundas`): native decides each over the object `f` holds (`let f = e` is the caught object, a reassigned `var f` the new one). Hold the copy's record in a slot when `f` is a never-reassigned `let` of `e`, and track the `var` through the HRV-21b tag plan, so the `sxSat` and refuting twins are exact"
+source = "PRC-38d"
+moves = "three shapes of a handler binding's copy still decline, measured on c in `tsymex_0016_prc38d_alias` (all `sxUnknown`): a `var f = e` (never written or reassigned: `assignedAfterInit` reads the `f of T` infix as a call handed `f`, so every `var` copy counts as maybe-written; and a reassigned `var f` needs the HRV-21b tag plan to follow the new object, whose tags name static types, not a record with a bound flag), `e` passed to a routine that tests it with `of` (the callee is walked over a parameter, with no record), and a copy also used beyond `of` (`raise f`, `f.msg`, a copy of the copy). Native: `var f = e` never written is `e`; a reassigned one is the new object; a routine tests the caught object. Give the walk a held-exception value (a record carried through a parameter and a tag plan entry) so these are exact"
 cells = []
-pins = ["tsymex_0016_prc38c_boundas"]
+pins = ["tsymex_0016_prc38d_alias"]
 
 [[row]]
 id = "INT-120"

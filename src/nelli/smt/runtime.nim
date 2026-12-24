@@ -726,6 +726,33 @@ proc walkWhileFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Su
             w.countedExitIds.incl astId(exitFact.ctx, exitFact.raw)
           survivors.add forkPath(dp, dp.pc & @[exitFact], dp.env)
     active = nextActive
+  # RFC-0016 WIN-F6. A run of exactly `unwind` iterations is inside the bound
+  # (the explore walk's unroll proves the exit after its last iteration the
+  # same way): its exit is the guard evaluated once more, which no iteration
+  # of the loop above is left to do. Only a guard the pins decide FALSE is
+  # that exit; a guard that is true, open or undecided keeps the path active
+  # and degrades below, as before. Which witness a solver draws (a pad of
+  # exactly `unwind` for Z3 4.13.4's `-2`, 4 for 5.1's `-24`) no longer
+  # decides whether the tail is verified.
+  if active.len > 0 and iter >= unwind and not pinsDecide and
+     not w.shouldStop:
+    var still: seq[Path]
+    for p in active:
+      let factBase = p.defectSurvivorPc.len
+      let (cond, conds) = evalCondSynced(p, stmt.wcond, w)
+      var kept = false
+      for dp in conds:
+        if w.shouldStop: return exact(survivors)
+        case followGuard(w, dp, cond, factBase, wckWhile)
+        of foOffRun: discard
+        of foFalse:
+          let exitFact = not cond
+          if stmt.wCounted:
+            w.countedExitIds.incl astId(exitFact.ctx, exitFact.raw)
+          survivors.add forkPath(dp, dp.pc & @[exitFact], dp.env)
+        of foTrue, foOpen: kept = true
+      if kept: still.add p
+    active = still
   for bp in w.loopStack[frameIx].exits.breakPaths:
     survivors.add bp
   # Any paths still active after maxLoopUnwind iterations: the concrete

@@ -248,11 +248,14 @@ suite "HRV-09i":
   test "(3) an uncaught opaque raise is no witness, straight-line too (HRV-09j)":
     let r1 = pinFind(u1, tLabel("hit"))
     checkpoint $r1.status & " " & show(r1.errors)
-    check r1.status == sxUnknown
+    # RFC-0016 WIN-F3a: was `sxUnknown` (the first havoc model was refuted).
+    # The raise is native (`raisesOverflow` above): `ext3` writes `x * 3`, and
+    # the replay confirms the refined candidate, as for hrv09h `h4o`.
+    check r1.status == sxRaised
     check named(r1.errors, feOpaqueEffectHavoc)
     let r2 = pinFind(u2, tLabel("hit"))
     checkpoint $r2.status & " " & show(r2.errors)
-    check r2.status == sxUnknown
+    check r2.status == sxRaised   # WIN-F3a, as `r1`
     check named(r2.errors, feOpaqueEffectHavoc)
 
   test "(3) a raising opaque call over a free length keeps the deposit (HRV-09j)":

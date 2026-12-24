@@ -4,8 +4,8 @@
 ## (globals, hooks, threadvars, nested routines).
 ##
 ## RFC-0016 D6: moved out of `symex.nim` unchanged. The `{.compileTime.}`
-## memo tables (`routineFootprints`, `fileHookMemo`, `typeHookMemo`) and the
-## `CacheTable` for runtime files live here and nowhere else.
+## memo table `routineFootprints` and the `CacheTable`s (`fileHookMemo`,
+## `typeHookMemo`, and the one for runtime files) live here and nowhere else.
 
 import std/[macros, sets, tables, strutils, macrocache, compilesettings]
 from std/os import fileExists
@@ -336,8 +336,13 @@ var routineFootprints {.compileTime.}: Table[string, RoutineFootprint]
   ## RFC-0005 S8cb. Per routine (`routineKey`), so that a program's replays
   ## read each of the stdlib routines they share once.
 
-var fileHookMemo {.compileTime.}: Table[string, bool]
-var typeHookMemo {.compileTime.}: Table[string, bool]
+const fileHookMemo = CacheTable"nelli.symex.fileHook"
+const typeHookMemo = CacheTable"nelli.symex.typeHook"
+  ## RFC-0016 WIN-C. Per file and per declared type, as 1 or 0. Compiler
+  ## tables, not `Table`s: a `Table` lookup hashes its key in the compile-time
+  ## VM, a loop over the key (a declaration's path and line, 100 characters and
+  ## more) that the scan pays at each of the some 400 000 type visits of one
+  ## replay test, and a Windows build is the one that makes them.
 
 proc textNamesHook(text: string): bool =
   ## RFC-0005 S8ct. `text` holds `=destroy`, `=sink`, `=copy`, `=dup` or
@@ -347,11 +352,34 @@ proc textNamesHook(text: string): bool =
   ## and a replay's scan reads every module of the program it reaches
   ## (`types.nim` alone is 330 kB): past the VM's default iteration limit
   ## (`tsymex_0016_w3z_r10_nestedreplay`).
-  var i = text.find('=')
-  while i >= 0:
-    for h in ["destroy", "sink", "copy", "dup", "trace"]:
-      if text.continuesWith(h, i + 1): return true
-    i = text.find('=', i + 1)
+  ## RFC-0016 WIN-C. A replay is re-executed (no fork) only where a build
+  ## cannot fork, so this scan runs on a Windows build alone, over every module
+  ## of every type the program reaches: some 5.7 MB of text for one test, which
+  ## at a loop iteration a byte (`find`) spent more than half of the VM's
+  ## budget. The text is read eight bytes to an iteration, the eight tested
+  ## in straight-line code: the VM counts loop iterations, not operations, so
+  ## the same answer costs an eighth of the budget on every platform.
+  var i = 0
+  let n = text.len
+  template hookAt(j: int): bool =
+    text[j] == '=' and (
+      block:
+        var hit = false
+        for h in ["destroy", "sink", "copy", "dup", "trace"]:
+          if text.continuesWith(h, j + 1):
+            hit = true
+            break
+        hit)
+  while i + 8 <= n:
+    if text[i] == '=' or text[i + 1] == '=' or text[i + 2] == '=' or
+       text[i + 3] == '=' or text[i + 4] == '=' or text[i + 5] == '=' or
+       text[i + 6] == '=' or text[i + 7] == '=':
+      for j in i ..< i + 8:
+        if hookAt(j): return true
+    i += 8
+  while i < n:
+    if hookAt(i): return true
+    inc i
   false
 
 proc fileDeclaresHook(path: string): bool =
@@ -362,14 +390,14 @@ proc fileDeclaresHook(path: string): bool =
   ## `parseStmt`, which carries a pseudo path, empty under Windows) is not
   ## read at all: the compile-time VM's `readFile` raises past the VM, so the
   ## `try` below cannot catch it and the compiler stops ("cannot open:").
-  if path in fileHookMemo: return fileHookMemo[path]
+  if path in fileHookMemo: return fileHookMemo[path].intVal == 1
   result = true
   if path.len > 0 and fileExists(path):
     try:
       result = textNamesHook(readFile(path))
     except CatchableError:
       discard
-  fileHookMemo[path] = result
+  fileHookMemo[path] = newLit(ord(result))
 
 proc typeMayHaveHook(t: NimNode; seen: var seq[string]): bool =
   ## RFC-0005 S8ct. A program type in `t` (a type, as `getTypeInst` gives it) may
@@ -393,12 +421,12 @@ proc typeMayHaveHook(t: NimNode; seen: var seq[string]): bool =
     # `getTypeInst` made, which is in this module.
     let at = impl.lineInfoObj
     let key = t.strVal & "@" & at.filename & ":" & $at.line
-    if key in typeHookMemo: return typeHookMemo[key]
+    if key in typeHookMemo: return typeHookMemo[key].intVal == 1
     if key in seen: return false
     seen.add key
     result = fileDeclaresHook(at.filename)
     if not result: result = typeMayHaveHook(impl[2], seen)
-    typeHookMemo[key] = result
+    typeHookMemo[key] = newLit(ord(result))
   of nnkIdent, nnkEmpty, nnkNilLit, nnkCharLit .. nnkFloat128Lit,
      nnkStrLit .. nnkTripleStrLit, nnkType, nnkCommentStmt:
     discard
@@ -678,6 +706,9 @@ proc addressable*(r: NimNode): bool =
         return false
   true
 
+const footprintSeen = CacheTable"nelli.symex.footprintSeen"
+var footprintCalls {.compileTime.}: int
+
 proc replayFootprint*(fn: NimNode): ReplayFootprint =
   ## RFC-0005 S8cb. The state a replay of `fn` may reach. A replay's parameters
   ## and locals are its own, and it reaches anything else through a module-level
@@ -695,16 +726,25 @@ proc replayFootprint*(fn: NimNode): ReplayFootprint =
   # RFC-0016 W3-z R10 follow-up: a set, not a list. A replay nested in the
   # routine reaches a thousand routines, and a list's membership test made
   # the scan quadratic in them (`tsymex_0016_w3z_r10_nestedreplay`).
-  var seen: HashSet[string]
+  # RFC-0016 WIN-C. The set is a compiler table (`footprintSeen`), one
+  # namespace per call: a `HashSet` hashes a key, a routine's path and line
+  # and body hash, in the VM at a loop iteration per 64 bytes, and the scan
+  # asks it once per call edge of a program (some 10^5): the VM's whole budget
+  # on a build that re-executes replays (Windows).
+  inc footprintCalls
+  let ns = $footprintCalls & "|"
+  template seenHas(k: string): bool = (ns & k) in footprintSeen
+  template seenIncl(k: string) = footprintSeen[ns & k] = newLit(1)
   var routines: seq[NimNode]
   var ownerGlobals: seq[(NimNode, string)]
   var nestedSeen: seq[NimNode]
+  var globalsByName: Table[string, seq[NimNode]]
   var stack = @[fn]
   while stack.len > 0:
     let r = stack.pop()
     let key = routineKey(r)
-    if key in seen: continue
-    seen.incl key
+    if seenHas(key): continue
+    seenIncl(key)
     routines.add r
     if not isStdlibDecl(r): result.userRoutines.add r
     if symKind(r) == nskMethod: result.methods.add r
@@ -724,24 +764,30 @@ proc replayFootprint*(fn: NimNode): ReplayFootprint =
       let o = owner(g)
       if o.kind == nnkSym: ownerGlobals.add (g, routineKey(o))
     for g in f.globals:
+      # RFC-0016 WIN-C. Held by name, compared by symbol within a name: a list
+      # compared each against all of them, the loop iterations of the scan's
+      # largest term on a build that re-executes replays (Windows).
+      let nm = g.strVal
       var have = false
-      for h in result.globals:
+      for h in globalsByName.getOrDefault(nm):
         if h == g:
           have = true
           break
-      if not have: result.globals.add g
+      if not have:
+        result.globals.add g
+        globalsByName.mgetOrPut(nm, @[]).add g
     for c in f.callees: stack.add c
   for (g, ok) in ownerGlobals:
-    if ok notin seen and not result.open:
+    if not seenHas(ok) and not result.open:
       result.open = true
       result.why = "`" & g.strVal & "`, a routine's `{.global.}`"
   for r in routines:
     let o = owner(r)
     if o.kind == nnkSym and
        symKind(o) in userRoutineSymKinds and
-       routineKey(o) notin seen:
+       not seenHas(routineKey(o)):
       result.open = true
       if result.why.len == 0:
         result.why = "`" & r.strVal & "`, nested in a routine it may capture from"
   for r in nestedSeen:
-    if routineKey(owner(r)) in seen: result.nested.add r
+    if seenHas(routineKey(owner(r))): result.nested.add r

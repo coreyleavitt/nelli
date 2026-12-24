@@ -212,11 +212,9 @@ suite "PRC-38c e of T over an `as e` binding":
   test "an alias of the binding (PRC-38d)":
     # `let f = e` is the caught object: decided over the arm's record
     # (`tsymex_0016_prc38d_alias` holds the rest of its twins). A `var f = e`
-    # later reassigned is a different object natively and stays declined,
-    # never answered on the old record.
+    # later reassigned is a different object natively: the binding is a heap
+    # object there (PRC-38f), so `f` is the new one and the target is unreachable.
     let a = pinFind(aliasLet, tLabel("t"))
     check a.status == sxSat
     let b = pinFind(aliasReassigned, tLabel("t"))
-    check b.status == sxUnknown
-    check b.errors.hasKind(feGlobalReadUnmodelled) or
-          b.errors.hasKind(heUnresolvedRef)
+    check b.status == sxUnsat

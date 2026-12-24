@@ -6423,11 +6423,23 @@ pins = ["tsymex_0016_prc38d_alias", "tsymex_phase15_CR2_cachekey"]
 [[row]]
 id = "PRC-38f"
 table = "5.2m"
+state = "closed"
+note = "closed on `wip/w6-prc38b` (walker 1006, a placeholder). An `except ... as e` binding the arm uses in a way the record model cannot answer (a `var f = e` later reassigned, `e` passed to a user routine) is materialized as a heap object. `exnEscapes` finds such an arm (every mention is an `of` operand, a copy declaration, a copy's reassignment or a user routine's argument, and one is a use `aliasUsesOk` rejects); `exnBindPrologue` opens it with `isNew` of the handler's static pointee, the message (`mkGetCurrentExnMsg`, so a callee's `x.msg` reads the caught message) and, for the allocation (`exnAllocs`, each with its recorded chain, never recomputed from an id) whose type the slot's record IS (`iekInFlightExnOf` with `exnOfExact`, an exact-type test beside the subtype one), the run-type tag levels `sc.len .. chain.len` with the sentinel. Every mention of `e` then parses as an ordinary ref local, so a callee's `x of T` reads the cell's tags, and the tag-path `of` over an exception reference joins `inFlightOfTargets`. A raised `newException(T, ..)` constructor now records its allocation. A bound record or a type no allocation names declines by name. Non-escaping arms keep the PRC-38c/38d/38e slot paths. Pins: `tsymex_0016_prc38d_alias` (reassigned var sat and unsat, merge sat and unsat, passed sat and both refuting twins, a callee reading the message sat and unsat); `tsymex_0016_prc38c_boundas` `aliasReassigned` now `sxUnsat`."
+home = "CR-A"
+source = "PRC-38e"
+evidence = "see the handoff entry 2026-12-24 PRC-38f (built)"
+moves = "an `except ... as e` binding passed to a routine, or copied into a reassigned `var`, is a heap object tagged from the arm's record, so `of`, `raise` and `.msg` over it are decided exactly"
+cells = []
+pins = ["tsymex_0016_prc38d_alias", "tsymex_phase15_CR2_cachekey"]
+
+[[row]]
+id = "PRC-38g"
+table = "5.2m"
 state = "open"
 note = ""
 home = "CR-A"
-source = "PRC-38e"
-moves = "two shapes of a handler binding still decline, measured on c in `tsymex_0016_prc38d_alias` (both `sxUnknown`): a `var f = e` later reassigned (`f of T` after `f = newException(..)`: natively the NEW object; the decline is by name, so the old record is never answered), and `e` passed to a routine that tests it with `of` (`heUnresolvedRef`: the callee is one IR per signature walked over a ref parameter whose `of` reads heap type tags, and the binding is an `ExnRecord` with a bound flag, not a heap object, so carrying the slot needs the callee's `x of T` to choose between the tag path and the caller's record at walk time). Native: the reassigned `var f` is the new object; a routine tests the caught object. Needs a per-call held-record entry in the callee frame (`boundExns`) and a dual-path `of` lowering, or a tag plan whose entries name records"
+source = "PRC-38f"
+moves = "an escaping `except ... as e` arm (e passed to a routine that tests it, or copied into a reassigned `var`) over a BOUND record (an abstract raise's residual after `raiseSplit`) declines by name (`heUnresolvedRef`, pinned `sxUnknown` by `opqEscaped` in `tsymex_0016_prc38d_alias`): the object's own type is only a bound, so no run-type tag is exact. Native: the callee tests the raised object's real type. An exact representation writes the residual's deeper tag levels as free ints under the negation of every split target's chain equality, which `exnHeapRaise` would decline (no candidate matches the sentinel) and `of` would decide. Also not materialized (such an arm keeps the record paths and declines as before): `raise e` or `raise f`, a read of `e.msg` in the arm itself (the first attempt faulted `claimStrayPendingTaint` and left `e` unbound under `and`), `addr e`, and any other field of `e`"
 cells = []
 pins = ["tsymex_0016_prc38d_alias"]
 

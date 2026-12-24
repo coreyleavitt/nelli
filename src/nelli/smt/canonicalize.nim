@@ -2792,7 +2792,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 PRC-38c (995->996; base = the walker at your branch point): `e of T` over an `except ... as e` binding is decided over the record the arm caught, held in the arm's slot (`ExceptHandler.bindSlot`, as for `raise e`) and tested by the same `inFlightIsA` as `getCurrentException() of T`, its target joining `raiseSplit`'s; it declined `heUnresolvedRef`. Verdicts change (`sxUnknown` -> `sxSat`/`sxUnsat`); key bytes change only for a handler whose binding is tested with `of`.
 ## - RFC-0016 PRC-38d (996->998; base = the walker at your branch point): `f of T` over a `let f = e` copy of an `except ... as e` binding that the arm only tests with `of` reads the record the arm holds for `e` (`handlerAliases`, the same slot and `inFlightIsA` as PRC-38c), and the copy's declaration lowers to nothing; it declined `feGlobalReadUnmodelled`. Verdicts change (`sxUnknown` -> `sxSat`/`sxUnsat`); key bytes change only for a handler with such a copy.
 ## - RFC-0016 PRC-38e (998->1002; base = the walker at your branch point): a copy of an `except ... as e` binding (`let f = e`, a `var f = e` never written, a copy of a copy) is the binding wherever the binding is supported: `f of T`, `raise f`, `f.msg`. `assignedAfterInit` no longer reads `f of T` as a call handed `f`. Verdicts change (`sxUnknown` -> `sxSat`/`sxUnsat`); key bytes change only for a handler with such a copy.
-const symexWalkerVersion* = "1002"
+## - RFC-0016 PRC-38f (1002->1006; base = the walker at your branch point): an `except ... as e` binding the arm uses in a way the record model cannot answer (a `var` copy reassigned, `e` passed to a user routine) is materialized as a heap object: the arm opens with an `isNew` of the handler's static pointee, the run-type tag levels from the slot's record type (`iekInFlightExnOf` with `exnOfExact`, one test per allocation the parse saw, each with its recorded chain) and the record's message; a bound record or a type no allocation names declines by name. A raised `newException(T, ..)` constructor now records its allocation (`recordExnAlloc`), and an `of` over an exception reference joins `inFlightOfTargets`. Verdicts change (sxUnknown -> sxSat/sxUnsat).
+const symexWalkerVersion* = "1006"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8890,7 +8891,7 @@ proc canonicalize(e: IRExpr, env: LocalEnv): string =
   of iekInFlightExnOf:                   ## RFC-0016 PRC-38b, PRC-38c
     "Ex<GCEO:" & e.exnOfTy &
       (if e.exnOfSlot.len > 0: ";as=" & lookupLocal(env, e.exnOfSlot)
-       else: "") & ">"
+       else: "") & (if e.exnOfExact: ";exact" else: "") & ">"
   of iekLambda:                          ## Phase 15 C1 (ADR-0009 D3/D8): the
                                          ## site key + capture names + concrete
                                          ## param types content-address the

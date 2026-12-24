@@ -6693,9 +6693,16 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     var verdict = none(bool)
     if currentWalkCtxPtr != nil and rec.isSome:
       let st = cast[ptr WalkCtx](currentWalkCtxPtr)[].statics
-      verdict = inFlightIsA(raised, e.exnOfTy,
-                            rec.get.bound, st.inFlightOfTargets, st.exnTable,
-                            st.userExnHierarchy)
+      # RFC-0016 PRC-38f: `exnOfExact` asks whether the record's own type
+      # IS `exnOfTy` (no subtype test); a bound record's own type is
+      # unknown, so it has no verdict.
+      verdict = if e.exnOfExact:
+                  (if rec.get.bound: none(bool)
+                   else: some(raised == e.exnOfTy))
+                else:
+                  inFlightIsA(raised, e.exnOfTy,
+                              rec.get.bound, st.inFlightOfTargets,
+                              st.exnTable, st.userExnHierarchy)
     if verdict.isSome:
       ofBool(mkBool(verdict.get))
     else:

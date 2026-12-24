@@ -268,6 +268,31 @@ proc passedNotDesc(x: int) =   # the routine tests a descendant of the caught
     if ofHelperDesc(e):
       symexTarget("t")
 
+proc ofHelperMsg(x: ref CatchableError): bool = x.msg == "m"
+proc ofHelperMsgOther(x: ref CatchableError): bool = x.msg == "z"
+
+proc passedMsg(x: int) =       # the routine reads the caught message
+  try:
+    raise newException(G[int], "m")
+  except CatchableError as e:
+    if ofHelperMsg(e):
+      symexTarget("t")
+
+proc passedMsgOther(x: int) =
+  try:
+    raise newException(G[int], "m")
+  except CatchableError as e:
+    if ofHelperMsgOther(e):
+      symexTarget("t")
+
+proc opqEscaped(x: int) =      # PRC-38g: an abstract raise's residual
+  symexAssume(x > 0 and x < 10)
+  try:
+    opqG(x)
+  except B as e:
+    if ofHelper(e):
+      symexTarget("t")
+
 proc aliasRaised(x: int) =     # the alias is used beyond `of`
   try:
     raise newException(G[int], "m")
@@ -300,6 +325,7 @@ suite "PRC-38d an alias of an `as e` binding tested with `of`":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 998
     check parseInt(symexWalkerVersion) >= 1002
+    check parseInt(symexWalkerVersion) >= 1006
 
   test "native":
     check "t" in nativeRun(letSame(1)).hits
@@ -330,6 +356,8 @@ suite "PRC-38d an alias of an `as e` binding tested with `of`":
     check "t" notin nativeRun(varReassignedMergeOther(1)).hits
     check "t" notin nativeRun(passedOther(1)).hits
     check "t" notin nativeRun(passedNotDesc(1)).hits
+    check "t" in nativeRun(passedMsg(1)).hits
+    check "t" notin nativeRun(passedMsgOther(1)).hits
     when not defined(cpp):   # C++ crashes leaving a nested arm
       check "t" in nativeRun(letNested(1)).hits
       check "t" notin nativeRun(letNestedOther(1)).hits
@@ -362,17 +390,18 @@ suite "PRC-38d an alias of an `as e` binding tested with `of`":
     check gu.status == sxUnknown
     check gu.errors.hasKind(feReplayRefuted)
 
-  test "a reassigned var copy is declined, never answered on the old record":
+  test "a reassigned var copy is the new object (PRC-38f)":
+    # The binding escapes the record model, so it is a heap object tagged
+    # from the arm's record; the reassigned copy is whichever object it holds.
     let a = pinFind(varReassigned, tLabel("t"))
-    check a.status == sxUnknown
+    check a.status == sxUnsat
     let b = pinFind(varReassignedSat, tLabel("t"))
-    check b.status == sxUnknown
-    # PRC-38f: the merge twin (natively `f` is either object) is the same
-    # decline until the binding is materialized as a heap object.
+    check b.status == sxSat
+    # At the merge `f` is either object (natively `x > 0` hits).
     let m = pinFind(varReassignedMerge, tLabel("t"))
-    check m.status == sxUnknown
+    check m.status == sxSat
     let mo = pinFind(varReassignedMergeOther, tLabel("t"))
-    check mo.status == sxUnknown
+    check mo.status == sxUnsat
 
   test "a never-written var copy is the binding (PRC-38e)":
     let s1 = pinFind(varNever, tLabel("t"))
@@ -396,9 +425,18 @@ suite "PRC-38d an alias of an `as e` binding tested with `of`":
     let s7 = pinFind(aliasChainRaised, tLabel("t"))
     check s7.status == sxSat
 
-  test "e passed to a routine, an alias raised with no handler: declined":
-    check pinFind(passed, tLabel("t")).status == sxUnknown
-    # PRC-38f: the refuting twins of the passed shape decline the same way
-    # (never a verdict on a record the callee does not hold).
-    check pinFind(passedOther, tLabel("t")).status == sxUnknown
-    check pinFind(passedNotDesc, tLabel("t")).status == sxUnknown
+  test "e passed to a routine is the caught object (PRC-38f)":
+    let p = pinFind(passed, tLabel("t"))
+    check p.status == sxSat
+    check pinFind(passedOther, tLabel("t")).status == sxUnsat
+    check pinFind(passedNotDesc, tLabel("t")).status == sxUnsat
+
+  test "e passed to a routine that reads its message (PRC-38f)":
+    let p = pinFind(passedMsg, tLabel("t"))
+    check p.status == sxSat
+    check pinFind(passedMsgOther, tLabel("t")).status == sxUnsat
+
+  test "an escaping binding over an abstract raise's residual: declined (PRC-38g)":
+    let o = pinFind(opqEscaped, tLabel("t"))
+    check o.status == sxUnknown
+    check o.errors.hasKind(heUnresolvedRef)

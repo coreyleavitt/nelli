@@ -21,23 +21,27 @@ proc pragmaName(p: NimNode): string {.compileTime.} =
     (if p[0].kind in {nnkIdent, nnkSym}: p[0].strVal else: "")
   else: ""
 
-const foreignKeep = ["importc", "nodecl", "header", "cdecl", "stdcall",
-                     "fastcall", "noconv", "safecall", "varargs"]
-  ## RFC-0016 WIN-F3e. The pragmas of a bodiless `importc` routine that stay
-  ## on the nested foreign declaration; the wrapper carries the others.
+const foreignKeep = ["importc", "importcpp", "dynlib", "nodecl", "header",
+                     "cdecl", "stdcall", "fastcall", "noconv", "safecall",
+                     "varargs"]
+  ## RFC-0016 WIN-F3e, WIN-F3f. The pragmas of a bodiless foreign routine
+  ## that stay on the nested foreign declaration; the wrapper carries the
+  ## others.
 
 proc foreignWrappable(def: NimNode): bool {.compileTime.} =
-  ## True for a bodiless `proc` whose foreign definition is a C one
-  ## (`importc`, optionally with `nodecl`, `header`, a C calling convention):
-  ## the wrapper then declares it as a nested `importc` proc and observes the
-  ## call. `importcpp` (a pattern), `importobjc`, `dynlib` stay unobserved.
+  ## True for a bodiless `proc` whose foreign definition is native code
+  ## (`importc`, or `importcpp` on the cpp backend, optionally with `dynlib`,
+  ## `nodecl`, `header`, a C calling convention): the wrapper then declares it
+  ## as a nested foreign proc with the same pragmas and observes the call
+  ## (an `importcpp` pattern such as `#.m(@)` reads the same arguments, the
+  ## receiver included). `importobjc` and `importjs` stay unobserved.
   if def.kind != nnkProcDef or def[6].kind != nnkEmpty or
      def[4].kind != nnkPragma: return false
   var c = false
   for p in def[4]:
     let nm = pragmaName(p)
-    if nm == "importc": c = true
-    if nm in ["importcpp", "importobjc", "importjs", "dynlib", "borrow",
+    if nm == "importc" or nm == "importcpp": c = true
+    if nm in ["importobjc", "importjs", "borrow",
               "magic", "inline", "noSideEffect", "closure"]: return false
   c
 
@@ -108,8 +112,8 @@ macro symexOpaque*(def: untyped): untyped =
     for p in def[4]:
       let nm = pragmaName(p)
       if nm in ["symexOpaque", "symexOpaqueMarker"]: continue
-      if nm == "importc" and p.kind in {nnkIdent, nnkSym}:
-        innerPragma.add newColonExpr(ident"importc", newLit(nameNode.strVal))
+      if nm in ["importc", "importcpp"] and p.kind in {nnkIdent, nnkSym}:
+        innerPragma.add newColonExpr(ident(nm), newLit(nameNode.strVal))
       elif nm in foreignKeep: innerPragma.add p
       else: outer.add p
     outer.add marker

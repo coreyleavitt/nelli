@@ -2288,6 +2288,7 @@ task test, "Run the test suite":
             "tsymex_0016_win_f3a_opaquesample",
             "tsymex_0016_win_f3d_scalarkey",
             "tsymex_0016_win_f3e_importc",
+            "tsymex_0016_win_f3f_importcpp",
             "tsymex_0016_win_f3a_report",
             "tsymex_0016_win_f3a_wire",
             "tsymex_0016_win_f3a_wire_reexec",

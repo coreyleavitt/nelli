@@ -10,6 +10,7 @@ import std/[macros, sets, tables, options]
 import ../choice
 import ./dsl
 import ./replayresult
+import ../engine/opaque_observe   ## RFC-0016 WIN-F3a
 import ./replayproc
 import ./replay_settle
 import ./proc_lift
@@ -94,6 +95,8 @@ proc emitRunSymexReplayed*(fn: NimNode; params: seq[IRParam];
   let recordsId = genSym(nskVar, "replays")
   let recId     = genSym(nskForVar, "rec")
   let cbTy      = bindSym"CandidateReplay"
+  let sampleTy  = bindSym"OpaqueSample"   # RFC-0016 WIN-F3a
+  let observedSym = bindSym"observed"
   let typedId   = genSym(nskLet, "candWitness")
   let replayedId = genSym(nskLet, "replayed")
   let replayTgt = genSym(nskLet, "replayTarget")
@@ -169,13 +172,17 @@ proc emitRunSymexReplayed*(fn: NimNode; params: seq[IRParam];
          shown: (when compiles($`shownTup`): $`shownTup` else: ""))
       var `recordsId`: seq[tuple[i: int; started: PendingReplay; shown: string]]
       let `cbId`: `cbTy` = proc (`idxId`: seq[int];
-                                 cands: seq[SatCandidate]): int =
-        `inOrderSym`(`idxId`.len, `settings`.replayConcurrency,
+                                 cands: seq[SatCandidate]):
+          tuple[confirmed: int, samples: seq[`sampleTy`]] =
+        let first = `recordsId`.len
+        result.confirmed = `inOrderSym`(`idxId`.len, `settings`.replayConcurrency,
           proc (k: int): PendingReplay =
             let one = `replayOneId`(cands[k])
             `recordsId`.add (i: `idxId`[k], started: one.started,
                              shown: one.shown)
             one.started)
+        for k in first ..< `recordsId`.len:
+          result.samples.add `observedSym`(`recordsId`[k].started)
       let `rawId` = `gateLossySym`(`runCall`, `staticLossy`, `settings`)
       var `settledId` = `rawId`
       # RFC-0005 0.9.1 (WA-9): a lossy clean winner is the pass's one job.

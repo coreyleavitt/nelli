@@ -14,6 +14,7 @@
 ## hints, whose kind names are taken from the kind, never retyped.
 
 import ./replayproc
+import ../engine/opaque_observe   ## RFC-0016 WIN-F3a
 import ./types
 
 type
@@ -137,6 +138,13 @@ proc settle(p: PendingReplay) =
   if p.child != nil and not p.fCounted and childDone(p.child):
     p.fReplayed = replayResultOf(childEnding(p.child), p.lossy)
     p.fCounted = true
+
+proc observed*(p: PendingReplay): seq[OpaqueSample] =
+  ## RFC-0016 WIN-F3a. The opaque calls the replay's child reported, decoded:
+  ## a line that does not parse drops that sample, never the result. Empty
+  ## unless the replay `counted`.
+  if p.fCounted: opaqueDecode(p.fReplayed.fChild.observations)
+  else: @[]
 
 proc counted*(p: PendingReplay): bool =
   ## Its outcome is known and is one a settle reads. False for a replay

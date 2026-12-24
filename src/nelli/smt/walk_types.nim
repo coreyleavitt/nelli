@@ -43,6 +43,7 @@ import ./types
 import ./symval
 import ./walk_state
 import ./exits
+import ../engine/opaque_observe   ## RFC-0016 WIN-F3a
 import ./concolictaxonomy
 
 type
@@ -395,8 +396,11 @@ type
       ## PRIVATE: the solver's model of the input (the `witness` of an
       ## `sxSat` claim, the `raisedWitness` of an `sxRaised` one).
 
-  CandidateReplay* = proc (order: seq[int]; cands: seq[SatCandidate]): int
+  CandidateReplay* = proc (order: seq[int]; cands: seq[SatCandidate]):
+                         tuple[confirmed: int, samples: seq[OpaqueSample]]
                          {.closure.}
+    ## RFC-0016 WIN-F3a. `confirmed` is the answer below; `samples` are the
+    ## opaque calls the replays' children reported.
     ## RFC-0016 W4 perf. The settle's replays, handed to `runSymex` by the
     ## entry macros' replayed body (`emitRunSymexReplayed`): replays the
     ## candidates in the settle's order, `cands[k]` being the run's

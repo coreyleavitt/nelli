@@ -13105,7 +13105,7 @@ proc runSymexImpl(prog: SymexProgram,
               order.add i
               cands.add toCandidate(c)
       if order.len > 0:
-        let k = replay(order, cands)
+        let k = replay(order, cands).confirmed
         if k >= 0: confirmed = order[k]
     # RFC-0016 W3-z R2 (section 9: replay is no evidence for undefined
     # behaviour). A label candidate a replay confirms is held to the

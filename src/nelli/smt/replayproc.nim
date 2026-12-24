@@ -28,6 +28,7 @@ import std/[strutils, monotimes, times, macros, atomics, cpuinfo]
 when defined(windows) or defined(nelliReplayReexec):
   import std/os
 import ../engine/markers
+import ../engine/opaque_observe   ## RFC-0016 WIN-F3a
 import ./replaywire   ## RFC-0016 INT-13
 from ./buildprofile import buildIsExecutable
 
@@ -95,6 +96,9 @@ type
                      ## or the system's exception code
     why*: string     ## `reRefused`, `reLost`: the reason. `reTimedOut`: why
                      ## it was stopped, when that was not the bound
+    observations*: string
+      ## RFC-0016 WIN-F3a. The report's `O` record payload: the opaque calls
+      ## the child saw (`opaque_observe.nim`), one line each, undecoded.
     outOfMemory*: bool
       ## RFC-0005 0.9.1 (WA-7). The child ended because an allocation failed
       ## at the replay's memory limit (`replayMemoryLimit`), which on a fork
@@ -519,6 +523,7 @@ proc readFlags(c: char; into: var ReplayChild) =
 #
 #   H        the target label was hit (`hitSink`)
 #   M        an allocation failed at the memory limit (`childOom`)
+#   O<n>\n   `n` bytes of opaque-call samples, before `E` (WIN-F3a)
 #   E<f>     the SUT ran to its end; `f` is '0'..'3' (`flagsChar`)
 #   X<n>\n   the process exited with status `n` (fork, `childOnExit`)
 #   W        the witness could not be read (re-exec)
@@ -530,9 +535,27 @@ proc readFlags(c: char; into: var ReplayChild) =
 const replayReportCap* = 4096
   ## The most a child's report may take before the host stops the child.
 
+const replayObservationBudget* =
+  replayReportCap - len("H") - len("M") - len("E0") - len("O" & $replayReportCap & "\n")
+  ## RFC-0016 WIN-F3a. What is left of the cap for an `O` record's payload once
+  ## the other records a report can hold are counted (a `H`, an `M`, the `E<f>`
+  ## and the `O<n>\n` header at its widest). The child keeps whole samples up
+  ## to this and no more, so the report never passes the cap on their account.
+
+proc observationRecord(): string =
+  ## RFC-0016 WIN-F3a. The child's `O` record: empty when it saw no opaque
+  ## call. The samples were kept whole and within `replayObservationBudget`.
+  let payload = opaquePayload()
+  if payload.len > 0: result = "O" & $payload.len & "\n" & payload
+
+proc startObserving() =
+  ## The child, and only the child, records opaque calls.
+  opaqueByteBudget = replayObservationBudget
+  opaqueObserving = true
+
 type
   ReportState = enum
-    rsNext, rsFlags, rsCode, rsDone
+    rsNext, rsFlags, rsCode, rsObsLen, rsObs, rsDone
   ReportReader = object
     state: ReportState
     total: int
@@ -544,6 +567,9 @@ type
     negative: bool
     unreadable: bool     ## W
     corrupt: bool        ## past the cap, or not a report
+    obsLeft: int         ## O<n>\n: bytes of the payload still to come
+    obsSeen: bool        ## an O record has begun: a second is not a report
+    observations: string
 
 proc done(r: ReportReader): bool = r.state == rsDone
 
@@ -561,6 +587,13 @@ proc feed(r: var ReportReader; bytes: openArray[char]) =
       of 'M': r.outOfMemory = true
       of 'E': r.state = rsFlags
       of 'X': r.state = rsCode
+      of 'O':
+        if r.obsSeen: r.corrupt = true
+        else:
+          r.obsSeen = true
+          r.digits = 0
+          r.obsLeft = 0
+          r.state = rsObsLen
       of 'W':
         r.unreadable = true
         r.state = rsDone
@@ -586,6 +619,22 @@ proc feed(r: var ReportReader; bytes: openArray[char]) =
         inc r.digits
       else:
         r.corrupt = true
+    of rsObsLen:
+      if ch == '\n':
+        if r.digits == 0 or r.obsLeft == 0 or
+           r.obsLeft > replayObservationBudget: r.corrupt = true
+        else: r.state = rsObs
+      elif ch in {'0' .. '9'} and r.digits < 4:
+        r.obsLeft = r.obsLeft * 10 + (ord(ch) - ord('0'))
+        inc r.digits
+      else:
+        r.corrupt = true
+    of rsObs:
+      r.observations.add ch
+      dec r.obsLeft
+      if r.obsLeft == 0:
+        r.digits = 0
+        r.state = rsNext
     of rsDone:
       # What follows an ending is not read: a copy of the child the SUT forked
       # may finish too.
@@ -971,6 +1020,7 @@ when replayForks:
   proc runChildBody(body: proc (): ReplayReport {.closure, gcsafe.};
                     hostPid: Pid; cpuSeconds, processes: int) =
     enterChild(hostPid, cpuSeconds, processes)
+    startObserving()
     hitOut = childOut
     var rep: ReplayReport
     try:
@@ -978,6 +1028,7 @@ when replayForks:
         rep = body()
     except Exception:
       exitnow(121)
+    childWrite(observationRecord())
     childWrite(['E', flagsChar(rep)])
     exitnow(0)
 
@@ -1060,7 +1111,8 @@ when replayForks:
     if p.rd.corrupt:
       p.res = stopped("")
       return
-    var c = ReplayChild(reached: p.rd.reached, outOfMemory: p.rd.outOfMemory)
+    var c = ReplayChild(reached: p.rd.reached, outOfMemory: p.rd.outOfMemory,
+                        observations: p.rd.observations)
     let limit = if p.haveStatus: limitEnding(p.status, p.cpuSeconds) else: ""
     if p.rd.finished:
       readFlags(p.rd.flags, c)
@@ -2007,6 +2059,7 @@ when replayReexecs:
                       "witness (" & describe(c) & "), so the SUT did not run")
     else:
       c.reached = rd.reached
+      c.observations = rd.observations
       c.outOfMemory = rd.outOfMemory and c.ending != reTimedOut
       if rd.finished and c.ending != reTimedOut:
         readFlags(rd.flags, c)
@@ -2073,6 +2126,7 @@ when replayReexecs:
     let role = childRole()
     if role.site.len == 0 or role.site != site: return false
     quietChild()
+    startObserving()
     # RFC-0016 INT-29 (R2-22). The report first: a child that cannot write
     # one ends here, its witness not taken (`in` left), which the host reads
     # as no run. Before, the SUT ran and its ending was written to nil.
@@ -2101,6 +2155,7 @@ when replayReexecs:
     try:
       if failed: childOut('W')
       else:
+        childOutput.write(observationRecord())
         childOutput.write('E')
         childOut(flagsChar(rep))
       childOutput.close()

@@ -5405,6 +5405,26 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
     side.add keep(ctx.checkErr Z3_mk_implies(r,
       nary(Z3_mk_and, @[le(lo(w), e), le(e, hi(w))]),
       keep(checkedEq(ctx, q, lit(0)))))
+  var prodAtoms: Table[(int, int), RawZ3Ast]
+  proc prodAtom(a, b: RawZ3Ast): RawZ3Ast =
+    ## RFC-0016 WIN-F1e. `a * b` over the integers, a nonlinear product of
+    ## two terms, as a fresh integer `m` with `m == a * b` (a definition, so
+    ## every model keeps its value). Every bound the form states about the
+    ## product (the no-overflow facts, `squareLemmas`, `squareBounds`) is
+    ## then over `m`, so a contradiction among them is linear: Z3's
+    ## simplifier otherwise expands `(k * k + k) * (k * k + k)` into
+    ## monomials and nonlinear arithmetic searches them, which 4.13.4 did
+    ## not finish for two chained steps (the printed facts are about the
+    ## unexpanded product). A product with a numeral factor stays inline.
+    if Z3_get_ast_kind(r, a) == Z3_NUMERAL_AST or
+       Z3_get_ast_kind(r, b) == Z3_NUMERAL_AST:
+      return nary(Z3_mk_mul, @[a, b])
+    let key = (astId(ctx, a), astId(ctx, b))
+    if key in prodAtoms: return prodAtoms[key]
+    let m = keep(ctx.checkErr Z3_mk_fresh_const(r, "__bvi_m", intSort))
+    side.add keep(checkedEq(ctx, m, nary(Z3_mk_mul, @[a, b])))
+    prodAtoms[key] = m
+    m
   var squared: HashSet[int]
   proc squareLemmas(x: RawZ3Ast; w: int) =
     ## RFC-0016 WIN-F1c. `x * x` over the integers is never negative, and a
@@ -5419,7 +5439,7 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
     let key = astId(ctx, x) * 128 + w
     if key in squared: return
     squared.incl key
-    let p = nary(Z3_mk_mul, @[x, x])
+    let p = prodAtom(x, x)
     let h = if w < 64: (1'u64 shl (w - 1)) - 1 else: uint64(high(int64))
     var s = uint64(sqrt(float64(h)))
     while s * s > h: dec s
@@ -5427,6 +5447,26 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
     side.add le(lit(0), p)
     side.add keep(ctx.checkErr Z3_mk_implies(r, le(p, hi(w)),
       nary(Z3_mk_and, @[le(lit(-int64(s)), x), le(x, lit(int64(s)))])))
+  var squareBounded: HashSet[int]
+  proc squareBounds(x: RawZ3Ast; w: int) =
+    ## RFC-0016 WIN-F1e. `x * x` is asserted not to wrap (both no-overflow
+    ## facts hold in every model of the roots), so in every model it lies in
+    ## `[0, hi(w)]`, and `|x|` is at most `isqrt(hi(w)) = s` and `x * x` at
+    ## most `s * s`: stated as unconditional bounds, not as the implication
+    ## `squareLemmas` states, so a chain of such steps (`x = x * x + k`,
+    ## each square over the last step's value) needs no case split on
+    ## nonlinear arithmetic: the overflow side of the next add is a linear
+    ## consequence of the bounds.
+    let key = astId(ctx, x) * 128 + w
+    if key in squareBounded: return
+    squareBounded.incl key
+    let h = if w < 64: (1'u64 shl (w - 1)) - 1 else: uint64(high(int64))
+    var s = uint64(sqrt(float64(h)))
+    while s * s > h: dec s
+    while (s + 1) * (s + 1) <= h: inc s
+    side.add le(lit(-int64(s)), x)
+    side.add le(x, lit(int64(s)))
+    side.add le(prodAtom(x, x), lit(int64(s * s)))
   proc unsignedOf(v: RawZ3Ast; w: int): RawZ3Ast =
     keep(checkedIte(ctx, lt(v, lit(0)),
                                 nary(Z3_mk_add, @[v, pow2(w)]), v))
@@ -5556,6 +5596,7 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
       let e = if n == 1: args[0]
               elif k == K.add: nary(Z3_mk_add, args)
               elif k == K.sub: nary(Z3_mk_sub, args)
+              elif n == 2: prodAtom(args[0], args[1])
               else: nary(Z3_mk_mul, args)
       if k == K.mul and n == 2 and astId(ctx, args[0]) == astId(ctx, args[1]):
         squareLemmas(args[0], w)
@@ -5564,6 +5605,9 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
         elif k == K.mul and n == 2: id in mulOv and id in mulUd
         else: false
       if unwrapped: usedFacts = true
+      if unwrapped and k == K.mul and n == 2 and
+         astId(ctx, args[0]) == astId(ctx, args[1]):
+        squareBounds(args[0], w)
       result = if unwrapped: e else: wrapW(e, w)
     elif k == K.neg:
       result = wrapW(keep(ctx.checkErr Z3_mk_unary_minus(r, args[0])), w)
@@ -5584,7 +5628,7 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
         result = lt(p, pow2(aw))
       else:
         if astId(ctx, args[0]) == astId(ctx, args[1]): squareLemmas(args[0], aw)
-        let p = nary(Z3_mk_mul, @[args[0], args[1]])
+        let p = prodAtom(args[0], args[1])
         result = if k == K.smulNoOvfl: le(p, hi(aw)) else: le(lo(aw), p)
     elif k == K.sext:
       result = args[0]

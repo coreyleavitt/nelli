@@ -950,6 +950,22 @@ proc paramCount(fn: NimNode): int =
   let fp = ty[0]
   for i in 1 ..< fp.len: result += fp[i].len - 2
 
+proc outlineSite(body: NimNode): NimNode =
+  ## RFC-0016 WIN-H4. A pin site's expansion in a routine of its own. A suite
+  ## runs its tests at module top level, where every site's temporaries, the
+  ## domain, the witness closures and the result copies share the one frame of
+  ## `NimMainModule`; an MSVC debug build gives each its own slot, so a suite
+  ## of a few hundred sites overran the 1 MB reserve of a Windows main thread
+  ## (0xC00000FD, no output) at 886 KB of gcc frame for 101 sites. `noinline`
+  ## keeps the expansion's frame live only for the site, as `entryParse`'s
+  ## `irBuild` does for the IR.
+  let outl = genSym(nskProc, "pinSite")
+  result = quote do:
+    block:
+      proc `outl`(): auto {.noinline.} =
+        `body`
+      `outl`()
+
 macro pinExactImpl*(fn: typed; claim, key, target, domain, file,
                     undefined: untyped): untyped =
   let n = paramCount(fn)
@@ -986,7 +1002,7 @@ macro pinExactImpl*(fn: typed; claim, key, target, domain, file,
       if `hit`(nativeRun(`dcall`)): `found` = `shown`
   for i in countdown(n - 1, 0):
     loops = nnkForStmt.newTree(loopVars[i], vals, newStmtList(loops))
-  quote do:
+  outlineSite quote do:
     block:
       let `tgt` = `target`
       let `dom` = `domain`
@@ -2812,7 +2828,7 @@ macro pinFind*(fn: typed; target: untyped;
       elif `hit`(nr): `found` = `shown`
   let loops = nnkForStmt.newTree(rowv, newDotExpr(rows, ident"rows"),
                                  newStmtList(inner))
-  quote do:
+  outlineSite quote do:
     block:
       let `need` = pinEnter()
       let `res` = (if `need`: `find` else: default(typeof(`find`)))

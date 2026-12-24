@@ -12,7 +12,11 @@
 ## Both verdicts of every shape are pinned, a reaching one (`sxSat`, native
 ## replay) and a refuting one (`sxUnsat`).
 import std/unittest
+import nelli
 import nelli/symex
+import nelli/concolic
+import nelli/choice
+import nelli/engine/types as engineTypes
 import nelli/smt/types
 import nelli/smt/canonicalize
 import nelli/smt/buildprofile
@@ -31,9 +35,22 @@ proc h2Refute(x: int) =
   if h2Sum(14) == 15 and x == 3:
     symexTarget("h2_refute")
 
+proc h2Gate(x: int) =
+  ## WIN-H4: the concolic entries' shape, a parameter drawn from the choice
+  ## sequence and the same chain before a branch on it.
+  if h2Sum(14) == 14 and x == 3:
+    symexTarget("h2_gate")
+
+let h2Bind = @[ConcolicParamBinding(kind: cbDrawLinked, drawIndex: 0)]
+let h2Trace = @[integerChoice(3, 0, 100, 0)]
+
 type Out = object
   reachStatus, refuteStatus: SymexStatusKind
   reachCut, refuteCut: bool
+  findAllStatus: SymexFindingStatus
+  findAllCut: bool
+  collectErrors, collectBranches: int
+  flipDegraded: int
 
 var outs: Out
 
@@ -43,6 +60,17 @@ proc walkThere() {.noinline.} =
   outs = Out(reachStatus: a.status, refuteStatus: b.status,
              reachCut: rdNativeStack in a.soundness.runDependence,
              refuteCut: rdNativeStack in b.soundness.runDependence)
+  # WIN-H4: every other public entry kind walks on the same thread. The
+  # `symexForAll` driver is `symexFindAllWitnesses`; the concolic pair are the
+  # entries `fuzz` drives.
+  let fs = symexFindAllWitnesses(h2Reach, inMemoryDatabase())
+  outs.findAllStatus = fs[0].status
+  outs.findAllCut = rdNativeStack in fs[0].soundness.runDependence
+  let c = concolicCollect(h2Gate, h2Trace, h2Bind)
+  outs.collectErrors = c.errors.len
+  outs.collectBranches = c.branchTrace.len
+  let f = concolicFlip(h2Gate, h2Trace, h2Bind, 0)
+  outs.flipDegraded = f.collectCounters.walkDegradeCount
 
 when buildSemantics.os != osWindows:
   import std/posix
@@ -73,3 +101,12 @@ suite "WIN-H2: a walk on a 1 MB thread":
     check not outs.reachCut
     check outs.refuteStatus == sxUnsat
     check not outs.refuteCut
+
+  test "every other entry kind decides on the 1 MB thread too":
+    # find-all (the `symexForAll` driver) reaches the target, none cut for stack
+    check outs.findAllStatus == sfSat
+    check not outs.findAllCut
+    # the concolic pair collect and flip the chain's branch with no error
+    check outs.collectErrors == 0
+    check outs.collectBranches >= 1
+    check outs.flipDegraded == 0

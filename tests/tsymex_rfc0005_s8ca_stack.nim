@@ -25,6 +25,7 @@
 ##   (3) a decline the stack forced is the machine's, not the program's,
 ##       and is not cached (`rdNativeStack`, on the result).
 from ./s8cu_helpers import named
+from nelli/smt/runtime import symexOwnsStack
 import std/[unittest, strutils]
 import nelli/symex
 import nelli/smt/types
@@ -153,8 +154,7 @@ proc onThread(which: int) {.thread.} =
 # stack (`runOnBigStack`), so a default-budget run is not short of stack
 # there either; `-d:symexNoBigStack` (and musl, macOS and the BSDs) keep the
 # caller's stack, and these two pins hold there.
-const bigStackRuns = (defined(windows) or (defined(linux) and not defined(musl))) and
-  not defined(symexNoBigStack)
+const bigStackRuns = symexOwnsStack
 
 suite "S8ca (2): a 2 MB thread":
 

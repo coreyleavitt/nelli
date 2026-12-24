@@ -15,6 +15,7 @@ import std/unittest
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import nelli/smt/buildprofile
 import ./s8cu_helpers
 
 proc h2Sum(n: int): int =
@@ -43,7 +44,7 @@ proc walkThere() {.noinline.} =
              reachCut: rdNativeStack in a.soundness.runDependence,
              refuteCut: rdNativeStack in b.soundness.runDependence)
 
-when defined(posix):
+when buildSemantics.os != osWindows:
   import std/posix
 
   proc entry(arg: pointer): pointer {.noconv.} =

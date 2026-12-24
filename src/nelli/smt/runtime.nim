@@ -11598,6 +11598,12 @@ const symexPosixBigStack =
   ## caller's stack, as before, and `-d:symexNoBigStack` selects that
   ## everywhere.
 
+const symexOwnsStack* =
+  (defined(windows) or symexPosixBigStack) and not defined(symexNoBigStack)
+  ## RFC-0016 WIN-H3. True where `runOnBigStack` switches to the engine's own
+  ## stack: the Windows fiber, or the POSIX `makecontext` stack. Tests whose
+  ## expectation depends on it read this, not the platform.
+
 type BigStackBody = proc() {.closure.}
 
 when defined(windows) and not defined(symexNoBigStack):
@@ -11781,11 +11787,16 @@ elif symexPosixBigStack:
                 cuint(p shr 32), cuint(p and 0xFFFFFFFF'u))
     adoptStackBounds(cast[uint](mem) + uint(guard),
                      cast[uint](mem) + uint(guard + symexBigStackReserve))
-    when declared(getFrameState) and declared(setFrameState):
-      let savedFrames = getFrameState()
+    # No frame-state save/restore here, unlike the Windows fiber: that one
+    # never returns through its Nim epilogue, so its stack-trace frame stays
+    # linked and must be unlinked by hand. This trampoline returns normally
+    # (its `try` pops its own safe point, its frame its own record), so the
+    # thread's frame chain, exception handler chain and current exception are
+    # exactly what they were. Restoring them with `setFrameState` is not
+    # merely redundant: under `--exceptions:setjmp` the call crashed on the
+    # way out of the switch even where every field was unchanged
+    # (tests/tsymex_0016_winh2_smallstack.nim, the setjmp pin).
     let rc = swapcontext(addr back, addr big)
-    when declared(getFrameState) and declared(setFrameState):
-      setFrameState(savedFrames)
     forgetStackBounds()
     discard px.munmap(mem, symexBigStackReserve + guard)
     if rc != 0:

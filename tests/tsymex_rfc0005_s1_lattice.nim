@@ -390,7 +390,9 @@ suite "RFC-0005 S1 (d) -- the .taint / .runTaint writer grep-pin":
   test "each run entry drains once, through drainRunTaint":
     ## RFC-0016 W3-z R4 gave the concolic flip (`runConcolicFlipImpl`) its own
     ## run coordinate. It is a second run entry, not a second drain: both
-    ## entries call the one drain, each exactly once.
+    ## entries call the one drain, each exactly once. WIN-H2 moved the flip's
+    ## work into `runConcolicFlipBody`, which `runConcolicFlipImpl` runs on the
+    ## engine's stack, so the drain is named there.
     var calls: seq[string]
     for path in walkFiles(smtDir / "runtime*.nim"):
       var routine = "<top-level>"
@@ -403,7 +405,7 @@ suite "RFC-0005 S1 (d) -- the .taint / .runTaint writer grep-pin":
         if "drainRunTaint(" in code and not t.startsWith("proc "):
           calls.add path.extractFilename & ":" & routine
     calls.sort()
-    check calls == @["runtime.nim:runConcolicFlipImpl", "runtime.nim:runSymexImpl"]
+    check calls == @["runtime.nim:runConcolicFlipBody", "runtime.nim:runSymexImpl"]
 
   test "scanner demonstration: an injected site-level write trips the pin; reads and declarations do not":
     check isTaintWrite("    p.taint = {}", "taint")

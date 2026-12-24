@@ -14,7 +14,6 @@ import nelli/symex
 import nelli/smt/admission
 import nelli/smt/canonicalize
 import ./s8cu_helpers
-import ./s8ct_platform
 
 type
   P = object
@@ -97,16 +96,6 @@ template sat(fn: untyped) =
   check r.status == sxSat
   check r.trusted
 
-template satPtr(fn: untyped) =
-  ## A non-nil `ptr` global cannot cross to a re-executed replay child
-  ## (`replaywire`: a non-nil `ptr` declines), so where replay re-executes
-  ## (Windows; Linux under `-d:nelliReplayReexec`) the witness is not
-  ## confirmed and the verdict is the named decline, never a trusted sxSat.
-  let r = pinFind(fn, tLabel("hit"), pinSettingsConst)
-  checkpoint $r.status & " " & show(r.errors)
-  check decidedOrNotMarshallable(r, sxSat)
-  if r.status == sxSat: check r.trusted
-
 template unsat(fn: untyped) =
   let r = pinFind(fn, tLabel("hit"), pinSettingsConst)
   checkpoint $r.status & " " & show(r.errors)
@@ -135,7 +124,7 @@ suite "PRC-15e: a let ref/ptr global bound to an allocation":
     sat(c2)
     unsat(c3)
   test "a ptr from create":
-    satPtr(pt2)
+    sat(pt2)
     unsat(pt3)
   test "distinct from a cell the property allocates":
     unsat(d1)

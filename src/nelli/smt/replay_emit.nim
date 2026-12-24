@@ -433,9 +433,14 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
       let registry = genSym(nskVar, "replayRoutines")
       var getGlobals = newStmtList()
       var putGlobals = newStmtList()
+      var holdGlobals = newStmtList()
       for g in fp.globals:
+        # RFC-0016 WIN-I4: every variable handed over is noted before any is
+        # written, so a `ptr` into one of them is refused whichever is first.
+        holdGlobals.add quote do:
+          wireHold(`wr`, unsafeAddr `g`, sizeof(`g`))
         getGlobals.add quote do:
-          wireGet(`rd`, cast[ptr typeof(`g`)](unsafeAddr `g`)[])
+          wireGetGlobal(`rd`, cast[ptr typeof(`g`)](unsafeAddr `g`)[])
         # RFC-0016 W3-z R10 follow-up: the decline names the variable whose
         # value cannot cross, as a forked run's unlifted hint does.
         let gName = newLit("`" & g.strVal & "` holds ")
@@ -506,6 +511,7 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
           `wr`.envWhy = `envWhyExpr`
           var refused = ""
           try:
+            `holdGlobals`
             wirePut(`wr`, int64(callerStackSize()))
             wireTarget(`wr`, `tgtId`)
             wirePut(`wr`, `blob`)

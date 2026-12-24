@@ -1716,6 +1716,8 @@ task test, "Run the test suite":
             "tsymex_rfc0005_s8ct_reexec_d",
             "tsymex_rfc0005_s8ct_reexec_e",
             "tsymex_0016_prc01_reexec",
+            "tsymex_0016_wini4_ptrwire",
+            "tsymex_0016_wini4_hooktext",
             "tsymex_0016_prc02_reexec",
             "tsymex_0016_prc02m_find",
             "tsymex_0016_int40_routineglobal",

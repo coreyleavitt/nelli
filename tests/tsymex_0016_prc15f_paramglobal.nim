@@ -13,7 +13,6 @@ import nelli/symex
 import nelli/smt/admission
 import nelli/smt/canonicalize
 import ./s8cu_helpers
-import ./s8ct_platform
 
 type
   P = object
@@ -86,16 +85,6 @@ template sat(fn: untyped) =
   check r.status == sxSat
   check r.trusted
 
-template satPtr(fn: untyped) =
-  ## A non-nil `ptr` global cannot cross to a re-executed replay child
-  ## (`replaywire`: a non-nil `ptr` declines), so where replay re-executes
-  ## (Windows; Linux under `-d:nelliReplayReexec`) the witness is not
-  ## confirmed and the verdict is the named decline, never a trusted sxSat.
-  let r = pinFind(fn, tLabel("hit"), pinSettingsConst)
-  checkpoint $r.status & " " & show(r.errors)
-  check decidedOrNotMarshallable(r, sxSat)
-  if r.status == sxSat: check r.trusted
-
 template unsat(fn: untyped) =
   let r = pinFind(fn, tLabel("hit"), pinSettingsConst)
   checkpoint $r.status & " " & show(r.errors)
@@ -129,10 +118,10 @@ suite "PRC-15f: a parameter that is a global's own cell":
     check r.status != sxUnsat   # a `var` global read before a write is a havoc (PRC-15c)
     sat(va3)
   test "ptr twin":
-    satPtr(pt1)
+    sat(pt1)
     unsat(pt2)
-    satPtr(pt3)
-    satPtr(pt4)
+    sat(pt3)
+    sat(pt4)
   test "never unsat: what the compiled program does":
     let saved = (gN.a, gN.b, gPt[].a)
     var hits: array[7, bool]

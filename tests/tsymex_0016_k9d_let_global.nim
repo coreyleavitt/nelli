@@ -12,7 +12,6 @@ import nelli/symex
 import nelli/smt/canonicalize
 import nelli/smt/soundness
 from ./s8cu_helpers import pinFind, show
-from ./s8ct_platform import replayReexecs
 
 let glSeq = @[1, 2]
 let glStrSeq = @["a", "b"]
@@ -59,22 +58,6 @@ proc hasKind(errs: seq[SymexErrorInfo]; k: SymexErrorKind): bool =
   for e in errs:
     if e.kind == k: return true
   false
-
-template ambientOrUnreplayed(r: untyped) =
-  ## The hit is confirmed ambient by a forked child, which is the host's own
-  ## process and so holds the read-only global. A re-executed child (Windows;
-  ## Linux under `-d:nelliReplayReexec`) is handed only what the witness
-  ## carries, so such a hit cannot be replayed there and stays `sxUnknown`:
-  ## never trusted either way.
-  when replayReexecs:
-    check r.status == sxUnknown
-    check r.soundness.replay != rsConfirmed
-  else:
-    check r.status == sxSat
-    check r.soundness.replay == rsAmbient
-  check not r.trusted
-  check r.errors.hasKind(feGlobalHavoc)
-
 
 suite "K9d-gN10: a module-level let seq's entry value is carried":
   test "a let seq of int":
@@ -132,11 +115,17 @@ suite "K9d-gN10: other let globals":
     block:
       let r = pinFind(arrAmb, tLabel("l_arr"))
       checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
-      ambientOrUnreplayed(r)
+      check r.status == sxSat
+      check r.soundness.replay == rsAmbient
+      check not r.trusted
+      check r.errors.hasKind(feGlobalHavoc)
     block:
       let r = pinFind(tupAmb, tLabel("l_tup"))
       checkpoint $r.status & " " & $r.soundness.replay & " " & show(r.errors)
-      ambientOrUnreplayed(r)
+      check r.status == sxSat
+      check r.soundness.replay == rsAmbient
+      check not r.trusted
+      check r.errors.hasKind(feGlobalHavoc)
 
 suite "K9d-gN10":
   test "walker floor":

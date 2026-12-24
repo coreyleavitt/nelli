@@ -9641,4 +9641,8 @@ Effects: ss3s and sl2s decide on 4.13.4 (ss3s 5.39M units of the 10M cap, from t
 
 Pins: `tests/tsymex_0016_win_f2_sortinv.nim` (registered), floor `>= 1000`; CR2 pin moved to 1000.
 
-Runs and mutation: see the entry's addendum below (filled when the gates returned).
+Runs (eos): c on Z3 4.13.4 and on Z3 5.1, all rc=0 failed=0: win_f2_sortinv, w36e/f/g/h_stdrows, prc_stdrows_b, int123_sortbound, k9d_pinfind, w36n_sortsep, w36k_strorder, w36l_sortrest, w36i_sorted, w36j_order, w36m_floatsort, CR2_cachekey, inv1_declines. c on 5.1 also: n36_raise_class_audit, d3b_walklog, k9d_census, crh07_rawhold_census, d3_include_census, universe (last). The removed decline cell kept inv1_declines and universe green with no inventory additions. cpp on Z3 5.1: win_f2_sortinv, w36k, w36l, w36n rc=0 failed=0. cpp on Z3 4.13.4: NOT usable as a signal here: every `pinFind` is sxUnknown, including `tsymex_0016_k9d_pinfind` (42 failed, no sorting in it) and w36i_sorted (12), so the cpp+4.13.4 combination is broken on eos independent of this slice (win_f2_sortinv 4, w36k 5, w36l 1, w36n 8 failed there, all sxUnknown); left open, not investigated.
+
+Mutation (c, 4.13.4 unless noted): (M1) the lemma restored makes ss3s (w36k), sl2s (w36l) and ws1/ws2 (win_f2_sortinv) sxUnknown, 1 failed each. (M3) the dual lemma `find(rank(i)) == i` weakened to `rank(i) < len` makes pi2 and pt2 sxUnsat go red (5.1, 1 failed). (M2) the kind-1 lemma `find(j) < len` removed entirely stays green: no twin depends on it (the counting argument through the dual lemma suffices for every refutation); it is kept as the model's range fact and is not pinned. Restored after each.
+
+Remainder: the cpp+4.13.4 sxUnknown above; the string sat twins of the contains pins (sxUnknown on 5.1 with and without the lemma). Not run: a Windows host.

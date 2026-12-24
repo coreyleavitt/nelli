@@ -109,7 +109,7 @@ proc addrOfE(x: int) =
 
 suite "PRC-38g an escaping as-e arm that raises e or reads e.msg":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 1011
+    check parseInt(symexWalkerVersion) >= 1012
 
   test "native":
     check "t" in nativeRun(reraiseType(1)).hits
@@ -141,8 +141,10 @@ suite "PRC-38g an escaping as-e arm that raises e or reads e.msg":
     let b = pinFind(addrOfE, tLabel("t"))
     check b.status == sxUnknown
     check b.errors.hasKind(feUnsupportedOp)
-    # A cast of the binding to its dynamic type (HRV-21g) is a walker fault
-    # today (`weInternalWalkerFault`), a decline and not a verdict.
+    # A cast of the binding to its dynamic type declines by name. It was a
+    # debug-build `weInternalWalkerFault` (the unbound local's taint had no
+    # drain), pre-existing at 0a3ca109; never a verdict to pin.
     let c = pinFind(userField, tLabel("t"))
     check c.status == sxUnknown
-    check c.errors.hasKind(weInternalWalkerFault)
+    check c.errors.hasKind(heUnresolvedRef)
+    check not c.errors.hasKind(weInternalWalkerFault)

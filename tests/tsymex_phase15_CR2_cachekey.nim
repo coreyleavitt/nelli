@@ -2111,8 +2111,9 @@ suite "Phase 15 CR-2 — version bumps":
     # RFC-0016 PRC-38f (1002->1006): an escaping `as e` binding (a reassigned var copy, a call argument) is a heap object tagged from the arm's record.
     check parseInt(symexWalkerVersion) >= 1006
     # RFC-0016 PRC-38g (1006->1011): an escaping `as e` arm's raise of `e` and read of `e.msg` go through the cell.
+    # RFC-0016 PRC-38h (1011->1012): a cast of a record-held `as e` declines by name.
     check parseInt(symexWalkerVersion) >= 1011
-    check symexWalkerVersion == "1011"
+    check symexWalkerVersion == "1012"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

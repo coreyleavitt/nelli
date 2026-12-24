@@ -25186,6 +25186,23 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       # with `Derived`'s chain (`inheritTagKey`, runtime_heap.nim). Before
       # S8bh both were the identity pass-through below, over two sorts: an
       # ill-sorted term, and no check at all.
+      # RFC-0016 PRC-38h: a handler's `as e` (or a record alias of it) is
+      # held as a record, not a heap cell: the conversion's tag reads would
+      # lower an unbound local, whose taint has no drain (a debug-build
+      # `claimStrayPendingTaint` fault, present at 0a3ca109). Declined by
+      # name; the cell's user fields are not modelled (see PRC-38h).
+      if operand.kind == nnkSym:
+        var held = false
+        for k in 0 ..< ctx.procScoped.handlerBinds.len:
+          if ctx.procScoped.handlerBinds[k] != nil and
+             (operand == ctx.procScoped.handlerBinds[k] or
+              operand in ctx.procScoped.handlerAliases[k]):
+            held = true
+        if held:
+          preamble.add ctx.declineMarker(heUnresolvedRef,
+            "a conversion of an `except ... as e` binding to another " &
+            "exception type: the binding is a record, not an object " &
+            "(heUnresolvedRef)", halt = true)
       let opIR = parseExpr(operand, preamble, ctx)
       if hier.tgtChain.len <= hier.srcChain.len:
         opIR

@@ -6411,11 +6411,23 @@ pins = ["tsymex_0016_prc38d_alias", "tsymex_0016_prc38c_boundas", "tsymex_phase1
 [[row]]
 id = "PRC-38e"
 table = "5.2m"
+state = "closed"
+note = "closed on `wip/w6-prc38b` (walker 1002, a placeholder). Two of the four shapes made exact; the other two are PRC-38f. (1) `assignedAfterInit` read the infix `f of T` as a call handed `f`, so every `var` copy counted as written; an `of` operand is now not a write (the predicate is shared with HRV-21's `raise e` locals, whose suites are unchanged), so a never-written `var f = e` is the binding. (4) A copy used beyond `of` has the binding's treatment: `exnAliasesOf` takes every `let`/`var` copy of the binding or of a copy (a fixpoint) whose every use is an `of` operand, a `raise` operand, a `.msg` read the arm models (`excBodyMsgOnly` now takes the set of names and accepts an `of` operand and a copy's own declaration), or the initializer of another copy (`aliasUsesOk`); `raise f` takes the binding's slot (`mkRaiseBound`), `f.msg` is the in-flight message. A copy with any other use is not an alias and is the unbound read it was. Pins: `tsymex_0016_prc38d_alias` (var never written and its raised and not-descendant twins, `raise f` direct and re-caught with an unsat twin, `f.msg` sat and unsat, a chain sat and unsat, a chain raised)."
+home = "CR-A"
+source = "PRC-38d"
+evidence = "see the handoff entry 2026-12-24 PRC-38e"
+moves = "a copy of an `except ... as e` binding tested, raised or read for `.msg` over the record the arm holds; a `var` copy never written is the binding"
+cells = []
+pins = ["tsymex_0016_prc38d_alias", "tsymex_phase15_CR2_cachekey"]
+
+[[row]]
+id = "PRC-38f"
+table = "5.2m"
 state = "open"
 note = ""
 home = "CR-A"
-source = "PRC-38d"
-moves = "three shapes of a handler binding's copy still decline, measured on c in `tsymex_0016_prc38d_alias` (all `sxUnknown`): a `var f = e` (never written or reassigned: `assignedAfterInit` reads the `f of T` infix as a call handed `f`, so every `var` copy counts as maybe-written; and a reassigned `var f` needs the HRV-21b tag plan to follow the new object, whose tags name static types, not a record with a bound flag), `e` passed to a routine that tests it with `of` (the callee is walked over a parameter, with no record), and a copy also used beyond `of` (`raise f`, `f.msg`, a copy of the copy). Native: `var f = e` never written is `e`; a reassigned one is the new object; a routine tests the caught object. Give the walk a held-exception value (a record carried through a parameter and a tag plan entry) so these are exact"
+source = "PRC-38e"
+moves = "two shapes of a handler binding still decline, measured on c in `tsymex_0016_prc38d_alias` (both `sxUnknown`): a `var f = e` later reassigned (`f of T` after `f = newException(..)`: natively the NEW object; the decline is by name, so the old record is never answered), and `e` passed to a routine that tests it with `of` (`heUnresolvedRef`: the callee is one IR per signature walked over a ref parameter whose `of` reads heap type tags, and the binding is an `ExnRecord` with a bound flag, not a heap object, so carrying the slot needs the callee's `x of T` to choose between the tag path and the caller's record at walk time). Native: the reassigned `var f` is the new object; a routine tests the caught object. Needs a per-call held-record entry in the callee frame (`boundExns`) and a dual-path `of` lowering, or a tag plan whose entries name records"
 cells = []
 pins = ["tsymex_0016_prc38d_alias"]
 

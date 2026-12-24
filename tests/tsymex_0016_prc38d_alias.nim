@@ -148,6 +148,82 @@ proc varReassignedSat(x: int) =
 
 proc ofHelper(x: ref CatchableError): bool = x of G[int]
 
+proc varNeverOther(x: int) =
+  try:
+    raise newException(G[string], "m")
+  except CatchableError as e:
+    var f = e
+    if f of G[int]:
+      symexTarget("t")
+
+proc varNeverRaised(x: int) =  # a `var` copy raised again
+  try:
+    try:
+      raise newException(G[int], "m")
+    except CatchableError as e:
+      var f = e
+      if f of G[int]:
+        raise f
+  except G[int]:
+    symexTarget("t")
+
+proc aliasRaisedOther(x: int) =  # `raise f` is `e`: GG[int] does not catch G[int]
+  try:
+    try:
+      raise newException(G[int], "m")
+    except CatchableError as e:
+      let f = e
+      if f of G[int]:
+        raise f
+  except GG[int]:
+    symexTarget("t")
+
+proc aliasRaisedBare(x: int) =  # no `of`: the copy is only raised
+  try:
+    try:
+      raise newException(G[int], "m")
+    except CatchableError as e:
+      let f = e
+      raise f
+  except G[int]:
+    symexTarget("t")
+
+proc aliasMsg(x: int) =
+  try:
+    raise newException(G[int], "m")
+  except CatchableError as e:
+    let f = e
+    if f.msg == "m":
+      symexTarget("t")
+
+proc aliasMsgOther(x: int) =
+  try:
+    raise newException(G[int], "m")
+  except CatchableError as e:
+    let f = e
+    if f.msg == "z":
+      symexTarget("t")
+
+proc aliasChainOther(x: int) =
+  try:
+    raise newException(G[string], "m")
+  except CatchableError as e:
+    let f = e
+    let g = f
+    if g of G[int]:
+      symexTarget("t")
+
+proc aliasChainRaised(x: int) =  # a copy of a copy, raised
+  try:
+    try:
+      raise newException(G[int], "m")
+    except CatchableError as e:
+      let f = e
+      var g = f
+      raise g
+  except G[int]:
+    symexTarget("t")
+
 proc passed(x: int) =          # `e` handed to a routine
   try:
     raise newException(G[int], "m")
@@ -186,6 +262,7 @@ proc aliasChain(x: int) =      # an alias of an alias
 suite "PRC-38d an alias of an `as e` binding tested with `of`":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 998
+    check parseInt(symexWalkerVersion) >= 1002
 
   test "native":
     check "t" in nativeRun(letSame(1)).hits
@@ -201,6 +278,15 @@ suite "PRC-38d an alias of an `as e` binding tested with `of`":
     check "t" in nativeRun(varReassignedSat(1)).hits
     check "t" in nativeRun(passed(1)).hits
     check "t" in nativeRun(aliasChain(1)).hits
+    check "t" notin nativeRun(varNeverOther(1)).hits
+    check "t" in nativeRun(varNeverRaised(1)).hits
+    check "t" in nativeRun(aliasReraise(1)).hits
+    check "t" notin nativeRun(aliasRaisedOther(1)).hits
+    check "t" in nativeRun(aliasRaisedBare(1)).hits
+    check "t" in nativeRun(aliasMsg(1)).hits
+    check "t" notin nativeRun(aliasMsgOther(1)).hits
+    check "t" notin nativeRun(aliasChainOther(1)).hits
+    check "t" in nativeRun(aliasChainRaised(1)).hits
     when not defined(cpp):   # C++ crashes leaving a nested arm
       check "t" in nativeRun(letNested(1)).hits
       check "t" notin nativeRun(letNestedOther(1)).hits
@@ -239,13 +325,27 @@ suite "PRC-38d an alias of an `as e` binding tested with `of`":
     let b = pinFind(varReassignedSat, tLabel("t"))
     check b.status == sxUnknown
 
-  test "a never-written var copy is declined (PRC-38e)":
-    # `assignedAfterInit` reads the `of` infix as a call handed `f`, so a
-    # `var` is conservatively written; the copy is not an alias.
-    check pinFind(varNever, tLabel("t")).status == sxUnknown
+  test "a never-written var copy is the binding (PRC-38e)":
+    let s1 = pinFind(varNever, tLabel("t"))
+    check s1.status == sxSat
+    check pinFind(varNeverOther, tLabel("t")).status == sxUnsat
+    let s2 = pinFind(varNeverRaised, tLabel("t"))
+    check s2.status == sxSat
 
-  test "e passed to a routine, an alias used beyond of, a chain: declined":
+  test "a copy used beyond of has the binding's treatment (PRC-38e)":
+    let s3 = pinFind(aliasReraise, tLabel("t"))
+    check s3.status == sxSat
+    check pinFind(aliasRaisedOther, tLabel("t")).status == sxUnsat
+    let s4 = pinFind(aliasRaisedBare, tLabel("t"))
+    check s4.status == sxSat
+    let s5 = pinFind(aliasMsg, tLabel("t"))
+    check s5.status == sxSat
+    check pinFind(aliasMsgOther, tLabel("t")).status == sxUnsat
+    let s6 = pinFind(aliasChain, tLabel("t"))
+    check s6.status == sxSat
+    check pinFind(aliasChainOther, tLabel("t")).status == sxUnsat
+    let s7 = pinFind(aliasChainRaised, tLabel("t"))
+    check s7.status == sxSat
+
+  test "e passed to a routine, an alias raised with no handler: declined":
     check pinFind(passed, tLabel("t")).status == sxUnknown
-    check pinFind(aliasRaised, tLabel("t")).status == sxUnknown
-    check pinFind(aliasReraise, tLabel("t")).status == sxUnknown
-    check pinFind(aliasChain, tLabel("t")).status == sxUnknown

@@ -2948,6 +2948,8 @@ proc canonicalExnTypeSym(typeNode: NimNode): NimNode =
     hopped = true
   if hopped: cur else: typeNode
 
+proc isOfTest(n: NimNode): bool
+
 proc assignedAfterInit(n, sym: NimNode): bool =
   ## RFC-0016 HRV-21. `sym` is written after its definition somewhere in `n`,
   ## or may be: assigned, handed to a call (a `var` argument is a plain symbol
@@ -2964,7 +2966,9 @@ proc assignedAfterInit(n, sym: NimNode): bool =
   if n.kind in {nnkAsgn, nnkFastAsgn}:
     if isSym(n[0]): return true
   elif n.kind in {nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix,
-                  nnkHiddenCallConv}:
+                  nnkHiddenCallConv} and not isOfTest(n):
+    # RFC-0016 PRC-38e: `x of T` reads the type tag of `x`, it hands `x` to
+    # nothing that could write it.
     for i in 1 ..< n.len:
       if isSym(n[i]): return true
   elif n.kind in {nnkAddr, nnkHiddenAddr, nnkCast}:
@@ -2973,7 +2977,7 @@ proc assignedAfterInit(n, sym: NimNode): bool =
   for c in n:
     if assignedAfterInit(c, sym): return true
 
-proc excBodyMsgOnly(n, sym, up1, up2: NimNode): bool =
+proc excBodyMsgOnly(n: NimNode; syms: seq[NimNode]; up1, up2: NimNode): bool =
   ## RFC-0016 HRV-13b. Every use of the handler's bound exception `sym` in
   ## `n` is a read of its `msg` (compared, concatenated, copied into a
   ## `let`/`var`/assignment source) or `raise e`, and `n` holds no nested
@@ -2983,9 +2987,10 @@ proc excBodyMsgOnly(n, sym, up1, up2: NimNode): bool =
   if n.kind == nnkTryStmt or n.kind in nestedRoutineScanBoundary:
     return false
   if n.kind == nnkSym:
-    if n != sym: return true
+    if n notin syms: return true
     if up1 == nil: return false
     if up1.kind == nnkRaiseStmt: return true
+    if isOfTest(up1) and up1[1] == n: return true   # PRC-38e: a type test reads no message
     if up1.kind == nnkDotExpr and up1.len == 2 and up1[1].kind == nnkSym and
        up1[1].strVal == "msg":
       if up2 == nil: return false
@@ -3000,10 +3005,19 @@ proc excBodyMsgOnly(n, sym, up1, up2: NimNode): bool =
   if n.kind in {nnkHiddenDeref, nnkDerefExpr}:
     # the implicit deref of `e.msg` is transparent: `e` is its operand
     for c in n:
-      if not excBodyMsgOnly(c, sym, up1, up2): return false
+      if not excBodyMsgOnly(c, syms, up1, up2): return false
     return true
+  if n.kind == nnkIdentDefs and n.len == 3 and n[0].kind == nnkSym and
+     n[0] in syms:
+    # RFC-0016 PRC-38e: `let f = e`, a copy of the binding that is itself one
+    # of `syms` (the declaration reads no message)
+    var u = n[2]
+    while u.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkPar} and
+          u.len > 0:
+      u = u[u.len - 1]
+    if u.kind == nnkSym and u in syms: return true
   for c in n:
-    if not excBodyMsgOnly(c, sym, n, up1): return false
+    if not excBodyMsgOnly(c, syms, n, up1): return false
   true
 
 proc raisesSym(n, sym: NimNode): bool =
@@ -3017,8 +3031,6 @@ proc raisesSym(n, sym: NimNode): bool =
     if u.kind == nnkSym and u == sym: return true
   for c in n:
     if raisesSym(c, sym): return true
-
-proc isOfTest(n: NimNode): bool
 
 proc ofTestsSym(n, sym: NimNode): bool =
   ## RFC-0016 PRC-38c. `n` holds `sym of T` outside any nested routine.
@@ -3034,40 +3046,88 @@ proc ofTestsSym(n, sym: NimNode): bool =
 
 proc neverReassignedLocal(sym: NimNode): bool
 
-proc ofOnlyUses(n, sym: NimNode): bool =
-  ## RFC-0016 PRC-38d. Every mention of `sym` in `n` is the operand of an
-  ## `of` test, or its own declaration (whose initializer is checked).
-  if n.kind == nnkSym: return n != sym
-  if isOfTest(n):
-    var u = n[1]
+proc aliasMentions(n, sym: NimNode): bool =
+  if n.kind == nnkSym: return n == sym
+  for c in n:
+    if aliasMentions(c, sym): return true
+
+proc aliasUsesOk(n, sym: NimNode; cands: seq[NimNode]; msgOk: bool): bool =
+  ## RFC-0016 PRC-38d/38e. Every mention of `sym` in `n` is a use the walk
+  ## answers on the record the arm holds: the operand of an `of` test, the
+  ## operand of `raise`, a read of `.msg` (when `msgOk`: the arm's reads of
+  ## the binding are all modelled), its own declaration, or the initializer
+  ## of another copy in `cands`.
+  proc unwrap(x: NimNode): NimNode =
+    var u = x
     while u.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkPar,
                      nnkHiddenDeref, nnkDerefExpr} and u.len > 0:
       u = u[u.len - 1]
-    if u.kind == nnkSym and u == sym: return ofOnlyUses(n[2], sym)
-  if n.kind == nnkIdentDefs and n.len >= 3 and n[0].kind == nnkSym and
-     n[0] == sym:
-    return ofOnlyUses(n[2], sym)
+    u
+  if n.kind in nestedRoutineScanBoundary: return not aliasMentions(n, sym)
+  if n.kind == nnkSym: return n != sym
+  if isOfTest(n) and unwrap(n[1]) == sym:
+    return aliasUsesOk(n[2], sym, cands, msgOk)
+  if n.kind == nnkRaiseStmt and n.len > 0:
+    var u = n[0]
+    while u.kind in {nnkStmtListExpr, nnkStmtList, nnkHiddenStdConv,
+                     nnkHiddenSubConv, nnkPar} and u.len > 0:
+      u = u[u.len - 1]
+    if u.kind == nnkSym and u == sym: return true
+  if n.kind == nnkDotExpr and n.len == 2 and n[1].kind == nnkSym and
+     n[1].strVal == "msg" and unwrap(n[0]) == sym:
+    return msgOk
+  if n.kind == nnkIdentDefs and n.len >= 3 and n[0].kind == nnkSym:
+    if n[0] == sym: return aliasUsesOk(n[2], sym, cands, msgOk)
+    if n[0] in cands and unwrap(n[2]) == sym: return true
   for c in n:
-    if not ofOnlyUses(c, sym): return false
+    if not aliasUsesOk(c, sym, cands, msgOk): return false
   true
 
-proc exnAliasesOf(n, bound, body: NimNode; into: var seq[NimNode]) =
-  ## RFC-0016 PRC-38d. The copies `let f = e` (or a never-written `var`) of
-  ## the handler binding `bound` in `n` that `body` only tests with `of`.
+proc collectExnCopies(n: NimNode; into: var seq[tuple[s, src: NimNode]]) =
   if n.kind in nestedRoutineScanBoundary: return
   if n.kind in {nnkLetSection, nnkVarSection}:
     for d in n:
       if d.kind == nnkIdentDefs and d.len == 3 and d[0].kind == nnkSym and
-         d[0].symKind in {nskLet, nskVar} and d[0] notin into:
+         d[0].symKind in {nskLet, nskVar}:
         var u = d[2]
         while u.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkPar} and
               u.len > 0:
           u = u[u.len - 1]
-        if u.kind == nnkSym and u == bound and
-           neverReassignedLocal(d[0]) and ofOnlyUses(body, d[0]) and
-           ofTestsSym(body, d[0]):
-          into.add d[0]
-  for c in n: exnAliasesOf(c, bound, body, into)
+        if u.kind == nnkSym: into.add (s: d[0], src: u)
+  for c in n: collectExnCopies(c, into)
+
+proc exnAliasesOf(n, bound, body: NimNode; into: var seq[NimNode]) =
+  ## RFC-0016 PRC-38d/38e. The copies `let f = e` or `var f = e` (never
+  ## written after) of the handler binding `bound`, and copies of those, in
+  ## `n` whose every use `body` makes is one the walk answers on the held
+  ## record (`aliasUsesOk`). A copy with any other use is not one, and is the
+  ## unbound read it was: declined by name.
+  var pairs: seq[tuple[s, src: NimNode]]
+  collectExnCopies(n, pairs)
+  var cands: seq[NimNode]
+  var grew = true
+  while grew:
+    grew = false
+    for p in pairs:
+      if p.s notin cands and (p.src == bound or p.src in cands):
+        cands.add p.s
+        grew = true
+  var changed = true
+  while changed and cands.len > 0:
+    changed = false
+    let msgOk = excBodyMsgOnly(body, @[bound] & cands, nil, nil)
+    for i in 0 ..< cands.len:
+      let c = cands[i]
+      var src: NimNode = nil
+      for p in pairs:
+        if p.s == c: src = p.src
+      if src == nil or not (src == bound or src in cands) or
+         not neverReassignedLocal(c) or
+         not aliasUsesOk(body, c, cands, msgOk):
+        cands.delete(i)
+        changed = true
+        break
+  for c in cands: into.add c
 
 proc neverReassignedLocal(sym: NimNode): bool =
   ## RFC-0016 HRV-21. A `var` local of a routine whose body never writes it
@@ -24557,7 +24617,8 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     while b.kind in {nnkHiddenDeref, nnkDerefExpr, nnkHiddenStdConv,
                      nnkHiddenSubConv} and b.len > 0:
       b = b[b.len - 1]
-    if b.kind == nnkSym and b == ctx.procScoped.handlerBinds[^1]:
+    if b.kind == nnkSym and (b == ctx.procScoped.handlerBinds[^1] or
+                             b in ctx.procScoped.handlerAliases[^1]):
       return mkGetCurrentExnMsg()
   # RFC-0016 W-40b: an iterator value's `c()`, `finished(c)` or bare use.
   if ctx.iterVals.len > 0:
@@ -32436,7 +32497,7 @@ proc parseTryParts(n: NimNode; tBody: IRStmt; ctx: ParseCtx): IRStmt =
       ctx.procScoped.handlerSlots.add slot
       ctx.procScoped.handlerAliases.add aliases
       ctx.procScoped.handlerMsgOk.add(bound != nil and
-        excBodyMsgOnly(arm[arm.len - 1], bound, nil, nil))
+        excBodyMsgOnly(arm[arm.len - 1], @[bound] & aliases, nil, nil))
       var hbody = parseStmt(arm[arm.len - 1], ctx)
       discard ctx.procScoped.handlerBinds.pop()
       discard ctx.procScoped.handlerSlots.pop()
@@ -42964,7 +43025,8 @@ proc parseStmtInner(n: NimNode,
       if bareEq.kind == nnkSym:
         for k in countdown(ctx.procScoped.handlerBinds.high, 0):
           if ctx.procScoped.handlerBinds[k] != nil and
-             bareEq == ctx.procScoped.handlerBinds[k]:
+             (bareEq == ctx.procScoped.handlerBinds[k] or
+              bareEq in ctx.procScoped.handlerAliases[k]):
             boundSlot = ctx.procScoped.handlerSlots[k]
             break
       if boundSlot.len > 0:

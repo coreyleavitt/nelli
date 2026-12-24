@@ -19,6 +19,10 @@
     - every suite prints one `<== <suite> rc=... wall=... peakWS=...` line,
       so a green run also records where the shard's time and memory go.
 
+  A nonzero exit prints the code in decimal and hex with the NTSTATUS name
+  for the common OS exceptions, and the last 40 output lines
+  (scripts/ci-exit-report.ps1).
+
   Exit code: the suite's own exit code, 124 on a wall-clock kill, 125 on a
   memory kill, or the compiler's exit code on a build failure.
 
@@ -65,14 +69,56 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $exe = Join-Path (Get-Location) "tests/$Suite.exe"
+. (Join-Path $PSScriptRoot 'ci-exit-report.ps1')
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
-# -NoNewWindow keeps the child's stdout/stderr on this step's console.
-$p = Start-Process -FilePath $exe -NoNewWindow -PassThru
+# The child's stdout/stderr go to files that this loop streams to the step log
+# as they grow, so the last lines are kept for a failure report (the files are
+# read, never held open). A suite that dies before a flush loses that text
+# exactly as it would on the console.
+$outFile = [System.IO.Path]::GetTempFileName()
+$errFile = [System.IO.Path]::GetTempFileName()
+$pos = @{ out = 0L; err = 0L }
+$ring = [System.Collections.Generic.Queue[string]]::new()
+$partial = @{ out = ''; err = '' }
+function Pump([string]$key, [string]$path) {
+  $fs = $null
+  try {
+    $fs = [System.IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+    if ($fs.Length -le $pos[$key]) { return }
+    [void]$fs.Seek($pos[$key], 'Begin')
+    $buf = New-Object byte[] ($fs.Length - $pos[$key])
+    $n = $fs.Read($buf, 0, $buf.Length)
+    $pos[$key] += $n
+    $text = $partial[$key] + [System.Text.Encoding]::UTF8.GetString($buf, 0, $n)
+    $lines = $text -split "`r?`n", -1
+    $partial[$key] = $lines[-1]
+    for ($i = 0; $i -lt $lines.Count - 1; $i++) {
+      Write-Host $lines[$i]
+      $ring.Enqueue($lines[$i])
+      while ($ring.Count -gt 40) { [void]$ring.Dequeue() }
+    }
+  } finally { if ($fs) { $fs.Dispose() } }
+}
+function PumpAll {
+  Pump 'out' $outFile
+  Pump 'err' $errFile
+  foreach ($k in 'out', 'err') {
+    if ($partial[$k]) {
+      Write-Host $partial[$k]
+      $ring.Enqueue($partial[$k]); while ($ring.Count -gt 40) { [void]$ring.Dequeue() }
+      $partial[$k] = ''
+    }
+  }
+}
+$p = Start-Process -FilePath $exe -NoNewWindow -PassThru `
+  -RedirectStandardOutput $outFile -RedirectStandardError $errFile
 # Touch the handle now: without it, ExitCode reads back as $null after exit.
 $null = $p.Handle
 $killed = ''
 $peakMB = 0
 while (-not $p.WaitForExit(2000)) {
+  Pump 'out' $outFile
+  Pump 'err' $errFile
   $p.Refresh()
   $peakMB = [math]::Max($peakMB, [math]::Round($p.PeakWorkingSet64 / 1MB))
   if ($peakMB -gt $MaxWorkingSetMB) {
@@ -86,6 +132,8 @@ while (-not $p.WaitForExit(2000)) {
     break
   }
 }
+PumpAll
+Remove-Item $outFile, $errFile -Force -ErrorAction SilentlyContinue
 $wall = [math]::Round($sw.Elapsed.TotalSeconds, 1)
 # The peak working set is the largest value polled while the suite ran
 # (Windows reports 0 once the process has exited), so a suite that exits
@@ -98,4 +146,5 @@ if ($killed) {
 }
 $rc = $p.ExitCode
 Write-Host "<== $Suite rc=$rc wall=${wall}s peakWS=$peak"
+if ($rc -ne 0) { Write-TestFailure -Name $Suite -Code $rc -Tail @($ring) -Phase run }
 exit $rc

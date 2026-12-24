@@ -61,31 +61,38 @@ name: fuzzer-msvc
 # (~37 min) followed by every tsymex_0016_* walker test, which hit the 90-minute timeout on every main push. It is now a
 # matrix:
 #   suites       the fuzzer + db suite and the named contract tests
-#   shards       Linux job; derives the walker-test list and partitions it
-#                (scripts/shard-walker-tests.py: sorted by file name, test i
-#                to shard i % N) and FAILS if the union of the shards is not
+#   shards       Linux job; derives the walker-test list, the shard count, and
+#                the partition (scripts/shard-walker-tests.py, see below) and
+#                FAILS if the union of the shards is not
 #                exactly the glob, so a test can be neither dropped nor run
 #                twice
 #   walker       one job per shard, each running only its own tests
 #   fuzzer-msvc  the join: needs everything above and keeps the leg's old
 #                job name, so anything keyed on that check name still works
-# To change the shard count, edit WALKER_SHARDS (workflow env). Sizing rule:
-# shards >= ceil(tests / (budget_min * 60 / seconds_per_test)), where budget_min
-# is the walker job's timeout-minutes divided by 1.4 (40% headroom: a shard may
-# run 40% over its estimate before the timeout bites) and seconds_per_test is
-# measured under vcc. Measured 2026-11-20: 373 tests x ~67 s = ~417 min of
-# work, so 417 / (60 / 1.4 = 42.9) needs 10 shards; 12 gives ~31 tests and
-# ~35 min per shard. Re-measured 2026-11-21 (run 44884779172, 390 tests): a
-# shard of ~32 tests took 33 to 60 min, i.e. ~110 s per test, and shard 8
-# was cancelled by the timeout on its last test. 390 x 110 s = ~715 min over
-# 42.9 min needs 17 shards by the rule; round-robin keeps the spread within
-# a few minutes, so 16 (~24 tests, ~45 min) is the figure. Re-measure and
-# resize when the glob grows. Re-measured 2026-11-27 (runs at b5ef85bd and
-# 7d8fd7b3, 425 tests over 16 shards): 637 and 692 job-minutes, shards from
-# 24 to 60 min, the longest ~1.43x the mean, and shard 1 was cancelled by the
-# timeout. Round-robin no longer keeps the spread within a few minutes, so
-# the rule is applied to the longest shard, not the mean: 692 x 1.45 / 42.9
-# needs 24 shards (~18 tests, ~29 min mean, ~42 min longest).
+# The shard count is DERIVED, not set: the `shards` job runs
+# scripts/shard-walker-tests.py in `auto` mode, which applies the sizing rule
+#     shards >= ceil(total_seconds / (timeout_min * 60 / 1.4))
+# where total_seconds is the sum of each test's measured vcc seconds
+# (scripts/walker-vcc-seconds.tsv; a test not listed counts at the table's
+# mean), timeout_min is the walker job's own timeout-minutes (read from this
+# file, so the two cannot drift), and 1.4 is the headroom (a shard may run 40%
+# over its estimate before the timeout bites). Tests are then packed longest
+# first into the least-loaded shard, so shards are even in TIME, not in test
+# count. The job prints the derivation, each shard's predicted minutes, and
+# FAILS if the derived count would exceed 200 (GitHub's matrix limit is 256)
+# or any predicted shard exceeds the timeout. Nothing is edited when the glob
+# grows: a new test is untimed and counts at the mean.
+# Measured at ed234acf (fuzzer-msvc run, 629 finished tests): mean 130 s, and
+# 837 tests -> ~1815 min of work / (60 / 1.4 = 42.9) = 43 shards. The earlier
+# hand-set count (24, sized in 2026-11 for 425 tests) was never rescaled when
+# the glob doubled, and 22 of its shards were cancelled at the timeout. To
+# refresh the table after a run, regenerate scripts/walker-vcc-seconds.tsv from
+# the log's `==> name [vcc]` timestamps. The timeout itself is NOT raised to
+# fit; the shard count is.
+# Failures are reported with the test's real exit code (decimal, hex, and the
+# NTSTATUS name for the common OS exceptions) plus its last 40 output lines
+# (scripts/ci-exit-report.ps1), so a Windows exception such as 0xC00000FD
+# (stack overflow) is told apart from quit(1).
 # Setup per job is cheap: the Z3 prefix and the deps clones are
 # restored from actions/cache (.github/actions/setup-msvc-leg), and the Nim
 # artifact is a ~22MB digest-verified download.
@@ -136,9 +143,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/rfc-') }}
 
-
-env:
-  WALKER_SHARDS: "24"
 
 jobs:
   suites:
@@ -398,7 +402,10 @@ jobs:
         id: plan
         env:
           TESTS_GLOB: ${{ inputs.tests_glob || 'tests/tsymex_0016_*.nim' }}
-        run: python3 -I scripts/shard-walker-tests.py "$TESTS_GLOB" "$WALKER_SHARDS"
+        run: >-
+          python3 -I scripts/shard-walker-tests.py "$TESTS_GLOB" auto
+          --times scripts/walker-vcc-seconds.tsv
+          --workflow .github/workflows/fuzzer-msvc.yaml --job walker
 
   # RFC-0016 W1-m: the walker on MSVC. mingw (symex-mingw) cannot catch
   # MSVC-only defect classes, so every tsymex_0016_* file is compiled with
@@ -450,25 +457,48 @@ jobs:
           $names = @(($env:SHARDS_JSON | ConvertFrom-Json).$($env:SHARD))
           Write-Host "shard $($env:SHARD): $($names.Count) test files"
           if ($names.Count -eq 0) {
-            # A glob narrower than WALKER_SHARDS (a single-file dispatch) leaves
-            # the trailing shards empty: that is a pass. A glob matching
+            # A glob narrower than the derived count (a single-file dispatch)
+            # can leave trailing shards empty: that is a pass. A glob matching
             # nothing at all is the real misconfiguration, and the `shards`
             # job fails it before any shard starts (shard-walker-tests.py).
             Write-Host "no tests in this shard"
             exit 0
           }
+          . ./scripts/ci-exit-report.ps1
           $failed = @()
+          $codes = @()
           foreach ($n in $names) {
             $t = Get-Item $n
             Write-Host "==> $($t.Name) [vcc]"
-            nim c -r --cc:vcc --threads:on --hints:off --colors:off @extra `
-              --nimcache:_nimcache-0016 `
-              --path:src --path:_deps\z3\src --path:_deps\softlink\src `
-              --cincludes:C:\z3\include $t.FullName
-            if ($LASTEXITCODE -ne 0) { $failed += $t.Name }
+            # Compile and run separately: `nim c -r` reports a failed run as its
+            # own exit 1 ("execution of an external program failed"), which
+            # discards the test's real exit code, so a Windows OS exception
+            # could not be told from quit(1).
+            $c = Invoke-WithTail {
+              nim c --cc:vcc --threads:on --hints:off --colors:off @extra `
+                --nimcache:_nimcache-0016 `
+                --path:src --path:_deps\z3\src --path:_deps\softlink\src `
+                --cincludes:C:\z3\include $t.FullName
+            }
+            if ($c.Code -ne 0) {
+              Write-TestFailure -Name $t.Name -Code $c.Code -Tail $c.Tail -Phase compile
+              $failed += $t.Name
+              $codes += "$($t.Name) compile $(Format-ExitCode $c.Code)"
+              continue
+            }
+            $exe = Join-Path $t.DirectoryName "$($t.BaseName).exe"
+            $r = Invoke-WithTail { & $exe }
+            if ($r.Code -ne 0) {
+              Write-TestFailure -Name $t.Name -Code $r.Code -Tail $r.Tail -Phase run
+              $failed += $t.Name
+              $codes += "$($t.Name) run $(Format-ExitCode $r.Code)"
+            }
+            Remove-Item $exe -Force -ErrorAction SilentlyContinue
           }
           if ($failed.Count -gt 0) {
             Write-Host "FAILED under vcc: $($failed -join ', ')"
+            Write-Host "exit codes:"
+            foreach ($c in $codes) { Write-Host "  $c" }
             exit 1
           }
           Write-Host "All $($names.Count) shard-$($env:SHARD) RFC-0016 walker tests passed under vcc."

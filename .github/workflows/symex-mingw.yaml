@@ -547,11 +547,28 @@ jobs:
           if ('${{ matrix.suite }}' -eq 'tsymex_r6_b5_chained') {
             $extra += '-d:symexCiLeanB5'
           }
-          nim c -r --cc:gcc --threads:on --hints:off --colors:off `
-            --path:src --path:_deps/z3/src --path:_deps/softlink/src `
-            --cincludes:C:/z3/include `
-            --passL:"-Wl,--stack,8388608" @extra "tests/${{ matrix.suite }}.nim"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Compile and run separately: `nim c -r` turns a failed run into its
+          # own exit 1 and loses the test's real code (a Windows OS exception
+          # such as 0xC00000FD stack overflow vs quit(1)).
+          . ./scripts/ci-exit-report.ps1
+          $suite = '${{ matrix.suite }}'
+          $c = Invoke-WithTail {
+            nim c --cc:gcc --threads:on --hints:off --colors:off `
+              --path:src --path:_deps/z3/src --path:_deps/softlink/src `
+              --cincludes:C:/z3/include `
+              --passL:"-Wl,--stack,8388608" @extra "tests/$suite.nim"
+          }
+          if ($c.Code -ne 0) {
+            Write-TestFailure -Name $suite -Code $c.Code -Tail $c.Tail -Phase compile
+            Write-Host "FAILED: $suite (compile)"
+            exit 1
+          }
+          $r = Invoke-WithTail { & (Join-Path (Get-Location) "tests/$suite.exe") }
+          if ($r.Code -ne 0) {
+            Write-TestFailure -Name $suite -Code $r.Code -Tail $r.Tail -Phase run
+            Write-Host "FAILED: $suite"
+            exit 1
+          }
 
       # RFC-0016. A red suite's records still reach the join (always()). A
       # suite that writes none (one of the nine writes no pins by design)

@@ -104,7 +104,15 @@ proc addrOfE(x: int) =
     raise newException(G[int], "m")
   except CatchableError as e:
     let p = addr e
-    if ofHelper(p[]):
+    if p[] of G[int]:
+      symexTarget("t")
+
+proc addrOfEOther(x: int) =         # GG[int] does not catch a G[int]
+  try:
+    raise newException(G[int], "m")
+  except CatchableError as e:
+    let p = addr e
+    if p[] of GG[int]:
       symexTarget("t")
 
 suite "PRC-38g an escaping as-e arm that raises e or reads e.msg":
@@ -133,6 +141,7 @@ suite "PRC-38g an escaping as-e arm that raises e or reads e.msg":
     check "t" in nativeRun(userField(1)).hits
     check "t" in nativeRun(userFieldTyped(1)).hits
     check "t" in nativeRun(addrOfE(1)).hits
+    check "t" notin nativeRun(addrOfEOther(1)).hits
 
   test "PRC-38h: a user field and a cast of e, PRC-38j: addr e, are the native verdict":
     # Declined before PRC-38h (the cell held the tags and `msg` only).
@@ -140,3 +149,4 @@ suite "PRC-38g an escaping as-e arm that raises e or reads e.msg":
     check pinFind(userField, tLabel("t")).status == sxSat
     # The address of `e` (PRC-38j) is a pointer to the slot that holds it.
     check pinFind(addrOfE, tLabel("t")).status == sxSat
+    check pinFind(addrOfEOther, tLabel("t")).status == sxUnsat

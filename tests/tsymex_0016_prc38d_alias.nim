@@ -231,6 +231,43 @@ proc passed(x: int) =          # `e` handed to a routine
     if ofHelper(e):
       symexTarget("t")
 
+# ---- PRC-38f twins: the shapes the escape materialization must decide ----
+proc varReassignedMerge(x: int) =  # at the merge `f` is either object
+  try:
+    raise newException(ValueError, "v")
+  except CatchableError as e:
+    var f = e
+    if x > 0:
+      f = newException(G[int], "m")
+    if f of G[int]:
+      symexTarget("t")
+
+proc varReassignedMergeOther(x: int) =  # neither object is a G[int]
+  try:
+    raise newException(ValueError, "v")
+  except CatchableError as e:
+    var f = e
+    if x > 0:
+      f = newException(KeyError, "k")
+    if f of G[int]:
+      symexTarget("t")
+
+proc ofHelperDesc(x: ref CatchableError): bool = x of GG[int]
+
+proc passedOther(x: int) =     # the routine tests a type off the object's
+  try:
+    raise newException(G[string], "m")
+  except CatchableError as e:
+    if ofHelper(e):
+      symexTarget("t")
+
+proc passedNotDesc(x: int) =   # the routine tests a descendant of the caught
+  try:
+    raise newException(G[int], "m")
+  except CatchableError as e:
+    if ofHelperDesc(e):
+      symexTarget("t")
+
 proc aliasRaised(x: int) =     # the alias is used beyond `of`
   try:
     raise newException(G[int], "m")
@@ -287,6 +324,12 @@ suite "PRC-38d an alias of an `as e` binding tested with `of`":
     check "t" notin nativeRun(aliasMsgOther(1)).hits
     check "t" notin nativeRun(aliasChainOther(1)).hits
     check "t" in nativeRun(aliasChainRaised(1)).hits
+    # PRC-38f twins
+    check "t" in nativeRun(varReassignedMerge(1)).hits
+    check "t" notin nativeRun(varReassignedMerge(0)).hits
+    check "t" notin nativeRun(varReassignedMergeOther(1)).hits
+    check "t" notin nativeRun(passedOther(1)).hits
+    check "t" notin nativeRun(passedNotDesc(1)).hits
     when not defined(cpp):   # C++ crashes leaving a nested arm
       check "t" in nativeRun(letNested(1)).hits
       check "t" notin nativeRun(letNestedOther(1)).hits
@@ -324,6 +367,12 @@ suite "PRC-38d an alias of an `as e` binding tested with `of`":
     check a.status == sxUnknown
     let b = pinFind(varReassignedSat, tLabel("t"))
     check b.status == sxUnknown
+    # PRC-38f: the merge twin (natively `f` is either object) is the same
+    # decline until the binding is materialized as a heap object.
+    let m = pinFind(varReassignedMerge, tLabel("t"))
+    check m.status == sxUnknown
+    let mo = pinFind(varReassignedMergeOther, tLabel("t"))
+    check mo.status == sxUnknown
 
   test "a never-written var copy is the binding (PRC-38e)":
     let s1 = pinFind(varNever, tLabel("t"))
@@ -349,3 +398,7 @@ suite "PRC-38d an alias of an `as e` binding tested with `of`":
 
   test "e passed to a routine, an alias raised with no handler: declined":
     check pinFind(passed, tLabel("t")).status == sxUnknown
+    # PRC-38f: the refuting twins of the passed shape decline the same way
+    # (never a verdict on a record the callee does not hold).
+    check pinFind(passedOther, tLabel("t")).status == sxUnknown
+    check pinFind(passedNotDesc, tLabel("t")).status == sxUnknown

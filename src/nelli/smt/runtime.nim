@@ -11171,8 +11171,13 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
         ixs.add rj
       else:
         let fj = findAt(j, mkInt(0))
+        # WIN-F2: no `rank(find(j)) == j` here. It is `find`'s own
+        # definition once `fj < len` holds, and stated as a lemma it nests
+        # `rank` at a `find` term: measured (Z3 4.13.4, a seq of strings,
+        # `sorted(s)[0] < sorted(s)[1]`) 4.7M units against 0.3M without it
+        # at length 2, and it ran the witness past `seqQueryRLimit`
         result.add (sortGuard and inRange).implies(fj >= mkInt(0) and
-          fj < lenZ and rankAt(fj, lenZ) == j)
+          fj < lenZ)
 
         ixs.add j
     result.add pairLemmas(res, sortGuard, ixs)

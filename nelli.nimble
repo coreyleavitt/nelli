@@ -2286,7 +2286,7 @@ task test, "Run the test suite":
             "tsymex_0016_win_e_allocfault",
             "tsymex_0016_win_f2_sortinv",
             "tsymex_0016_win_f3a_opaquesample",
-            "tsymex_0016_win_f3b_opaquedecline",
+            "tsymex_0016_win_f3d_scalarkey",
             "tsymex_0016_win_f3a_report",
             "tsymex_0016_win_f3a_wire",
             "tsymex_0016_win_f3a_wire_reexec",

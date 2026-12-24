@@ -1,17 +1,16 @@
-## RFC-0016 WIN-F3b / WIN-F3c. What the opaque-call sampling (WIN-F3a) does
-## NOT decide, pinned by name against the compiled program's own run.
+## RFC-0016 WIN-F3d. What the opaque-call sampling (WIN-F3a) does NOT decide
+## for a scalar-keyed effect, pinned by name against the compiled program's
+## own run. Sampling enumerates a scalar key and cannot invert an opaque
+## function (the sat-findable bounded twin lives in
+## `tsymex_0016_win_f3a_opaquesample`, `r5`).
 ##
-## F3b. An effect that is a function of a scalar input. `ext2(b, x)` writes
-## `b.v = x and 16_777_215`; the hit needs `b.v == 5`, natively `x == 5` or `1029`.
-## The samples are points of the function: each refuted model adds one
-## (`x -> x and 1023`) and excludes that `x`, so the refinement enumerates
-## inputs until the tainted solve's rlimit is spent (104 rounds on c, Z3
-## 5.1 at the time of writing) without generalising. The candidate stays
+## An effect that is a function of a scalar input. `ext2(b, x)` writes
+## `b.v = x and 16_777_215` (a 24-bit key); the hit needs `b.v == 4_000_005`,
+## natively `x == 4_000_005` or `20_777_221`. The samples are points of the
+## function: each refuted model adds one and excludes that `x`, so the
+## refinement enumerates inputs until the tainted solve's rlimit is spent
+## without generalising or inverting the function. The candidate stays
 ## `sxUnknown` with its refutation named.
-##
-## F3c. A callee with no body to observe (an `importc` routine): the replay
-## child cannot record its calls (the observer wraps a body), so the walk
-## keeps the pre-F3a havoc and the model-choice replay.
 import std/[unittest, strutils, sets]
 import nelli
 import nelli/symex
@@ -31,7 +30,7 @@ proc hinted(r: SymexResult; k: SymexErrorKind): bool =
   for e in r.errors:
     if e.kind == k: return true
 
-suite "WIN-F3b":
+suite "WIN-F3d":
   test "native: the scalar-keyed twin's own runs":
     for f in [proc() = r4(4_000_005, 4_000_006), proc() = r4(20_777_221, 4_000_006)]:
       symexCaptureBegin()

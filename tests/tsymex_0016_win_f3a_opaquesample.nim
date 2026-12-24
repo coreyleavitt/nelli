@@ -52,6 +52,14 @@ proc r1r(n: int) =
   if n > 1_000_000 and n <= 2_000_000 and b.v >= -1_000_000 and
      b.v + n == 1_000_000: symexTarget("hit")
 
+# --- the scalar-keyed sat twin: a BOUNDED key, so enumeration terminates ------
+proc ext4(b: Box; x: int) {.symexOpaque.} =
+  b.v = x and 1
+proc r5(x: int) =
+  let b = Box(v: 0)
+  ext4(b, x)
+  if x >= 2 and x <= 5 and b.v == 1: symexTarget("hit")
+
 proc hinted(r: SymexResult; k: SymexErrorKind): bool =
   ## A replay's hint (`sevHint`) does not taint the run, which `named` filters
   ## by; the decline's name is read off every error here.
@@ -76,6 +84,14 @@ suite "WIN-F3a":
     for n in [999_992, 999_994, 1_000_000, 1_000_007, 2_000_000, high(int) - 7]:
       r1(n); r1r(n)
     check "hit" notin symexCaptureEnd()
+    for x in [3, 5]:
+      symexCaptureBegin()
+      r5(x)
+      check "hit" in symexCaptureEnd()
+    symexCaptureBegin()
+    for x in -20 .. 20:
+      if x notin [3, 5]: r5(x)
+    check "hit" notin symexCaptureEnd()
     check raisesOverflow(proc() = r3(high(int)))
     check raisesOverflow(proc() = r3(high(int) - 6))
     check not raisesOverflow(proc() = r3(high(int) - 7))
@@ -83,6 +99,12 @@ suite "WIN-F3a":
 
   test "the sampled effect corrects a refuted model (sat twin)":
     let r = pinFind(r1, tLabel("hit"))
+    checkpoint $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check r.soundness.replay == rsConfirmed
+
+  test "a bounded scalar key is enumerated to a confirmed hit (sat twin)":
+    let r = pinFind(r5, tLabel("hit"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check r.soundness.replay == rsConfirmed

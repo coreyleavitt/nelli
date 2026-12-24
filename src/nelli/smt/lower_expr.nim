@@ -6673,22 +6673,35 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     # (`inFlightIsA`, `isSubtypeOf`). Out of a handler there is no record
     # (natively nil, so false): declined as `getCurrentException()` itself is,
     # by lowering that (`eeNotInHandler`).
-    if currentInFlightTypeId.isNone:
-      discard lowerExnArm(env, mkGetCurrentExn())
-    let raised = currentInFlightTypeId.get
+    # RFC-0016 PRC-38c: `e of T` over a handler's `as e` reads the record
+    # its arm holds in `exnOfSlot` (a nested arm or a `finally` changes the
+    # in-flight exception, not `e`).
+    var rec = none(ExnRecord)
+    if e.exnOfSlot.len > 0:
+      if currentWalkCtxPtr != nil:
+        let held = cast[ptr WalkCtx](currentWalkCtxPtr)[].frame.boundExns
+        for i in countdown(held.high, 0):
+          if held[i].slot == e.exnOfSlot:
+            rec = some(held[i].exn)
+            break
+    else:
+      if currentInFlightTypeId.isNone:
+        discard lowerExnArm(env, mkGetCurrentExn())
+      if currentWalkCtxPtr != nil:
+        rec = cast[ptr WalkCtx](currentWalkCtxPtr)[].frame.inFlightExn
+    let raised = if rec.isSome: rec.get.typeId else: "<unheld>"
     var verdict = none(bool)
-    if currentWalkCtxPtr != nil:
+    if currentWalkCtxPtr != nil and rec.isSome:
       let st = cast[ptr WalkCtx](currentWalkCtxPtr)[].statics
-      let rec = cast[ptr WalkCtx](currentWalkCtxPtr)[].frame.inFlightExn
       verdict = inFlightIsA(raised, e.exnOfTy,
-                            rec.isSome and rec.get.bound,
-                            st.inFlightOfTargets, st.exnTable,
+                            rec.get.bound, st.inFlightOfTargets, st.exnTable,
                             st.userExnHierarchy)
     if verdict.isSome:
       ofBool(mkBool(verdict.get))
     else:
       degradeAlloc(tBool(), heUnresolvedRef,
-        "`getCurrentException() of " & e.exnOfTy & "` where the in-flight " &
+        "`(" & (if e.exnOfSlot.len > 0: "e" else: "getCurrentException()") &
+        ") of " & e.exnOfTy & "` where the in-flight " &
         "exception's type `" & raised & "` is unknown to the hierarchy, or " &
         "is only a bound on the raised object's type and the test names a " &
         "subtype the raise was not split on (RFC-0016 PRC-38b; " &

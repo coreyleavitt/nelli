@@ -683,7 +683,8 @@ proc emitExpr*(e: IRExpr): NimNode =
             prefix(argsLit, "@"), emitIRType(e.strRetTy))
   of iekGetCurrentExn:    newCall(bindSym"mkGetCurrentExn")      ## Phase 15 E8
   of iekGetCurrentExnMsg: newCall(bindSym"mkGetCurrentExnMsg")   ## Phase 15 E8
-  of iekInFlightExnOf:    newCall(bindSym"mkInFlightExnOf", newLit(e.exnOfTy))
+  of iekInFlightExnOf:
+    newCall(bindSym"mkInFlightExnOf", newLit(e.exnOfTy), newLit(e.exnOfSlot))
   of iekLambda:           ## Phase 15 C1
     var paramsLit = newTree(nnkBracket)
     for p in e.lambdaParams: paramsLit.add emitParam(p)
@@ -3008,6 +3009,20 @@ proc raisesSym(n, sym: NimNode): bool =
     if u.kind == nnkSym and u == sym: return true
   for c in n:
     if raisesSym(c, sym): return true
+
+proc isOfTest(n: NimNode): bool
+
+proc ofTestsSym(n, sym: NimNode): bool =
+  ## RFC-0016 PRC-38c. `n` holds `sym of T` outside any nested routine.
+  if n.kind in nestedRoutineScanBoundary: return false
+  if isOfTest(n):
+    var u = n[1]
+    while u.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkPar,
+                     nnkHiddenDeref, nnkDerefExpr} and u.len > 0:
+      u = u[u.len - 1]
+    if u.kind == nnkSym and u == sym: return true
+  for c in n:
+    if ofTestsSym(c, sym): return true
 
 proc neverReassignedLocal(sym: NimNode): bool =
   ## RFC-0016 HRV-21. A `var` local of a routine whose body never writes it
@@ -22624,6 +22639,34 @@ proc parseOfTest(n: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
   ## of `T` agrees on `T`'s levels). A `T` off `x`'s chain is false. Before
   ## S8bn `of` was unsupported.
   let operand = n[1]
+  # RFC-0016 PRC-38c. `e of T` over an enclosing handler's `as e`: the record
+  # its arm holds in its slot (`ofTestsSym` made the arm hold one), tested as
+  # `getCurrentException() of T` is.
+  block asBinding:
+    var core = operand
+    while core.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkPar,
+                        nnkHiddenDeref, nnkDerefExpr} and core.len > 0:
+      core = core[core.len - 1]
+    if core.kind != nnkSym: break asBinding
+    var slot = ""
+    for k in countdown(ctx.procScoped.handlerBinds.high, 0):
+      if ctx.procScoped.handlerBinds[k] != nil and
+         core == ctx.procScoped.handlerBinds[k]:
+        slot = ctx.procScoped.handlerSlots[k]
+        break
+    if slot.len == 0: break asBinding
+    var id = typeIdOf(n[2], ctx)
+    if id.isNone:
+      var tn0 = n[2].getTypeInst
+      if tn0.kind == nnkBracketExpr and tn0.len == 2 and
+         tn0[0].kind == nnkSym and
+         macros.strVal(tn0[0]).normalize == "typedesc":
+        tn0 = tn0[1]
+      id = typeIdOf(tn0, ctx)
+    if id.isSome:
+      if id.get notin ctx.inFlightOfTargets:
+        ctx.inFlightOfTargets.add id.get
+      return mkInFlightExnOf(id.get, slot)
   # RFC-0016 PRC-38b. `getCurrentException() of T`: a test of the in-flight
   # exception's raised type id against `T`'s (`iekInFlightExnOf`), the id and
   # ancestry the handlers use. A `T` with no id declines as before.
@@ -32331,7 +32374,9 @@ proc parseTryParts(n: NimNode; tBody: IRStmt; ctx: ParseCtx): IRStmt =
          arm[0][2].symKind in {nskLet, nskVar} and
          neverReassignedLocal(arm[0][2]):
         bound = arm[0][2]
-      let slot = if bound != nil and raisesSym(arm[arm.len - 1], bound):
+      let slot = if bound != nil and
+                    (raisesSym(arm[arm.len - 1], bound) or
+                     ofTestsSym(arm[arm.len - 1], bound)):
                    freshSynth(ctx, "exnslot")
                  else: ""
       # RFC-0016 HRV-21c: this arm is nested in another arm of the routine.

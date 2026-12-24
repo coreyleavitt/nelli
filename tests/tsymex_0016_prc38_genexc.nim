@@ -248,12 +248,10 @@ suite "PRC-38 generic exception model":
     pinDecline(ofNotInHandler, cellKey(faGeneric, "prc38/of-nohandler"),
                eeNotInHandler)
 
-  test "of on a bound `except ... as e` exception: declined by name (PRC-38c)":
+  test "of on a bound `except ... as e` exception (PRC-38c)":
     # Native: the same-instantiation twin reaches the label, the other does
-    # not. The bound exception is a ref value the walk does not tie to the
-    # in-flight record, so the test declines (`heUnresolvedRef`); lifted by
-    # PRC-38c.
+    # not. The binding is tied to the in-flight record the arm caught.
     check "hit" in nativeRun(ofBoundSame(0)).hits
     check "hit" notin nativeRun(ofBoundOther(0)).hits
-    pinDecline(ofBoundSame, cellKey(faGeneric, "prc38/ofb-sat"), heUnresolvedRef)
-    pinDecline(ofBoundOther, cellKey(faGeneric, "prc38/ofb-unsat"), heUnresolvedRef)
+    sat(ofBoundSame, "ofb-sat")
+    unsat(ofBoundOther, "ofb-unsat")

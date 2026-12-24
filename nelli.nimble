@@ -2134,6 +2134,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc38_genexc",
             # RFC-0016 PRC-38b: `getCurrentException() of T` over an abstract raise, whose in-flight type is a bound; the raise splits on each `of` target.
             "tsymex_0016_prc38b_boundexc",
+            # RFC-0016 PRC-38c: `e of T` over an `except ... as e` binding, decided over the same in-flight record.
+            "tsymex_0016_prc38c_boundas",
             # RFC-0016 CR-4 (review H5): a routine {.noinit.} result starts unwritten; routine pragmas with no reader decline.
             "tsymex_0016_cr4_routine_noinit",
             # RFC-0016 CR-4 (review H6): an enum's C size in a variant layout is Nim's; a field the compiler sizes otherwise declines the layout.

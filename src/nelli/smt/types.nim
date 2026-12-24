@@ -1246,6 +1246,10 @@ type
       ## RFC-0016 PRC-38b: the exception type id the in-flight one is tested
       ## against.
       exnOfTy*: string
+      exnOfSlot*: string   ## RFC-0016 PRC-38c: non-empty: `e of T` over a
+                           ## handler's `as e`, the record its arm holds in
+                           ## this slot (`ExceptHandler.bindSlot`), not the
+                           ## in-flight one.
     of iekBorrowOp:
       ## Phase 15 G5: `{.borrow.}` operator on a `distinct T`.
       borrowOp*:           IRBinop   ## the BASE operator (e.g. bAdd / bLt)
@@ -3476,9 +3480,10 @@ proc mkGetCurrentExn*(): IRExpr =
   ## Phase 15 E8: `getCurrentException()` magic intrinsic node.
   IRExpr(kind: iekGetCurrentExn)
 
-proc mkInFlightExnOf*(typeId: string): IRExpr =
+proc mkInFlightExnOf*(typeId: string; slot = ""): IRExpr =
   ## RFC-0016 PRC-38b: `getCurrentException() of T` (`typeId` = T's id).
-  IRExpr(kind: iekInFlightExnOf, exnOfTy: typeId)
+  ## PRC-38c: `slot` names the handler binding `e` of `e of T`.
+  IRExpr(kind: iekInFlightExnOf, exnOfTy: typeId, exnOfSlot: slot)
 
 proc mkGetCurrentExnMsg*(): IRExpr =
   ## Phase 15 E8: `getCurrentExceptionMsg()` magic intrinsic node.
@@ -6196,7 +6201,9 @@ proc render*(e: IRExpr): string =
     "str." & e.strOp & "(" & parts.join(", ") & ")"
   of iekGetCurrentExn:    "getCurrentException()"
   of iekGetCurrentExnMsg: "getCurrentExceptionMsg()"
-  of iekInFlightExnOf:    "(getCurrentException() of " & e.exnOfTy & ")"
+  of iekInFlightExnOf:
+    (if e.exnOfSlot.len > 0: "(@" & e.exnOfSlot & " of " & e.exnOfTy & ")"
+     else: "(getCurrentException() of " & e.exnOfTy & ")")
   of iekLambda:           ## Phase 15 C1
     var ps: seq[string]
     for p in e.lambdaParams: ps.add p.name

@@ -6387,13 +6387,25 @@ pins = ["tsymex_0016_prc38_genexc", "tsymex_0016_prc38b_boundexc", "tsymex_phase
 [[row]]
 id = "PRC-38c"
 table = "5.2m"
+state = "closed"
+note = "closed on `wip/w6-prc38b` (walker 996, a placeholder). Cause of `feGlobalReadUnmodelled`: the walk never declares an `except ... as e` binding as a local, so any read of `e` it does not model (`e.msg` under the HRV-13b gate and `raise e` are) is an unbound name; `e of T` read it, and its `heUnresolvedRef` was the ref-hierarchy path over the unbound ref. The same defect as PRC-38b's, not a separate one. Design: the arm that tests its binding with `of` (`ofTestsSym`, beside `raisesSym`) holds what it caught in the slot HRV-21b made for `raise e` (`ExceptHandler.bindSlot`, `WalkFrame.boundExns`, the record with its `bound` flag); `parseOfTest` finds the binding in `handlerBinds` (innermost first) and emits `iekInFlightExnOf` with `exnOfSlot`; `lower` reads the record from the slot instead of the in-flight one and decides it with PRC-38b's `inFlightIsA`, the target joining `inFlightOfTargets` so `raiseSplit` splits an abstract raise on it. No parallel mechanism: one leaf, one decision function, one slot. A binding of a nested arm's outer `e` stays the outer record (`nestedSame`/`nestedOther`, where the in-flight record is another). `e` cannot be reassigned natively (`'e' cannot be assigned to`, c and cpp), so no `of` follows a new object; a copy `let f = e` or `var f = e; f = other` is a different symbol and is declined by name, filed as PRC-38d. Same instantiation `sxSat`, another `sxUnsat`; an opaque raise's refuting twin is `sxUnknown` with `feReplayRefuted`. Pins: `tsymex_0016_prc38c_boundas`, and `tsymex_0016_prc38_genexc` (its `ofb-sat`/`ofb-unsat` declines now exact)."
+home = "CR-A"
+source = "PRC-38b"
+evidence = "see the handoff entry 2026-12-24 PRC-38c"
+moves = "`e of G[int]` over an `except CatchableError as e` binding declined `heUnresolvedRef` (with `feGlobalReadUnmodelled`, measured on c, `tsymex_0016_prc38_genexc`): the bound exception is a ref the walk does not tie to the handler's raised type id. Tie the binding to the in-flight record so the same-instantiation twin is `sxSat` and the other `sxUnsat`, as PRC-38b does for `getCurrentException() of T`"
+cells = []
+pins = ["tsymex_0016_prc38_genexc", "tsymex_0016_prc38c_boundas", "tsymex_phase15_CR2_cachekey"]
+
+[[row]]
+id = "PRC-38d"
+table = "5.2m"
 state = "open"
 note = ""
 home = "CR-A"
-source = "PRC-38b"
-moves = "`e of G[int]` over an `except CatchableError as e` binding declines `heUnresolvedRef` (with `feGlobalReadUnmodelled`, measured on c, `tsymex_0016_prc38_genexc`): the bound exception is a ref the walk does not tie to the handler's raised type id. Tie the binding to the in-flight record so the same-instantiation twin is `sxSat` and the other `sxUnsat`, as PRC-38b does for `getCurrentException() of T`"
+source = "PRC-38c"
+moves = "an alias of an `except ... as e` binding (`let f = e`, or `var f = e` later reassigned) tested with `f of T` declines (`feGlobalReadUnmodelled` for the `let` copy, where `e` is read unbound; `heUnresolvedRef` for the `var` copy, measured on c, `tsymex_0016_prc38c_boundas`): native decides each over the object `f` holds (`let f = e` is the caught object, a reassigned `var f` the new one). Hold the copy's record in a slot when `f` is a never-reassigned `let` of `e`, and track the `var` through the HRV-21b tag plan, so the `sxSat` and refuting twins are exact"
 cells = []
-pins = ["tsymex_0016_prc38_genexc"]
+pins = ["tsymex_0016_prc38c_boundas"]
 
 [[row]]
 id = "INT-120"

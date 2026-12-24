@@ -2288,12 +2288,21 @@ proc ptrIdxInRange(ctx: Z3Context; idx: Z3AnyAst; len: Z3AnyAst): Z3Bool =
   let hi = wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_lt(ctx.raw, idx.raw, len.raw))
   lo and hi
 
+const z3OpIteKind = 0x104
+  ## `Z3_OP_ITE` in `z3_api.h`'s `Z3_decl_kind` (`TRUE` 0x100, `FALSE`, `EQ`,
+  ## `DISTINCT`, `ITE`), the same in every Z3 nelli links.
+
 proc z3OpName(ctx: Z3Context; a: RawZ3Ast): string =
   ## RFC-0005 S8bn (item 4). The operator of an application term ("store",
-  ## "select", "ite", ...), "" for a non-application.
+  ## "select", "ite", ...), "" for a non-application. RFC-0016 PRC-60: an
+  ## if-then-else is "ite" by its declaration kind. Z3 prints it `if` (4.13.4
+  ## and 5.1), so a name match on "ite" never fired and a merge read as an
+  ## untouched input. Every other operator here (`store`, `select`) is read by
+  ## the name Z3 gives it.
   if Z3_get_ast_kind(ctx.raw, a) != Z3_APP_AST: return ""
-  $Z3_get_symbol_string(ctx.raw, Z3_get_decl_name(ctx.raw,
-    Z3_get_app_decl(ctx.raw, Z3_to_app(ctx.raw, a))))
+  let d = Z3_get_app_decl(ctx.raw, Z3_to_app(ctx.raw, a))
+  if ord(Z3_get_decl_kind(ctx.raw, d)) == z3OpIteKind: return "ite"
+  $Z3_get_symbol_string(ctx.raw, Z3_get_decl_name(ctx.raw, d))
 
 proc z3Arg(ctx: Z3Context; a: RawZ3Ast; i: int): Z3AnyAst =
   wrap[Z3AnyAst](ctx, Z3_get_app_arg(ctx.raw, Z3_to_app(ctx.raw, a), cuint(i)))

@@ -6373,6 +6373,19 @@ cells = []
 pins = ["tsymex_0016_int118_heapown", "tsymex_0016_prc05u_strstep", "tsymex_phase15_CR2_cachekey"]
 
 [[row]]
+id = "PRC-60"
+table = "5.2m"
+title = "the merge walks `lenUntouched` and `tabNoDeletion` matched an if-then-else by the name \"ite\", which Z3 prints `if`: a seq resized or a table entry deleted on one branch of a merge read as untouched and skipped the `ptr` decline"
+state = "closed"
+note = "Closed at walker 1024 (placeholder). SOUNDNESS. `z3OpName` (`runtime_heap.nim`) is now `\"ite\"` for `Z3_OP_ITE` (kind 0x104) by declaration kind; every other operator it reads (`store`, `select`) keeps the name Z3 gives it, probed correct on 4.13.4 and 5.1. Before, the merge fell to the fallback arm (\"the input constant\": true), so `if c: xs.add 1; discard xs.pop()` then a write through a `ptr` of unknown origin to `xs[0]` was modelled as aliasing the element: natively the elements moved (`add` reallocates a cap-1 seq) and the write is lost (`xs[0] == 0`), so `c and xs[0] != 6` was a false `sxUnsat` and `c and xs[0] == 6` a false `sxSat`. Now each declines `feUnsupportedOp` \"may dangle\". The table twin (`if c: t.del(\"b\"); t[\"b\"] = 1`) declines the same way; a native shift of the other entries was NOT demonstrated (two keys do not collide), so that half is the sound decline S8bn already pins for the unmerged shape, not a measured wrong verdict. Audit of every Z3 name match in `src/`: `store`, `select`, `and`, `or`, `=`, `=>`, `not` are the names Z3 gives on both builds; `int2bv`/`bv2int` are matched by decl kind (S8o); `to_fp` / `to_fp_unsigned` (`lower_expr.nim` `intSourcedNegative`) are fpa-plugin names, stable across versions and exercised on 4.13.4 and 5.1 by the 114mt and float suites."
+home = "PRC"
+source = "wiring audit of runtime_heap.nim (2026-12-24)"
+moves = "a seq resized or a table entry deleted on one branch of a merge declines a `ptr` of unknown origin; the stored-into twins stay exact; native pins on c and cpp"
+evidence = "RED win_j_red2 (c: the `lm` pin trusted sxSat); GREEN in `tests/tsymex_0016_win_j_itekind.nim`"
+cells = []
+pins = ["tsymex_0016_win_j_itekind"]
+
+[[row]]
 id = "PRC-38b"
 table = "5.2m"
 state = "open"

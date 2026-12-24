@@ -2115,6 +2115,8 @@ task test, "Run the test suite":
             "tsymex_0016_k9c_kinds_c",
             # RFC-0016 WF-1: a read taken off a declined constructor declines, never a walker fault.
             "tsymex_0016_wf1_declined_ctor_read",
+            # RFC-0016 PRC-60: a seq resize or a table deletion on one branch of a merge (Z3 prints if-then-else `if`) declines a ptr of unknown origin.
+            "tsymex_0016_win_j_itekind",
             "tsymex_0016_w1d2_wraps",
             # RFC-0016 W1-d2c: a routine under `push overflowChecks: on` in a checks-off build raises OverflowDefect (per-routine ArithScope).
             "tsymex_0016_w1d2c_pushon",

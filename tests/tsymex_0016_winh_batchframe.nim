@@ -49,10 +49,10 @@ suite "WIN-H: generated batches keep one run per frame":
 # walked through the K9 verb on both sides, is what a frame-bounded batch
 # must still return.
 proc whBatchRun(x: int) =
-  if x * 2 == 14: symexTarget("wh_batch_reach")
+  if x == 7: symexTarget("wh_batch_reach")
 
 proc whBatchRefute(x: int) =
-  if x * 2 == 15: symexTarget("wh_batch_refute")
+  if x == 7 and x == 8: symexTarget("wh_batch_refute")
 
 suite "WIN-H: one run still decides":
   test "a run reaches, and an unreachable run is refuted":

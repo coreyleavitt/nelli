@@ -189,7 +189,7 @@ func describeProg*(p: StProg): string =
 
 const stLabels* = ["new", "old", "aux"]
 
-proc emitStorage*(progs: seq[StProg]; tag, file: string): NimNode =
+proc storageSrc*(progs: seq[StProg]; tag, file: string): string =
   ## Each program as a proc, plus `runBatch_<tag>()`: one `StOutcome` per
   ## program and target. A `PinFailure` on a trusted definite verdict is a
   ## disagreement (a finding); on a decline, a decline.
@@ -199,7 +199,13 @@ proc emitStorage*(progs: seq[StProg]; tag, file: string): NimNode =
     let name = procNameOf(tag, p)
     src.add renderStorage(p, name)
     for lab in stLabels:
-      runs.add "  o = StOutcome(progId: " & $p.id & ", label: \"" & lab & "\")\n" &
+      # One proc per run: a single straight-line batch proc keeps every
+      # run's temporaries in one C frame (about 2 MB for a 150-run batch
+      # where no stack slot is shared, as MSVC /Od), past the 1 MB
+      # default main-thread stack.
+      let rn = "runOne_" & name & "_" & lab
+      src.add "proc " & rn & "(): StOutcome =\n" &
+        "  var o = StOutcome(progId: " & $p.id & ", label: \"" & lab & "\")\n" &
         "  try:\n" &
         "    discard pinExactImpl(" & name &
         ", claimed(captureRes(symexFind(" & name & ", tLabel(\"" & lab &
@@ -211,9 +217,14 @@ proc emitStorage*(progs: seq[StProg]; tag, file: string): NimNode =
         "    o.msg = e.msg\n" &
         "    o.kind = if o.trusted and o.status != \"sxUnknown\": okDisagree " &
         "else: okDecline\n" &
-        "  result.add o\n"
-  src.add "proc runBatch_" & tag & "*(): seq[StOutcome] =\n  var o: StOutcome\n"
+        "  result = o\n"
+      runs.add "  result.add " & rn & "()\n"
+  src.add "proc runBatch_" & tag & "*(): seq[StOutcome] =\n"
   src.add runs
+  src
+
+proc emitStorage*(progs: seq[StProg]; tag, file: string): NimNode =
+  let src = storageSrc(progs, tag, file)
   when defined(k8cDump): echo "K8CDUMP-BEGIN ", tag, "\n", src, "K8CDUMP-END"
   parseStmt(src)
 

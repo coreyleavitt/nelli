@@ -716,7 +716,7 @@ template captureRes*(call, o, plant): untyped =
           r.witness = default(typeof(r.witness))
     r
 
-proc emitCases*(cases: seq[Case]; plant: bool; tag: string): NimNode =
+proc casesSrc*(cases: seq[Case]; plant: bool; tag: string): string =
   ## Emits each case as a proc plus `runBatch_<tag>()`, one `GenOutcome` per
   ## case (the case's program id and variant name key it).
   var src = ""
@@ -728,7 +728,7 @@ proc emitCases*(cases: seq[Case]; plant: bool; tag: string): NimNode =
     src.add render(p, name, tw)
     let dom = domainSrc(p)
     let ex = p.ty in ["int8", "uint8"] and p.only.len == 0
-    runs.add "  o = GenOutcome(progId: " & $p.id & ", variant: \"" &
+    let body = "  var o = GenOutcome(progId: " & $p.id & ", variant: \"" &
       twinName(tw) & "\", shape: " & $p.shape & ", exhaustive: " & $ex &
       ")\n" &
       "  when defined(k8aTrace):\n" &
@@ -750,9 +750,19 @@ proc emitCases*(cases: seq[Case]; plant: bool; tag: string): NimNode =
       "    stderr.writeLine \"K8ATIME " & name & " \", " &
       "int((epochTime() - t0_" & name & ") * 1000), \"ms \", o.kind, \" \", o.status, " &
       "\" \", o.msg.splitLines()[0]\n" &
-      "  result.add o\n"
-  src.add "proc runBatch_" & tag & "*(): seq[GenOutcome] =\n  var o: GenOutcome\n"
+      "  result = o\n"
+    # One proc per case: a straight-line batch proc keeps every case's
+    # temporaries live in ONE C frame (about 2 MB for a 150-case batch
+    # under an allocator that shares no stack slots, as MSVC /Od), past the
+    # 1 MB default main-thread stack.
+    src.add "proc runCase_" & name & "(): GenOutcome =\n" & body
+    runs.add "  result.add runCase_" & name & "()\n"
+  src.add "proc runBatch_" & tag & "*(): seq[GenOutcome] =\n"
   src.add runs
+  src
+
+proc emitCases*(cases: seq[Case]; plant: bool; tag: string): NimNode =
+  let src = casesSrc(cases, plant, tag)
   when defined(k8aDump): echo "K8ADUMP-BEGIN ", tag, "\n", src, "K8ADUMP-END"
   parseStmt(src)
 

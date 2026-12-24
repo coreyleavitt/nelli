@@ -1824,6 +1824,8 @@ task test, "Run the test suite":
             "tsymex_0016_k8b_axes_build_boundoff",
             "tsymex_0016_k8b_axes_build_objoff",
             "tsymex_0016_k8b_axes_build_fieldoff",
+            # RFC-0016 WIN-H: generated batches keep one run per C frame
+            "tsymex_0016_winh_batchframe",
             # RFC-0016 K8c INT-115: runtime storage fidelity, by holder x element kind
             "tsymex_0016_k8c_local_str",
             "tsymex_0016_k8c_local_seq",

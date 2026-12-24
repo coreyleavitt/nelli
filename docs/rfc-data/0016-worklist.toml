@@ -6563,3 +6563,27 @@ evidence = "GREEN c with NELLI_PIN_DIR over the sweep records: universe join (no
 cells = ["stdlib:math.sin", "construct:uncheckedAssign/diff", "construct:for/table/lenChangedAssertOff", "errorkind:feUncheckedDiscBytes", "errorkind:weInternalWalkerFault", "errorkind:ekZ3Error"]
 sha = "ddd84670"
 pins = ["tsymex_0016_prc41_libm_unary", "tsymex_0016_prc41_libm_binary", "tsymex_0016_prc41_libm_exp", "tsymex_0016_prc_libm1", "tsymex_0016_w19e_instassert", "tsymex_0016_int137_backstop", "tsymex_0016_prc_nestvar_c"]
+
+[[row]]
+id = "WIN-H"
+table = "5.8c"
+title = "the K8b/K8c generated batches die with STATUS_STACK_OVERFLOW under the default 1 MB MSVC stack: one straight-line runBatch proc held every run's temporaries in a single C frame"
+class = "stack-frame"
+state = "closed"
+note = "Cause: not the engine. The walk runs on a 16 MB fiber on Windows and, measured on Linux under `ulimit -s 1024` (gcc, release), `tsymex_0016_k8c_local_str` passes. The overflow is the frame of the TEST generator's `runBatch_<tag>`: `emitStorage` / `emitCases` emitted every run inline in one proc. With gcc `-O0 -fstack-reuse=none` (no stack slot shared, as MSVC /Od) `-fstack-usage` gives `runBatch_locstr` 2021104 bytes, past 1 MB, and the batch dies at its first call (0.2-0.4 s into 'storage programs agree with native', as the MSVC log shows). Engine frames are at most 148 KB (`bindLayout`), 79 KB (`lowerExpr`). Fix (test helpers only, no src change, no walker bump): `storageSrc` / `casesSrc` emit one `runOne_*` / `runCase_*` proc per run and `runBatch_<tag>` only calls them. Pin: `tsymex_0016_winh_batchframe` asserts no emitted proc performs more than one `pinExactImpl` and that `runBatch_<tag>` performs none; it is a source-shape pin because no portable way builds the MSVC allocator on the Linux gate. The hrv13h concolic suites and the other 41 concolic/flatMap files of cluster C1 are NOT explained by this: see WIN-H2."
+source = "INT-115"
+evidence = "Linux 1 MB repro (podman, `ulimit -s 1024`): k8c_local_str release gcc rc=0 (walk fits in 1 MB); debug gcc `-fstack-reuse=none`: NimMainModule of k9d_pinfind 730304 bytes then SIGSEGV rc=139 in the first suite (k9d_pinfind printed no line under MSVC either), `runBatch_locstr` 2021104. Frames after: see the handoff entry."
+cells = []
+pins = ["tsymex_0016_winh_batchframe"]
+
+[[row]]
+id = "WIN-H2"
+table = "5.8c"
+title = "the concolic and flatMap suites of cluster C1 (hrv13h_mapped*, closure_path, k9d_pinfind, k8b_axes_magic_a) still overflow the 1 MB MSVC stack, with no engine frame found"
+class = "stack-frame"
+state = "open"
+note = "Remainder of WIN-H. k9d_pinfind's module body (`NimMainModule`, the unittest `test` blocks inline into one C function) is 210496 bytes under gcc -O0 and 730304 bytes with no slot sharing, then the walk runs on the main stack on Linux (no fiber), so the Linux 1 MB repro dies in the walk, not at entry; under MSVC /Od the module frame alone can pass 1 MB (no output line at all). hrv13h_mappedtbl: frames are modest (`NimMainModule` 61664, `bindLayout` 148080, `bindFresh` 130016, `runConcolicCollectImpl` 48768, gcc no-reuse); at 1 MB on Linux the run completes with one check failing (`a lambda applying a local table closure twice reaches its gate`), not a crash, so a stack overflow is not reproduced for it. Next: either split the large test modules' `test` bodies into procs, or run a Windows /STACK probe with the module frame measured by `cl /FA /Fa` or `/d1reportAllClassLayout`; do not add a linker flag as the fix."
+source = "WIN-H"
+evidence = "msvc-win-a.log: hrv13h_mappedtbl dies after 'a let-held mapped value' header; k9d_pinfind prints zero lines; hrv114w6_filter_boolops dies after 3 checks (0xC00000FD). Linux 1 MB debug gcc: k9d_pinfind SIGSEGV with reuse off; hrv13h_mappedtbl completes, one FAILED check."
+cells = []
+pins = []

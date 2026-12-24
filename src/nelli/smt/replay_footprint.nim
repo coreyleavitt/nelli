@@ -638,7 +638,8 @@ proc isRuntimeFile(path: string): bool =
   let rel = libRelPath(f, querySetting(libPath))
   result = inSystem or f.endsWith("/lib/system.nim") or
     rel == "system.nim" or rel.startsWith("system/") or
-    f.endsWith("/sysatomics.nim") or f.endsWith("/nelli/engine/markers.nim")
+    f.endsWith("/sysatomics.nim") or f.endsWith("/nelli/engine/markers.nim") or
+    f.endsWith("/nelli/engine/opaque_observe.nim")
   runtimeFileMemo[path] = newLit(ord(result))
 
 proc isRuntimeCode(impl: NimNode): bool =

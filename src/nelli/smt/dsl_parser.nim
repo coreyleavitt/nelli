@@ -46424,7 +46424,10 @@ proc routeBodyOf(r: NimNode): RouteBody =
   if key in routeBodies: return routeBodies[key]
   # Not `resolveRoutineImpl`, whose walkable routines leave out an iterator and
   # a converter: they run all the same.
-  let impl = r.getImpl
+  # RFC-0016 WIN-F3a: a `{.symexOpaque.}` wrapper runs its nested body; its
+  # observer (replay child only, its own state and `OpaqueSample`) reaches no
+  # user global, so the route is the nested body's.
+  let impl = opaqueScanImpl(r.getImpl)
   if impl.kind notin RoutineNodes or impl.len <= 6 or
      (impl[6].kind == nnkEmpty and not routeHasPragma(impl, "borrow")):
     result.open = "`" & macros.strVal(r) & "` has no body to read"

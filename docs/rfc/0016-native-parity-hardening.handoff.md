@@ -9707,3 +9707,21 @@ Step b, as built. Wire `O<n>\n<payload>` before `E<f>`; payload one line per sam
 Pins: `tests/tsymex_0016_win_f3a_report.nim` (the reader, by `include`), `tests/tsymex_0016_win_f3a_wire.nim` and `_reexec` (the child end to end on fork and re-exec: a call, a raising call, no call, a flood under the cap, decode). All registered in `nelli.nimble`.
 
 Step c to do: see "Design" items 3 and 4 above; read points as found this session. `stmt.opaqueInert` arm at `runtime.nim:3608` discards `lower(p.env, arg)` (keep the values, per site); `havocOpaqueHeaps` (`walk_ctx.nim:1167`) replaces `p.heaps[k]` for touched keys only, and for untouched keys the post value is `heap_<k>@ep<n>` via `heapInputName` after `allocCounters` is incremented (pre = the same name before the increment); `opaqueRaiseForks` (`walk_expr.nim:939`) forks `forkPathTainted(p, ...)` per raised type; `admitSolvedHit` (`walk_ctx.nim:978`) files into `w.candidates`; `stampFindingsSince` (`runtime.nim:7056`) re-files whole `RawResult`s so a `path` field rides along.
+
+## 2026-12-24 WIN-F3a: steps c to e built and verified on the focused set; sibling list, audits and universe still to read
+
+Branch `rfc-0016-win`. Commits on `aaf16b46`: the F3d rename plus a bounded-key sat twin, then the WIN-F3e pin, then this entry with the worklist rows. Walker 1004 (placeholder); the CR2 pin is `== "1004"`.
+
+Ids. WIN-F3b and WIN-F3c are taken by other branches. The scalar-key limit is WIN-F3d (`tests/tsymex_0016_win_f3d_scalarkey.nim`, `git mv` of the former `..._f3b_opaquedecline`, nimble registration renamed, 24-bit key, a named decline). Foreign (`importc`) callees are WIN-F3e (`tests/tsymex_0016_win_f3e_importc.nim`, registered).
+
+Sat-findable twin for the scalar-key limit. `r5` in `tsymex_0016_win_f3a_opaquesample`: `ext4(b, x)` writes `b.v = x and 1`, the hit needs `x in 2..5 and b.v == 1`; a bounded key is enumerated to a confirmed hit (native x in {3, 5}). The unbounded 24-bit key stays the F3d decline.
+
+F3e measured (c Z3 5.1): `ext(b) {.importc: "nelli_f3e_ext", nodecl, cdecl, symexOpaque.}` over an `{.emit.}` stub that writes 7 into the cell (the stub takes `void*`; `nodecl` avoids a conflicting prototype). `pinFind(r1)` is `sxUnknown`, replay `rsNotNeeded`, errors `feOpaqueEffectHavoc` (sevError) and `feReplayRefuted` (sevHint). The pin asserts exactly that, never `sxUnsat`.
+
+Results (eos). The edited-file re-run and the focused set (opaquesample, f3d, hrv09h with the `h4o` correction, wire, report, wire_reexec): all rc=0 failed=0 on c Z3 5.1 (`er-f3e1c`), c Z3 4.13.4 (`er-f3e1v`) and cpp Z3 5.1 (`er-f3e1p`), run on the tree before the F3e commit (F3e itself: c 5.1 local rc=0 only; 4.13.4 and cpp not run). The earlier eos runs (`er-v413a`, `er-v51a`) had no wire/report entries; they are covered by the runs above. hrv09c, hrv09d, CR2 stayed green in those earlier runs (4.13.4 c, 5.1 cpp) and were not re-run after the pin-file edits, which touch neither.
+
+Mutations (c Z3 5.1, working-tree edit, restored after the snapshot). (1) `refineOpaque` returning at once: `r1` (sat twin) and `r5` (bounded scalar sat twin) red, the raise and refuting twins green (5.1 confirms the raise on the first model; the raise twin's 4.13.4 sensitivity is not part of this mutation). (2) `opaqueObserving` never set (`replayproc.nim` `startObserving`): the same two red in opaquesample and `tsymex_0016_win_f3a_wire` red (3 failures, the `O` record absent).
+
+Rows. WIN-F3a closed with the evidence above; WIN-F3d and WIN-F3e opened (pins above); `scripts/check-worklist.sh write` run.
+
+NOT yet read at this entry (in flight on eos, labels in the report): the 97-suite sibling list on c 5.1 (`er-f3e-sib-c`) and cpp 5.1 (`er-f3e-sib-p`, plus the F3e pin), the audits (n36_raise_class_audit, d3b_walklog, k9d_census, crh07_rawhold_census, d3_include_census, CR2_cachekey) and `tsymex_0016_universe` last. eos was queue-bound (the host-wide slot queue held ~40 tickets), about 2 suites per 15 minutes per label. A successor reads `~/nelli/er-f3e-sib-c/summary` and `er-f3e-sib-p/summary`, compares any red against base `c5ef5de5`, then runs the audits and the universe on this committed tree (rows are already written, so the universe must be green). The new pin files write pin records through `pinFind`; whether the universe accepts the two open rows is untested.

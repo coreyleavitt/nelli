@@ -6435,13 +6435,25 @@ pins = ["tsymex_0016_prc38d_alias", "tsymex_phase15_CR2_cachekey"]
 [[row]]
 id = "PRC-38g"
 table = "5.2m"
+state = "closed"
+note = "closed on `wip/w6-prc38b` (walker 1011, a placeholder). An escaping `as e` arm (PRC-38f) that also raises `e` or a copy, or reads `e.msg`, keeps `e` a heap object for those uses: the raise reads the cell's run-type tags and its message (`exnHeapRaise`, generalised from a `var` local to the arm's binding and copies, `ProcScopedCollectors.escBinds`) and `e.msg` is a field read of the cell. Pins `tsymex_0016_prc38g_escape`: re-raise type and message, `e.msg` beside a passed `e`, each with a refuting twin, native-checked. The earlier attempt's `claimStrayPendingTaint` fault did not reproduce once `e` is an ordinary local of the arm (the binding no longer sits in `handlerBinds` with the in-flight message path); the cause was not isolated further. Remainder PRC-38h."
+home = "CR-A"
+source = "PRC-38f"
+evidence = "local c build of `tsymex_0016_prc38g_escape` green (RED first: walker floor, re-raise and msg pins sxUnknown); see the handoff entry 2026-12-24 PRC-38g"
+moves = "an escaping `as e` arm that raises `e` (or a copy) or reads `e.msg` is decided exactly: the binding is the heap cell for every use in the arm"
+cells = []
+pins = ["tsymex_0016_prc38g_escape", "tsymex_phase15_CR2_cachekey"]
+
+[[row]]
+id = "PRC-38h"
+table = "5.2m"
 state = "open"
 note = ""
 home = "CR-A"
-source = "PRC-38f"
-moves = "an escaping `except ... as e` arm (e passed to a routine that tests it, or copied into a reassigned `var`) over a BOUND record (an abstract raise's residual after `raiseSplit`) declines by name (`heUnresolvedRef`, pinned `sxUnknown` by `opqEscaped` in `tsymex_0016_prc38d_alias`): the object's own type is only a bound, so no run-type tag is exact. Native: the callee tests the raised object's real type. An exact representation writes the residual's deeper tag levels as free ints under the negation of every split target's chain equality, which `exnHeapRaise` would decline (no candidate matches the sentinel) and `of` would decide. Also not materialized (such an arm keeps the record paths and declines as before): `raise e` or `raise f`, a read of `e.msg` in the arm itself (the first attempt faulted `claimStrayPendingTaint` and left `e` unbound under `and`), `addr e`, and any other field of `e`"
+source = "PRC-38g"
+moves = "three declines remain in an escaping `as e` arm: (1) an abstract raise's residual (a bound record) declines by name (`heUnresolvedRef`, `opqEscaped` in `tsymex_0016_prc38d_alias`); (2) a user field of `e` (`e.code` over `except CodeErr as e`) declines `heUnresolvedRef` and `addr e` declines `feUnsupportedOp`, because the cell holds the run-type tags and `msg` only (pinned by `userFieldTyped` and `addrOfE` in `tsymex_0016_prc38g_escape`); (3) a cast of the binding to its dynamic type, `((ref CodeErr)(e)).code`, ends `sxUnknown` with `weInternalWalkerFault` (`userField`), a fault to resolve"
 cells = []
-pins = ["tsymex_0016_prc38d_alias"]
+pins = ["tsymex_0016_prc38d_alias", "tsymex_0016_prc38g_escape"]
 
 [[row]]
 id = "INT-120"

@@ -1460,6 +1460,12 @@ type
                                    ## "" when its `as e` is never raised.
                                    ## `raise e` of any enclosing handler's
                                    ## binding raises that slot's value.
+    escBinds*: seq[NimNode]
+                                   ## RFC-0016 PRC-38g. The bindings (and
+                                   ## copies) of every escaping `as e` arm
+                                   ## parsed in this routine (PRC-38f): each
+                                   ## is a heap object, so a `raise` of one
+                                   ## reads its cell (`exnHeapRaise`).
     handlerAliases*: seq[seq[NimNode]]
                                    ## RFC-0016 PRC-38d. Parallel to
                                    ## `handlerBinds`: the `let f = e` copies
@@ -3147,6 +3153,20 @@ proc escUsesOk(n, sym: NimNode; cands: seq[NimNode]): bool =
   if n.kind == nnkSym: return n != sym
   if isOfTest(n) and unwrap(n[1]) == sym:
     return escUsesOk(n[2], sym, cands)
+  # PRC-38g: the cell answers a `raise` of it and a read of its `msg`.
+  if n.kind == nnkRaiseStmt and n.len > 0:
+    var u = n[0]
+    while u.kind in {nnkStmtListExpr, nnkStmtList, nnkHiddenStdConv,
+                     nnkHiddenSubConv, nnkPar} and u.len > 0:
+      u = u[u.len - 1]
+    if u.kind == nnkSym and u == sym: return true
+  if n.kind == nnkDotExpr and n.len == 2 and n[1].kind == nnkSym and
+     n[1].strVal == "msg":
+    var u = n[0]
+    while u.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkPar,
+                     nnkHiddenDeref, nnkDerefExpr} and u.len > 0:
+      u = u[u.len - 1]
+    if u == sym: return true
   if n.kind == nnkIdentDefs and n.len >= 3 and n[0].kind == nnkSym:
     if n[0] == sym: return escUsesOk(n[2], sym, cands)
     if n[0] in cands and unwrap(n[2]) == sym: return true
@@ -5062,7 +5082,9 @@ proc exnHeapRaise(v: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt 
   ## for it). A cell none of them names (a type allocated where this parse
   ## has not been, a nil local) is the unknown-type decline. nil when `v`
   ## is no such local, so the caller keeps its own verdict.
-  if v.kind != nnkSym or v.symKind != nskVar: return nil
+  if v.kind != nnkSym: return nil
+  let escaped = v in ctx.procScoped.escBinds
+  if v.symKind != nskVar and not escaped: return nil
   let o = classifyType(v).ty
   if o == nil or o.kind != itRef: return nil
   let op = o.refPointeeTy
@@ -5085,6 +5107,15 @@ proc exnHeapRaise(v: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt 
   preamble.add mkLet(cell, o, parseExpr(v, preamble, ctx))
   var reads: seq[IRStmt]
   var tags: seq[string]
+  # PRC-38g: a materialized binding's cell carries the message it was caught
+  # with; the re-raise carries it on.
+  var msgIR: IRExpr = nil
+  let mix = op.fieldNames.find("msg")
+  if escaped and op.kind == itTuple and mix >= 0:
+    let mv = freshSynth(ctx, "exnRaiseMsg")
+    reads.add mkFieldDeref(mv, mkVar(cell), op.fields[mix], op, "msg",
+                           ptrFamily = false)
+    msgIR = mkVar(mv)
   for j in sc.len .. maxLen:
     let tg = freshSynth(ctx, "exnRaiseTag")
     reads.add mkFieldDeref(tg, mkVar(cell), tInt(64, signed = true), op,
@@ -5097,7 +5128,7 @@ proc exnHeapRaise(v: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt 
     for j in countdown(c.chain.len - 1, sc.len):
       ok = mkBinop(bAnd, mkBinop(bEq, mkVar(tags[j - sc.len]),
                                  mkIntLit(inheritTagCode(c.chain[j]))), ok)
-    arms.add mkBranch(ok, mkRaise(c.id, nil))
+    arms.add mkBranch(ok, mkRaise(c.id, msgIR))
   # The declines are markers, not raises of the unknown type: the walker
   # checks the feasibility of an arm that only declines (`armDeclines`), so a
   # cell some candidate names (always, when the list is complete) never
@@ -32613,7 +32644,10 @@ proc parseTryParts(n: NimNode; tBody: IRStmt; ctx: ParseCtx): IRStmt =
         prologue = exnBindPrologue(bound, escSlot, ctx)
         if prologue.len == 0: escSlot = ""
       let escaping = escSlot.len > 0
-      if escaping: aliases = @[]
+      if escaping:
+        aliases = @[]
+        ctx.procScoped.escBinds.add bound
+        for c in escCopies: ctx.procScoped.escBinds.add c
       let slot = if escaping: escSlot
                  elif bound != nil and
                     (raisesSym(arm[arm.len - 1], bound) or
@@ -43194,7 +43228,9 @@ proc parseStmtInner(n: NimNode,
         else:
           let named = typeIdOf(oc, ctx)
           # RFC-0016 HRV-21f: a local no static scan names reads its cell.
-          let held = if named.isNone and bareEq.kind == nnkSym:
+          let held = if bareEq.kind == nnkSym and
+                        (named.isNone or
+                         bareEq in ctx.procScoped.escBinds):
                        exnHeapRaise(bareEq, preamble, ctx)
                      else: nil
           if held != nil: held

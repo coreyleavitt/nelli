@@ -2137,6 +2137,7 @@ task test, "Run the test suite":
             # RFC-0016 PRC-38c: `e of T` over an `except ... as e` binding, decided over the same in-flight record.
             "tsymex_0016_prc38c_boundas",
             "tsymex_0016_prc38d_alias",
+            "tsymex_0016_prc38g_escape",
             # RFC-0016 CR-4 (review H5): a routine {.noinit.} result starts unwritten; routine pragmas with no reader decline.
             "tsymex_0016_cr4_routine_noinit",
             # RFC-0016 CR-4 (review H6): an enum's C size in a variant layout is Nim's; a field the compiler sizes otherwise declines the layout.

@@ -14,23 +14,48 @@ import ./opaque_observe
 ## which the parser reads as it reads `symexOpaque` (by name).
 template symexOpaqueMarker*() {.pragma.}
 
+proc pragmaName(p: NimNode): string {.compileTime.} =
+  case p.kind
+  of nnkIdent, nnkSym: p.strVal
+  of nnkExprColonExpr, nnkCall:
+    (if p[0].kind in {nnkIdent, nnkSym}: p[0].strVal else: "")
+  else: ""
+
+const foreignKeep = ["importc", "nodecl", "header", "cdecl", "stdcall",
+                     "fastcall", "noconv", "safecall", "varargs"]
+  ## RFC-0016 WIN-F3e. The pragmas of a bodiless `importc` routine that stay
+  ## on the nested foreign declaration; the wrapper carries the others.
+
+proc foreignWrappable(def: NimNode): bool {.compileTime.} =
+  ## True for a bodiless `proc` whose foreign definition is a C one
+  ## (`importc`, optionally with `nodecl`, `header`, a C calling convention):
+  ## the wrapper then declares it as a nested `importc` proc and observes the
+  ## call. `importcpp` (a pattern), `importobjc`, `dynlib` stay unobserved.
+  if def.kind != nnkProcDef or def[6].kind != nnkEmpty or
+     def[4].kind != nnkPragma: return false
+  var c = false
+  for p in def[4]:
+    let nm = pragmaName(p)
+    if nm == "importc": c = true
+    if nm in ["importcpp", "importobjc", "importjs", "dynlib", "borrow",
+              "magic", "inline", "noSideEffect", "closure"]: return false
+  c
+
 proc opaqueWrappable(def: NimNode): bool {.compileTime.} =
-  ## True when `def` is a `proc` the wrapper can restate: a body, no generic
-  ## parameters, parameters whose types are written out, plain identifiers.
+  ## True when `def` is a `proc` the wrapper can restate: a body (or a C
+  ## foreign declaration, `foreignWrappable`), no generic parameters,
+  ## parameters whose types are written out, plain identifiers.
   if def.kind != nnkProcDef or def[2].kind != nnkEmpty or
-     def[6].kind == nnkEmpty or def[0].kind notin {nnkIdent, nnkPostfix,
-                                                      nnkSym}:
+     def[0].kind notin {nnkIdent, nnkPostfix, nnkSym}:
     return false
-  if def[4].kind == nnkPragma:
+  if def[6].kind == nnkEmpty:
+    if not foreignWrappable(def): return false
+  elif def[4].kind == nnkPragma:
     for p in def[4]:
-      let nm = (case p.kind
-        of nnkIdent, nnkSym: p.strVal
-        of nnkExprColonExpr, nnkCall:
-          (if p[0].kind in {nnkIdent, nnkSym}: p[0].strVal else: "")
-        else: "")
-      if nm in ["noSideEffect", "importc", "importcpp", "importobjc",
-                "dynlib", "header", "inline", "noinit", "closure", "async",
-                "asyncjs", "compileTime", "nimcall"]:
+      if pragmaName(p) in ["noSideEffect", "importc", "importcpp",
+                           "importobjc", "dynlib", "header", "inline",
+                           "noinit", "closure", "async", "asyncjs",
+                           "compileTime", "nimcall"]:
         return false
   for i in 1 ..< def[3].len:
     let d = def[3][i]
@@ -72,8 +97,26 @@ macro symexOpaque*(def: untyped): untyped =
   # The nested proc: the parameters without defaults, the original body.
   var formal = copyNimTree(def[3])
   for i in 1 ..< formal.len: formal[i][^1] = newEmptyNode()
+  # RFC-0016 WIN-F3e: a bodiless C routine becomes a nested `importc`
+  # declaration (a bare `importc` gets the routine's own name); the wrapper
+  # keeps the pragmas that are not the foreign ones.
+  let foreign = def[6].kind == nnkEmpty
+  var innerPragma = newEmptyNode()
+  if foreign:
+    innerPragma = newNimNode(nnkPragma)
+    var outer = newNimNode(nnkPragma)
+    for p in def[4]:
+      let nm = pragmaName(p)
+      if nm in ["symexOpaque", "symexOpaqueMarker"]: continue
+      if nm == "importc" and p.kind in {nnkIdent, nnkSym}:
+        innerPragma.add newColonExpr(ident"importc", newLit(nameNode.strVal))
+      elif nm in foreignKeep: innerPragma.add p
+      else: outer.add p
+    outer.add marker
+    outer.add marker
+    result[4] = outer
   let inner = nnkProcDef.newTree(nested, newEmptyNode(), newEmptyNode(),
-                                 formal, newEmptyNode(), newEmptyNode(),
+                                 formal, innerPragma, newEmptyNode(),
                                  def[6])
   var args: seq[NimNode]
   for i in 1 ..< def[3].len:

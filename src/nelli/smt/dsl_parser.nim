@@ -8352,6 +8352,18 @@ proc isBodilessForeign(calleeSym: NimNode): bool =
   if calleeSym.kind != nnkSym: return false
   let impl = resolveRoutineImpl(calleeSym)  ## RFC-parser-normalization N2
   if impl == nil or impl.kind notin walkableRoutineKinds: return false
+  # RFC-0016 WIN-F3e: `{.symexOpaque.}` over a bodiless C routine wraps it
+  # (its foreign declaration is the nested proc), and it is still a body
+  # outside Nim.
+  let scan = opaqueScanImpl(impl)
+  if scan != impl:
+    if scan[6].kind != nnkEmpty or scan[4].kind != nnkPragma: return false
+    for p in scan[4]:
+      let head = if p.kind in {nnkExprColonExpr, nnkCall} and p.len > 0: p[0]
+                 else: p
+      if head.kind in {nnkIdent, nnkSym} and
+         head.strVal in foreignImportPragmas: return true
+    return false
   if impl[6].kind != nnkEmpty or hasBorrowPragma(impl): return false
   if distinctParamOf(impl).len > 0: return false
   for name in foreignImportPragmas:

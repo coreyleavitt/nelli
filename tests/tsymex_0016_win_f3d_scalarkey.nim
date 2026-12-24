@@ -11,6 +11,21 @@
 ## refinement enumerates inputs until the tainted solve's rlimit is spent
 ## without generalising or inverting the function. The candidate stays
 ## `sxUnknown` with its refutation named.
+##
+## What is decidable (the refinement is a CEGAR loop over an uninterpreted
+## function: solve under the observed facts `f(k_i) = v_i`, replay natively at
+## the model's key, add the fact the replay observed, repeat within the one
+## tainted solve allowance):
+##   * a hit whose key the path pins, or bounds to a few values, converges: a
+##     fact at the key fixes the effect there, and the next model's replay
+##     confirms (`r6` pins the key, `r5` of the opaquesample file bounds it);
+##   * a hit that needs the effect to take a value at an unconstrained wide key
+##     is a search for a preimage of a black box: each round learns one point
+##     and no finite set of points inverts the function (`r4`);
+##   * an `sxUnsat` is never claimed from observations, so a refuting twin
+##     (`r6r`: the effect observed at the pinned key, `4_000_005 and 255 == 5`,
+##     contradicts the path) is
+##     the same named decline.
 import std/[unittest, strutils, sets]
 import nelli
 import nelli/symex
@@ -25,6 +40,19 @@ proc r4(x, n: int) =
   let b = Box(v: 0)
   ext2(b, x)
   if b.v == 4_000_005 and n == b.v + 1: symexTarget("hit")
+
+proc ext3(b: Box; x: int) {.symexOpaque.} =
+  b.v = x and 255
+proc r6(n: int) =
+  let b = Box(v: 0)
+  ext3(b, 4_000_005)
+  if n >= 0 and n <= 1_000_000 and b.v >= 0 and b.v <= 1_000_000 and
+     b.v + n == 1_000_000: symexTarget("hit")
+proc r6r(n: int) =
+  let b = Box(v: 0)
+  ext3(b, 4_000_005)
+  if n >= 0 and n <= 1_000_000 and b.v >= 0 and b.v <= 1_000_000 and
+     b.v != 5 and b.v + n == 1_000_000: symexTarget("hit")
 
 proc hinted(r: SymexResult; k: SymexErrorKind): bool =
   for e in r.errors:
@@ -44,6 +72,26 @@ suite "WIN-F3d":
 
   test "a scalar-keyed effect is enumerated, not generalised (named decline)":
     let r = pinFind(r4, tLabel("hit"))
+    checkpoint $r.status & " " & show(r.errors)
+    check r.status == sxUnknown
+    check hinted(r, feReplayRefuted)
+
+  test "native: the pinned-key twins":
+    symexCaptureBegin()
+    r6(999_995)
+    check "hit" in symexCaptureEnd()
+    symexCaptureBegin()
+    for n in [0, 1, 5, 999_995, 1_000_000]: r6r(n)
+    check "hit" notin symexCaptureEnd()
+
+  test "a pinned wide key converges to a confirmed sat":
+    let r = pinFind(r6, tLabel("hit"))
+    checkpoint $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    check r.soundness.replay == rsConfirmed
+
+  test "an effect the pinned key contradicts is a named decline, not unsat":
+    let r = pinFind(r6r, tLabel("hit"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxUnknown
     check hinted(r, feReplayRefuted)

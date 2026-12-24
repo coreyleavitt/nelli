@@ -3733,12 +3733,14 @@ proc seqRangeFacts*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3Bool] =
         result.add guarded(g, v.v == ite(f.n >= zero, f.n, minusOne))
 
 var byteDomainKinds* {.threadvar.}: tuple[ready: bool, concat, extract, andK,
-                                         eq, notK, orK, impliesK, iteK: int]
+                                         eq, notK, orK, impliesK, iteK,
+                                         selectK, storeK, constArrayK: int]
   ## RFC-0005 S8y. The decl kinds `dropImpliedByteDomains` matches, read off
   ## terms built once per thread (as `seqCapKinds`: by kind, never by name).
   ## RFC-0005 S8bp: and `not`, for `mergeMemberships`. RFC-0005 S8by: and
   ## `or`, `=>` and `ite`, the polarity `mergeMemberships` reads below the
-  ## top level.
+  ## top level. RFC-0016 WIN-F3b: and `select`, a table's key cell
+  ## (`dropImpliedByteDomains`).
 
 proc ensureByteDomainKinds*() =
   if byteDomainKinds.ready: return
@@ -3757,7 +3759,16 @@ proc ensureByteDomainKinds*() =
     orK: kindOf((b or mkBoolVar(ctx, "__s8by_kind_probe_d")).raw),
     impliesK: kindOf(implies(b, mkBoolVar(ctx, "__s8by_kind_probe_e")).raw),
     iteK: kindOf(ite(b, mkBoolVar(ctx, "__s8by_kind_probe_f"),
-                     mkBoolVar(ctx, "__s8by_kind_probe_g")).raw))
+                     mkBoolVar(ctx, "__s8by_kind_probe_g")).raw),
+    selectK: kindOf(ctx.checkErr Z3_mk_select(ctx.raw,
+      mkArrayVar[Z3Int, Z3Int](ctx, "__f3b_kind_probe_arr").raw,
+      mkIntVar(ctx, "__f3b_kind_probe_i").raw)),
+    storeK: kindOf(ctx.checkErr Z3_mk_store(ctx.raw,
+      mkArrayVar[Z3Int, Z3Int](ctx, "__f3b_kind_probe_arr").raw,
+      mkIntVar(ctx, "__f3b_kind_probe_i").raw,
+      mkIntVar(ctx, "__f3b_kind_probe_i").raw)),
+    constArrayK: kindOf(ctx.checkErr Z3_mk_const_array(ctx.raw,
+      Z3_mk_int_sort(ctx.raw), mkInt(ctx, 0).raw)))
 
 proc dropImpliedByteDomains*(ctx: Z3Context; roots: openArray[Z3Bool]):
     seq[Z3Bool] =
@@ -3771,6 +3782,18 @@ proc dropImpliedByteDomains*(ctx: Z3Context; roots: openArray[Z3Bool]):
   ## model of the result `x`'s are too: the two sets have the same models.
   ## A string that justifies a drop is never dropped itself, so no two
   ## constraints are each other's justification.
+  ##
+  ## RFC-0016 WIN-F3b: two more shapes of the same argument. The constrained
+  ## term may be a table's key cell (`select(keys, i)`, an application of
+  ## `select` of string sort), and it is defined also by a root disjunction
+  ## every arm of which equates it to such a term (`k == "a" or k == "b"`,
+  ## a key the table holds): every character of the term is one of the
+  ## arms' characters in each case. Why: Z3 4.13.4 answers `unknown` to
+  ## `k in (\x00..\xff)* and (k == "a" or k == "b") and len(k) > 4096` (20 s,
+  ## 10 s with the clock lower; 5.1 and the query without the membership
+  ## are decided in milliseconds), and that is the query that asks whether
+  ## a table key can pass the 4096 cap (`$` of an `OrderedTable[string,
+  ## string]`).
   ##
   ## Why: a call's string return is allocated with the constraint and then
   ## bound to the callee's closed form -- every readCString key and value of
@@ -3787,23 +3810,32 @@ proc dropImpliedByteDomains*(ctx: Z3Context; roots: openArray[Z3Bool]):
   proc isStrConst(a: Z3AnyAst): bool =
     getAstKind(a) == akApp and getSortKind(a) == skSeq and
       kindOf(a) == kinds.uninterp and unpackApp(a).args.len == 0
+  proc isDomainTerm(a: Z3AnyAst): bool =
+    ## A constant, or a string-sorted table cell `select(keys, i)`.
+    isStrConst(a) or (getAstKind(a) == akApp and getSortKind(a) == skSeq and
+                      kindOf(a) == bk.selectK)
   let byteRe = star(range(mkString(ctx, "\x00"), mkString(ctx, "\xff")))
   let byteReId = astId(ctx, byteRe.raw)
   # The byte-domain roots, by the constrained constant's AST id.
   var domainRoot: seq[tuple[x: int, root: int]]
+  var domainTerm: Table[int, Z3AnyAst]
   var constrained: HashSet[int]
   for i, r in roots:
     let ra = toAnyAst(r)
     if kindOf(ra) == kinds.inRe:
       let args = unpackApp(ra).args
-      if astId(ctx, args[1].raw) == byteReId and isStrConst(args[0]):
+      if astId(ctx, args[1].raw) == byteReId and isDomainTerm(args[0]):
         let x = astId(ctx, args[0].raw)
-        if x notin constrained:
-          constrained.incl x
-          domainRoot.add (x: x, root: i)
+        constrained.incl x
+        # RFC-0016 WIN-F3b: every copy of the membership (a query repeats
+        # one), so no copy is left to be searched.
+        domainRoot.add (x: x, root: i)
+        domainTerm[x] = args[0]
   if domainRoot.len == 0: return @roots
   # Definitions `x == t` among the roots' top-level conjuncts.
-  var defs: Table[int, seq[Z3AnyAst]]
+  # Each definition is a group of terms, all of which the term must be built
+  # from: one for an equation, one per arm for a disjunction of equations.
+  var defs: Table[int, seq[seq[Z3AnyAst]]]
   var stack: seq[Z3AnyAst]
   for r in roots: stack.add toAnyAst(r)
   while stack.len > 0:
@@ -3815,8 +3847,81 @@ proc dropImpliedByteDomains*(ctx: Z3Context; roots: openArray[Z3Bool]):
       let args = unpackApp(t).args
       if args.len == 2:
         for (lhs, rhs) in [(args[0], args[1]), (args[1], args[0])]:
-          if isStrConst(lhs) and astId(ctx, lhs.raw) in constrained:
-            defs.mgetOrPut(astId(ctx, lhs.raw), @[]).add rhs
+          if isDomainTerm(lhs) and astId(ctx, lhs.raw) in constrained:
+            defs.mgetOrPut(astId(ctx, lhs.raw), @[]).add @[rhs]
+    elif k == bk.selectK:
+      # RFC-0016 WIN-F3b: a set literal's membership, `select(store(..
+      # store(const(false), c1, true) .., cn, true), x)`: `x` is one of the
+      # `ci`.
+      let sa = unpackApp(t).args
+      if sa.len == 2 and isDomainTerm(sa[1]) and
+         astId(ctx, sa[1].raw) in constrained:
+        var group: seq[Z3AnyAst]
+        var a = sa[0]
+        var literalSet = false
+        while true:
+          let ak = kindOf(a)
+          if ak == bk.storeK:
+            let ar = unpackApp(a).args
+            if ar.len != 3 or Z3_get_bool_value(ctx.raw, ar[2].raw) != Z3_L_TRUE:
+              break
+            group.add ar[1]
+            a = ar[0]
+          elif ak == bk.constArrayK:
+            let ar = unpackApp(a).args
+            literalSet = ar.len == 1 and
+              Z3_get_bool_value(ctx.raw, ar[0].raw) == Z3_L_FALSE
+            break
+          else: break
+        if literalSet and group.len > 0:
+          defs.mgetOrPut(astId(ctx, sa[1].raw), @[]).add group
+    elif k == bk.orK:
+      # RFC-0016 WIN-F3b: `x == t1 or x == t2 ..`, every arm an equation of
+      # the one `x`.
+      let arms = unpackApp(t).args
+      var x = -1
+      var group: seq[Z3AnyAst]
+      for a in arms:
+        var armOk = false
+        if kindOf(a) == bk.eq:
+          let ea = unpackApp(a).args
+          if ea.len == 2:
+            for (lhs, rhs) in [(ea[0], ea[1]), (ea[1], ea[0])]:
+              if isDomainTerm(lhs) and astId(ctx, lhs.raw) in constrained and
+                 (x < 0 or x == astId(ctx, lhs.raw)):
+                x = astId(ctx, lhs.raw)
+                group.add rhs
+                armOk = true
+                break
+        if not armOk:
+          x = -1
+          break
+      if x >= 0 and group.len > 0:
+        defs.mgetOrPut(x, @[]).add group
+  # RFC-0016 WIN-F3b: a table lookup `select(store(.. store(const(d), i1,
+  # v1) .., in, vn), k)` is one of `d`, `v1` .. `vn` whatever `k` is.
+  for x, t in domainTerm:
+    if kindOf(t) != bk.selectK: continue
+    let sa = unpackApp(t).args
+    if sa.len != 2: continue
+    var group: seq[Z3AnyAst]
+    var a = sa[0]
+    var closed = false
+    while true:
+      let ak = kindOf(a)
+      if ak == bk.storeK:
+        let ar = unpackApp(a).args
+        if ar.len != 3: break
+        group.add ar[2]
+        a = ar[0]
+      elif ak == bk.constArrayK:
+        let ar = unpackApp(a).args
+        if ar.len == 1:
+          group.add ar[0]
+          closed = true
+        break
+      else: break
+    if closed: defs.mgetOrPut(x, @[]).add group
   proc leaves(t: Z3AnyAst; acc: var seq[int]): bool =
     ## The string constants `t` is built from by `str.++` / `str.substr` /
     ## `str.at` and byte literals; false for any other shape.
@@ -3842,10 +3947,15 @@ proc dropImpliedByteDomains*(ctx: Z3Context; roots: openArray[Z3Bool]):
   var dropped, pinned, dropRoot: HashSet[int]
   for (x, root) in domainRoot:
     if x in pinned: continue
-    for t in defs.getOrDefault(x):
+    for grp in defs.getOrDefault(x):
       var acc: seq[int]
       # RFC-0005 S8ct: too deep reads as any other shape, which keeps the root.
-      if termTooDeep(ctx, t.raw) or not leaves(t, acc): continue
+      var grpOk = true
+      for t in grp:
+        if termTooDeep(ctx, t.raw) or not leaves(t, acc):
+          grpOk = false
+          break
+      if not grpOk: continue
       var ok = true
       for y in acc:
         if y == x or y notin constrained or y in dropped:
@@ -7197,7 +7307,11 @@ proc limitWorldRefuted*(ctx: Z3Context; query: openArray[Z3Bool];
       roots = next
       for c in other.errConds: roots.add c
       roots.add (not ab) or (len(other.subject) > mkInt(other.safe))
-    let s = ownContextSolver(ctx, roots, limitWorldRLimit)
+    # RFC-0016 WIN-F3b: without the byte-domain constraints the rest of the
+    # query implies (`dropImpliedByteDomains`; same models), as `checkExact`'s
+    # steps run it.
+    let s = ownContextSolver(ctx, dropImpliedByteDomains(ctx, roots),
+                             limitWorldRLimit)
     if ownContextCheck(s) != zsUnsat: return false
   true
 

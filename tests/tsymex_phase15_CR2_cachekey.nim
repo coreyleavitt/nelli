@@ -2104,7 +2104,9 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 997
     # RFC-0016 WIN-F2 (997->1000): the sorted model drops `rank(find(j)) == j` (a consequence of `find`'s definition), so the string-order witnesses decide on Z3 4.13.4. Verdicts change (sxUnknown -> sxSat there).
     check parseInt(symexWalkerVersion) >= 1000
-    check symexWalkerVersion == "1000"
+    # RFC-0016 WIN-F3b (1000->1005): a table key's byte-domain membership is dropped when the query holds the key to byte literals. Verdicts change (sxUnknown -> sxUnsat there).
+    check parseInt(symexWalkerVersion) >= 1005
+    check symexWalkerVersion == "1005"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

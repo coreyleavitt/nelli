@@ -55,5 +55,6 @@ suite "WIN-H3: the big stack under setjmp exceptions":
       check a.status == sxSat
       let r = pinFind(h3Raises, tLabel("h3_never"))
       check r.status == sxUnknown
+      check r.errors.named(eeNotInHandler)
       let b = pinFind(h3Refute, tLabel("h3_refute"))
       check b.status == sxUnsat

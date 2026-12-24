@@ -1427,7 +1427,8 @@ proc walkAddrCell(stmt: IRStmt; paths: seq[Path]; w: var WalkCtx): seq[Path] =
   ## this one; in a closure body, its captures), one a closure captures
   ## (its env cell is a second copy), and a variable whose type
   ## has no heap cell the walk keeps equal by handle (an array, a table, a
-  ## set, a case object, a ref, a distinct or opaque type).
+  ## set, a distinct or opaque type). RFC-0016 PRC-38j: a `ref` variable's
+  ## cell holds the heap reference term, as a `ref` field of an object does.
   let ctx = w.z3
   let ty = stmt.nRefTy.ptrPointeeTy
   let local = stmt.nAddrOf
@@ -1449,7 +1450,7 @@ proc walkAddrCell(stmt: IRStmt; paths: seq[Path]; w: var WalkCtx): seq[Path] =
     var why = ""
     # RFC-0005 S8be: a case object's cell is its field-split heaps
     # (`variantSlots`), as a `ref` to one is.
-    if ty.kind notin {itInt, itBool, itFloat32, itFloat64, itString, itTuple,
+    if ty.kind notin {itInt, itBool, itFloat32, itFloat64, itString, itTuple, itRef,
                       itSeq, itVariant, itMultiVariant}:
       # The variable's own type: `ty` is where the address converts to
       # (`pointer` for a `pointer` formal).

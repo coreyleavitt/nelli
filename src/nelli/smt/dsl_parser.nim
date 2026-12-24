@@ -3175,7 +3175,9 @@ proc escUsesOk(n, sym: NimNode; cands: seq[NimNode]): bool =
     if u == sym: return true
   # PRC-38h: the cell is the raised object, so a field of it (read or
   # written) and a conversion of it to another exception reference are
-  # ordinary heap operations. (Its address is not: PRC-38j.)
+  # ordinary heap operations. PRC-38j: so is its address, a pointer to the
+  # slot that holds the reference (`walkAddrCell` keeps one of a `ref` local).
+  if n.kind == nnkAddr and n.len == 1 and unwrap(n[0]) == sym: return true
   if n.kind == nnkDotExpr and n.len == 2:
     var u = n[0]
     while u.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkPar,

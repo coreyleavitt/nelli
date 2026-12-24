@@ -2114,7 +2114,8 @@ suite "Phase 15 CR-2 — version bumps":
     # RFC-0016 PRC-38h (1011->1012): a cast of a record-held `as e` declines by name.
     check parseInt(symexWalkerVersion) >= 1011
     # RFC-0016 PRC-38h (1012->1017): a raise carries its object; `as e` binds it.
-    check symexWalkerVersion == "1017"
+    # RFC-0016 PRC-38j (1017->1018): `addr` of a `ref` local keeps a cell.
+    check symexWalkerVersion == "1018"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

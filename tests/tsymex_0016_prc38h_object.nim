@@ -2,7 +2,7 @@
 ## A raise of an exception type with fields of its own carries the object it
 ## built (`Path.raiseCell`, per path), the handler's prologue binds `e` to it
 ## (`iekGetCurrentExnCell`), so `e.code`, a cast of `e` to its dynamic type and
-## `addr e` are ordinary heap operations. Every verdict is native-checked, and
+## `addr e` (PRC-38j) are ordinary heap operations. Every verdict is native-checked, and
 ## each has a refuting twin: reading `code` off a cell that did not carry the
 ## raised object's fields would be free, a false `sxSat` for a wrong code.
 import std/[unittest, strutils]
@@ -106,8 +106,8 @@ proc castLetIs8(x: int) =
     if c.code == 8:
       symexTarget("t")
 
-# -- the address of e: declined by name (PRC-38j) --------------------------
-proc addrPlain(x: int) =                # the same decline with no exception
+# -- the address of e (PRC-38j) ----------------------------------------------
+proc addrPlain(x: int) =                # the same with no exception
   let r = (ref CodeErr)(msg: "m", code: 7)
   var q = r
   if readCodeP(addr q) == 7:
@@ -289,15 +289,12 @@ suite "PRC-38h the handler's as-e is the raised object":
     check pinFind(castLet, tLabel("t")).status == sxSat
     check pinFind(castLetIs8, tLabel("t")).status == sxUnsat
 
-  test "PRC-38j: the address of a ref local, e included, is declined by name":
-    # The walk keeps no address cell of a `ref` variable (`walkAddrCell`, S8ax):
-    # a plain `var q = r` declines the same way, so it is no property of the
-    # raised object. Never a verdict: the refuting twin is as declined.
-    for f in [pinFind(addrSeven, tLabel("t")),
-              pinFind(addrSevenIs8, tLabel("t")),
-              pinFind(addrPlain, tLabel("t"))]:
-      check f.status == sxUnknown
-      check f.errors.hasKind(feUnsupportedOp)
+  test "PRC-38j: the address of a ref local, e included, is the native verdict":
+    # A `ref` local keeps an address cell as a value local does
+    # (`walkAddrCell`): `addr e` reads the slot that holds the raised object.
+    check pinFind(addrSeven, tLabel("t")).status == sxSat
+    check pinFind(addrSevenIs8, tLabel("t")).status == sxUnsat
+    check pinFind(addrPlain, tLabel("t")).status == sxSat
 
   test "a re-raise of e keeps the object":
     check pinFind(reraiseSeven, tLabel("t")).status == sxSat

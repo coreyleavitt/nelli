@@ -4637,7 +4637,7 @@ id = "HRV-21g"
 table = "5.9"
 title = "the whole-object write of an exception object (`x[] = h[]`) and the cast of a reference to one modelled rather than declined; an address of a `ref` local passed on"
 state = "open"
-note = "open, split from HRV-21f. Declined `feUnsupportedOp` at the statement (`exnHeaderWriteDecline`, pinned in `tsymex_0016_hrv21d_engine` and `rcCastRead`): natively `x[] = h[]` copies `h`'s type header, so a later raise of any ref to that object raises `h`'s type. It stays declined because other raises still name a STATIC id (`typeIdOf` of `let e = newException(T)`, the per-local tag plan), so an exact header write would give a false verdict for any alias raised statically. What it takes: every `raise <local>` heap-based (the HRV-21f read of the cell's tags), the header write copying the tag levels with the fields, and handler bindings (`except .. as e`, held by value in a slot, not a heap cell), `getCurrentException()`, a bare `raise` and callee-parameter writes (a formal may be a handler binding) kept declined. The cast (`rcCastRead`) has no pointer provenance model. `rcAddrPassed` (`let p = addr e`, `p` passed to a callee that writes `p[]`) declines `feUnsupportedOp` before the raise (S8ax: the pointer is not kept equal to the variable); exact once `addr` of a `ref` local is modelled."
+note = "open, split from HRV-21f. Declined `feUnsupportedOp` at the statement (`exnHeaderWriteDecline`, pinned in `tsymex_0016_hrv21d_engine` and `rcCastRead`): natively `x[] = h[]` copies `h`'s type header, so a later raise of any ref to that object raises `h`'s type. It stays declined because other raises still name a STATIC id (`typeIdOf` of `let e = newException(T)`, the per-local tag plan), so an exact header write would give a false verdict for any alias raised statically. What it takes: every `raise <local>` heap-based (the HRV-21f read of the cell's tags), the header write copying the tag levels with the fields, and handler bindings (`except .. as e`, held by value in a slot, not a heap cell), `getCurrentException()`, a bare `raise` and callee-parameter writes (a formal may be a handler binding) kept declined. The cast (`rcCastRead`) has no pointer provenance model. `rcAddrPassed` (`let p = addr e`, `p` passed to a callee that writes `p[]`) is exact since PRC-38j (`addr` of a `ref` local keeps an address cell); pinned in `tsymex_0016_hrv21c_engine`."
 home = "W5"
 source = "HRV-21f"
 evidence = "`tests/tsymex_0016_hrv21d_engine.nim` (the header-write shapes: `feUnsupportedOp`), `tests/tsymex_0016_hrv21c_engine.nim` (`rcCastRead`, `rcAddrPassed`)"
@@ -6470,13 +6470,14 @@ pins = ["tsymex_0016_prc38d_alias"]
 [[row]]
 id = "PRC-38j"
 table = "5.2m"
-state = "open"
-note = "measured genuine limit of the engine, not of the raised object: `addr e` of an `except ... as e` binding declines `feUnsupportedOp` (`walkAddrCell`, RFC-0005 S8ax: the walk keeps no address cell of a `ref` variable, a type with no heap cell it keeps equal by handle). A plain `var q = r` of a `ref CodeErr` declines identically (`addrPlain` in `tsymex_0016_prc38h_object`), so no cell the raise carries can lift it. A pointer-to-ref cell is a new heap model, not this row. Pinned by `addrOfE` in `tsymex_0016_prc38g_escape` and `addrSeven`, `addrSevenIs8`, `addrPlain` in `tsymex_0016_prc38h_object`."
+state = "closed"
+note = "closed on `wip/w6-prc38b` (walker 1018, a placeholder). `addr v` of a `ref`-typed local keeps an address cell as one of a value local does (`walkAddrCell`, RFC-0005 S8ax). The S8ax list of types without a cell (`ref` among them) was an unbuilt case, not a soundness finding: the heap model already holds a `ref` value in a cell (a `ref` field of an object is one), so the variable's slot holds the heap reference term, `addr v` is a fresh pointer to that slot, a read through it reads the slot and a write through it rebinds `v` (the frame's statement sync, and the sync after a raise, are type-generic). The only change in the walk is `itRef` in the accepted pointee kinds; the parser accepts `addr e` of an escaping `as e` arm as a use of the raised object's cell (`escUsesOk`). Pins `tsymex_0016_prc38j_refaddr` (native-checked, each with a refuting twin): a read through the pointer (plain, `e`, free field), a write through it (rebound, `e` rebound, conditional, nil), a write by name after the address was taken, a write before a raise, the original object untouched; `addrOfE` (`tsymex_0016_prc38g_escape`) and `addrSeven`, `addrSevenIs8`, `addrPlain` (`tsymex_0016_prc38h_object`) are native verdicts."
 home = "CR-A"
 source = "PRC-38h"
-moves = "`addr e` of an `except ... as e` binding (and of any `ref` local) declines by name (`feUnsupportedOp`)"
+evidence = "see the handoff entry 2026-12-24 PRC-38j"
+moves = "`addr v` of a `ref` local, an `except ... as e` binding included, is a pointer to the slot that holds the reference: reads and writes through it read and rebind the variable"
 cells = []
-pins = ["tsymex_0016_prc38g_escape", "tsymex_0016_prc38h_object"]
+pins = ["tsymex_0016_prc38g_escape", "tsymex_0016_prc38h_object", "tsymex_0016_prc38j_refaddr", "tsymex_phase15_CR2_cachekey"]
 
 [[row]]
 id = "INT-120"

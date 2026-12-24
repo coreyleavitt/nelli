@@ -2140,6 +2140,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc38g_escape",
             # RFC-0016 PRC-38h: the handler's `as e` is the object the raise carried (a user field, a cast, the address).
             "tsymex_0016_prc38h_object",
+            "tsymex_0016_prc38j_refaddr",
             # RFC-0016 CR-4 (review H5): a routine {.noinit.} result starts unwritten; routine pragmas with no reader decline.
             "tsymex_0016_cr4_routine_noinit",
             # RFC-0016 CR-4 (review H6): an enum's C size in a variant layout is Nim's; a field the compiler sizes otherwise declines the layout.

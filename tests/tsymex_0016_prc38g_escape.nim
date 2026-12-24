@@ -134,12 +134,9 @@ suite "PRC-38g an escaping as-e arm that raises e or reads e.msg":
     check "t" in nativeRun(userFieldTyped(1)).hits
     check "t" in nativeRun(addrOfE(1)).hits
 
-  test "PRC-38h: a user field and a cast of e are the native verdict; addr e declines":
+  test "PRC-38h: a user field and a cast of e, PRC-38j: addr e, are the native verdict":
     # Declined before PRC-38h (the cell held the tags and `msg` only).
     check pinFind(userFieldTyped, tLabel("t")).status == sxSat
     check pinFind(userField, tLabel("t")).status == sxSat
-    # The address of `e` is PRC-38j: the walk keeps no address cell of a `ref`
-    # variable, so `addr e` declines by name whatever `e` holds.
-    let b = pinFind(addrOfE, tLabel("t"))
-    check b.status == sxUnknown
-    check b.errors.hasKind(feUnsupportedOp)
+    # The address of `e` (PRC-38j) is a pointer to the slot that holds it.
+    check pinFind(addrOfE, tLabel("t")).status == sxSat

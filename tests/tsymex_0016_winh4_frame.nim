@@ -85,9 +85,9 @@ suite "RFC-0016 WIN-H4: the engine's deep work has exactly three doors":
              "runConcolicFlipBody(" in l) and not l.startsWith("proc ")):
           calls.add l.strip
     check calls.len == 3
-    check calls.countIt("runOnBigStack(proc() = res = runSymexImpl(") == 1
-    check calls.countIt("res = runConcolicCollectBody(") == 1
-    check calls.countIt("res = runConcolicFlipBody(") == 1
+    check calls.countIt("runOnBigStack(proc() = res = runSymexImpl(" in it) == 1
+    check calls.countIt("res = runConcolicCollectBody(" in it) == 1
+    check calls.countIt("res = runConcolicFlipBody(" in it) == 1
     # and the door is entered by those three alone
     var doors = 0
     for f in walkDirRec(src):

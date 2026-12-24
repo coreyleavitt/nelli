@@ -6,7 +6,7 @@
 ## a count, which cannot know the frame size of the backend (cpp's frames
 ## are larger than c's) or the size of the stack (8 MB for a Linux main
 ## thread, 2 MB for a Nim `createThread`; on Windows the solve runs on a
-## 16 MB fiber, `runSymexWithBigStack`). This module reads the second
+## 16 MB fiber, `runOnBigStack`, and on Linux a 16 MB `makecontext` stack). This module reads the second
 ## directly from the OS, so the walker can decline in-band (`walk`'s
 ## `isCall` arm) before the stack runs out instead of taking the process
 ## down with a SIGSEGV.
@@ -95,6 +95,29 @@ proc nativeStackLeft*(): int =
   if stackLowCache == 0'u or sp < stackLowCache or sp >= stackHighCache:
     return high(int)
   int(sp - stackLowCache)
+
+proc nativeStackCapacity*(): int =
+  ## RFC-0016 WIN-H2. The size in bytes of the stack the thread is on now,
+  ## 0 where it is not measured. `runOnBigStack` (runtime.nim) reads it to
+  ## tell a caller that is already on a stack as large as its own.
+  let sp = nativeStackPointer()
+  if sp < stackLowCache or sp >= stackHighCache:
+    (stackLowCache, stackHighCache) = readStackBounds()
+  if stackLowCache == 0'u or sp < stackLowCache or sp >= stackHighCache:
+    return 0
+  int(stackHighCache - stackLowCache)
+
+proc adoptStackBounds*(low, high: uint) =
+  ## RFC-0016 WIN-H2. The engine's own stack (`runOnBigStack`, POSIX): the OS
+  ## reports the thread's original stack, not a `makecontext` one, so the
+  ## trampoline names the bounds of the stack it switches to.
+  stackLowCache = low
+  stackHighCache = high
+
+proc forgetStackBounds*() =
+  ## Back on the original stack: the next query reads the OS's record again.
+  stackLowCache = 0'u
+  stackHighCache = 0'u
 
 # RFC-0016 S8ck-r (INF-04): this module's per-thread state goes back to
 # default on `releaseSymexThreadState` (src/nelli/thread_state.nim), so

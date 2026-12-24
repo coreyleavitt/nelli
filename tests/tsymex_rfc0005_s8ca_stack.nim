@@ -149,13 +149,20 @@ proc onThread(which: int) {.thread.} =
   {.cast(gcsafe).}:
     if which >= 2: underFiller(which) else: analyse(which)
 
+# RFC-0016 WIN-H2: on Linux too the solve runs on the engine's own 16 MB
+# stack (`runOnBigStack`), so a default-budget run is not short of stack
+# there either; `-d:symexNoBigStack` (and musl, macOS and the BSDs) keep the
+# caller's stack, and these two pins hold there.
+const bigStackRuns = (defined(windows) or (defined(linux) and not defined(musl))) and
+  not defined(symexNoBigStack)
+
 suite "S8ca (2): a 2 MB thread":
 
   # Windows reserves a thread's stack at the image's reserve when that is
   # larger (the 2 MB Nim asks for is the commit; CI links 8 MB), and the solve
   # runs on its fiber besides, so a default budget's run is not short of stack
   # there: it is only `tsymex_configdefaults`' pin again, and about 10 s each.
-  when not defined(windows):
+  when not bigStackRuns:
     test "the default budget declines in-band":
       var t: Thread[int]
       createThread(t, onThread, 0)
@@ -174,7 +181,7 @@ suite "S8ca (2): a 2 MB thread":
     check outs[1].named
     check outs[1].cut
 
-  when not defined(windows):     # as above
+  when not bigStackRuns:     # as above
     test "with about 1 MB left, the default budget declines in-band":
       var t: Thread[int]
       createThread(t, onThread, 2)

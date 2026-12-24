@@ -11585,6 +11585,21 @@ proc runSymexImpl(prog: SymexProgram,
                   settings: SymexSettings;
                   replay: CandidateReplay): RawResult
 
+const symexBigStackReserve = 16 * 1024 * 1024
+  ## The stack the engine's deep work runs on, on every platform that has
+  ## one (`runOnBigStack`): 16 MB, the figure the Windows fiber has had since
+  ## v64.
+
+const symexPosixBigStack =
+  defined(linux) and not defined(musl) and not defined(symexNoBigStack)
+  ## RFC-0016 WIN-H2. The POSIX big stack is a `makecontext` stack, which
+  ## glibc has. macOS (deprecated, and absent from recent SDKs), the BSDs and
+  ## musl (no `makecontext`) are gated out: there the work runs on the
+  ## caller's stack, as before, and `-d:symexNoBigStack` selects that
+  ## everywhere.
+
+type BigStackBody = proc() {.closure.}
+
 when defined(windows) and not defined(symexNoBigStack):
   # Chapulin 0.1.0 re-test triage (catalog #11, CRASH class), walker v64.
   # The walker's recursive lowering + Z3's recursive rewriters are
@@ -11610,18 +11625,18 @@ when defined(windows) and not defined(symexNoBigStack):
   # fiber) and re-raises on the main fiber, where `runSymex`'s existing
   # arms observe the original dynamic type unchanged.
   #
+  # RFC-0016 WIN-H2: the trampoline is `runOnBigStack`, the one door into
+  # deep engine work: `runSymex`, the concolic collection and the concolic
+  # flip all enter through it (the last two did not, and overflowed a 1 MB
+  # MSVC stack).
+  #
   # Escape hatch: compile with `-d:symexNoBigStack` to run the solve
   # directly on the calling thread's stack (pre-v64 behaviour).
   type FiberSolveCtx = object
-    prog: SymexProgram
-    target: SymexTarget
-    settings: SymexSettings
-    replay: CandidateReplay
-    res: RawResult
+    body: BigStackBody
     exn: ref Exception
     mainFiber: pointer
 
-  const symexFiberStackReserve = 16 * 1024 * 1024
   const symexFiberStackCommit  = 256 * 1024
 
   proc convertThreadToFiber(param: pointer): pointer
@@ -11640,7 +11655,7 @@ when defined(windows) and not defined(symexNoBigStack):
     when defined(symexFiberTrace): stderr.writeLine "[fiber] trampoline enter"
     let ctx = cast[ptr FiberSolveCtx](param)
     try:
-      ctx.res = runSymexImpl(ctx.prog, ctx.target, ctx.settings, ctx.replay)
+      ctx.body()
       when defined(symexFiberTrace): stderr.writeLine "[fiber] impl returned"
     except Exception as e:
       ctx.exn = e
@@ -11648,9 +11663,7 @@ when defined(windows) and not defined(symexNoBigStack):
     switchToFiber(ctx.mainFiber)
     # Never reached: the fiber is deleted by the main fiber after the switch.
 
-  proc runSymexWithBigStack(prog: SymexProgram, target: SymexTarget,
-                            settings: SymexSettings;
-                            replay: CandidateReplay): RawResult =
+  proc runOnBigStack(body: BigStackBody) =
     # ConvertThreadToFiber returns nil if the thread is ALREADY a fiber (or
     # on failure) — degrade gracefully to a direct call on the current stack
     # (the pre-v64 behaviour) rather than failing the run outright.
@@ -11658,20 +11671,20 @@ when defined(windows) and not defined(symexNoBigStack):
     when defined(symexFiberTrace):
       stderr.writeLine "[fiber] converted mainFiber nil=" & $(mainFiber == nil)
     if mainFiber == nil:
-      return runSymexImpl(prog, target, settings, replay)
-    var ctx = FiberSolveCtx(prog: prog, target: target, settings: settings,
-                            replay: replay,
-                            mainFiber: mainFiber)
+      body()
+      return
+    var ctx = FiberSolveCtx(body: body, mainFiber: mainFiber)
     # FIBER_FLAG_FLOAT_SWITCH (1): float-state switching — a no-op on x64,
     # required for correctness on x86.
     let fib = createFiberEx(csize_t(symexFiberStackCommit),
-                            csize_t(symexFiberStackReserve), 1,
+                            csize_t(symexBigStackReserve), 1,
                             cast[pointer](fiberTrampoline), addr ctx)
     when defined(symexFiberTrace):
       stderr.writeLine "[fiber] created nil=" & $(fib == nil)
     if fib == nil:
       discard convertFiberToThread()
-      return runSymexImpl(prog, target, settings, replay)
+      body()
+      return
     # Debug-build frame-chain hygiene: Nim's `--stackTrace` machinery links
     # stack-ALLOCATED `TFrame` records through a threadvar chain
     # (`framePtr`), and the trampoline never RETURNS through its Nim
@@ -11692,7 +11705,100 @@ when defined(windows) and not defined(symexNoBigStack):
     discard convertFiberToThread()
     if ctx.exn != nil:
       raise ctx.exn
-    ctx.res
+
+elif symexPosixBigStack:
+  # RFC-0016 WIN-H2. The same trampoline on Linux: the walk used to run on
+  # the caller's stack, so a consumer thread with a small stack (a Nim
+  # `createThread` has about 2 MB, a pthread whatever its creator asked)
+  # overflowed on work the Windows fiber has always had room for. The stack
+  # is an mmap'd 16 MB region with a guard page, entered by `swapcontext`
+  # on the SAME thread (threadvars stay coherent, as the fiber's do).
+  # The kernel commits its pages on first touch.
+  #
+  # As on Windows, nothing may unwind across the switch: the trampoline
+  # catches every `Exception` and the caller re-raises it on the original
+  # stack. A caller already on a stack of the reserve's size (a nested entry,
+  # or a thread with a big stack of its own) runs `body` directly; so does
+  # a failed `mmap`.
+  import std/posix as px
+
+  type
+    PStackT {.importc: "stack_t", header: "<ucontext.h>".} = object
+      ss_sp: pointer
+      ss_size: csize_t
+    PUcontext {.importc: "ucontext_t", header: "<ucontext.h>".} = object
+      uc_link: ptr PUcontext
+      uc_stack: PStackT
+    PosixStackCtx = object
+      body: BigStackBody
+      exn: ref Exception
+
+  proc getcontext(ucp: ptr PUcontext): cint
+    {.importc, header: "<ucontext.h>".}
+  proc swapcontext(oucp, ucp: ptr PUcontext): cint
+    {.importc, header: "<ucontext.h>".}
+  proc makecontext(ucp: ptr PUcontext, fn: proc() {.cdecl.}, argc: cint)
+    {.importc, header: "<ucontext.h>", varargs.}
+
+  proc bigStackTrampoline(hi, lo: cuint) {.cdecl.} =
+    when defined(symexFiberTrace): stderr.writeLine "[stack] trampoline enter"
+    let ctx = cast[ptr PosixStackCtx](
+      (uint(hi) shl 32) or uint(lo))
+    try:
+      ctx.body()
+      when defined(symexFiberTrace): stderr.writeLine "[stack] body returned"
+    except Exception as e:
+      ctx.exn = e
+      when defined(symexFiberTrace): stderr.writeLine "[stack] body raised " & e.msg
+    # Returning resumes `uc_link`, the caller's context.
+
+  proc runOnBigStack(body: BigStackBody) =
+    when defined(symexFiberTrace):
+      stderr.writeLine "[stack] enter cap=" & $nativeStackCapacity()
+    if nativeStackCapacity() >= symexBigStackReserve:
+      body()
+      return
+    let guard = 4096 * 4
+    let mem = px.mmap(nil, symexBigStackReserve + guard,
+                      px.PROT_READ or px.PROT_WRITE,
+                      px.MAP_PRIVATE or px.MAP_ANONYMOUS or px.MAP_NORESERVE,
+                      -1, 0)
+    if mem == px.MAP_FAILED:
+      body()
+      return
+    discard px.mprotect(mem, guard, px.PROT_NONE)
+    var ctx = PosixStackCtx(body: body)
+    var back, big: PUcontext
+    if getcontext(addr big) != 0:
+      discard px.munmap(mem, symexBigStackReserve + guard)
+      body()
+      return
+    big.uc_link = addr back
+    big.uc_stack.ss_sp = cast[pointer](cast[uint](mem) + uint(guard))
+    big.uc_stack.ss_size = csize_t(symexBigStackReserve)
+    let p = cast[uint](addr ctx)
+    makecontext(addr big, cast[proc() {.cdecl.}](bigStackTrampoline), 2.cint,
+                cuint(p shr 32), cuint(p and 0xFFFFFFFF'u))
+    adoptStackBounds(cast[uint](mem) + uint(guard),
+                     cast[uint](mem) + uint(guard + symexBigStackReserve))
+    when declared(getFrameState) and declared(setFrameState):
+      let savedFrames = getFrameState()
+    let rc = swapcontext(addr back, addr big)
+    when declared(getFrameState) and declared(setFrameState):
+      setFrameState(savedFrames)
+    forgetStackBounds()
+    discard px.munmap(mem, symexBigStackReserve + guard)
+    if rc != 0:
+      body()
+      return
+    if ctx.exn != nil:
+      raise ctx.exn
+
+else:
+  proc runOnBigStack(body: BigStackBody) =
+    ## No big stack on this build (`-d:symexNoBigStack`, or a platform with
+    ## no usable context switch): the work runs on the caller's stack.
+    body()
 
 var paramBoundaryAbort {.threadvar.}: bool
   ## RFC-0005 S8 (§2.5 point 2). Set by `raiseParamAllocIssue` immediately
@@ -11736,13 +11842,13 @@ proc runSymexCaught(prog: SymexProgram,
   paramBoundaryAbort = false   # RFC-0005 S8: see `abortScope`
   try:
     when defined(nelliFaultInject): injectBackstopFault()
-    # v64 (catalog #11): on Windows the solve runs on a 16 MB fiber stack —
+    # v64 (catalog #11): the solve runs on a 16 MB stack (`runOnBigStack`) —
     # the fiber trampoline re-raises any escaped exception HERE on the main
     # fiber with its dynamic type intact, so the arms below are unaffected.
-    when declared(runSymexWithBigStack):
-      runSymexWithBigStack(prog, target, settings, replay)
-    else:
-      runSymexImpl(prog, target, settings, replay)
+    block:
+      var res: RawResult
+      runOnBigStack(proc() = res = runSymexImpl(prog, target, settings, replay))
+      res
   except SymexUnsupportedOpError as e:
     # Phase 15 F6: an unmodeled float op (classify/copySign/nextafter/any
     # unmodeled math.<name>) -> sxUnknown + a classified error (Invariant 3:
@@ -14617,11 +14723,29 @@ func trimAssumedCells(cells: var seq[tuple[cell: int, name: string]]; n: int) =
     if c.cell < n: kept.add c
   cells = kept
 
+proc runConcolicCollectBody(prog: SymexProgram, trace: seq[ChoiceNode],
+                            bindings: seq[ConcolicParamBinding],
+                            settings: SymexSettings,
+                            maxDraws: int): ConcolicCollectResult
+
 proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                              bindings: seq[ConcolicParamBinding],
                              settings: SymexSettings = defaultSymexSettings(),
                              maxDraws: int = defaultMaxConcolicDraws
                             ): ConcolicCollectResult =
+  ## RFC-0016 WIN-H2. The collection runs on the engine's own stack
+  ## (`runOnBigStack`), as `runSymex` does: it lowers and binds on the
+  ## caller's stack otherwise, and a 1 MB MSVC main stack, or a consumer
+  ## thread's, cannot hold `bindLayout` and `lowerExpr` frames.
+  var res: ConcolicCollectResult
+  runOnBigStack(proc() =
+    res = runConcolicCollectBody(prog, trace, bindings, settings, maxDraws))
+  res
+
+proc runConcolicCollectBody(prog: SymexProgram, trace: seq[ChoiceNode],
+                            bindings: seq[ConcolicParamBinding],
+                            settings: SymexSettings,
+                            maxDraws: int): ConcolicCollectResult =
   ## Concolic mechanism steps 2-3 (RFC §G-concolic) — see the module-section
   ## comment above for the confirmed design. `bindings` has one entry per
   ## `prog.params`, in order; see `ConcolicParamBinding`.
@@ -17262,6 +17386,13 @@ func flipCollectSettings*(settings: SymexSettings): SymexSettings =
   result = settings
   if result.budget.queryRLimit > 0'u: result.budget.queryTimeoutMs = 0'u
 
+proc runConcolicFlipBody(prog: SymexProgram, trace: seq[ChoiceNode],
+                         bindings: seq[ConcolicParamBinding],
+                         targetBranchIndex: int, settings: SymexSettings,
+                         maxDraws: int, maxRelaxationAttempts: int,
+                         z3TimeoutMs: uint, queryMemo: FlipQueryMemo
+                        ): ConcolicFlipResult
+
 proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                           bindings: seq[ConcolicParamBinding],
                           targetBranchIndex: int,
@@ -17271,6 +17402,21 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                           z3TimeoutMs: uint = defaultZ3TimeoutMs,
                           queryMemo: FlipQueryMemo = nil
                          ): ConcolicFlipResult =
+  ## RFC-0016 WIN-H2. The flip runs on the engine's own stack
+  ## (`runOnBigStack`); its collection nests inside and runs directly.
+  var res: ConcolicFlipResult
+  runOnBigStack(proc() =
+    res = runConcolicFlipBody(prog, trace, bindings, targetBranchIndex,
+                              settings, maxDraws, maxRelaxationAttempts,
+                              z3TimeoutMs, queryMemo))
+  res
+
+proc runConcolicFlipBody(prog: SymexProgram, trace: seq[ChoiceNode],
+                         bindings: seq[ConcolicParamBinding],
+                         targetBranchIndex: int, settings: SymexSettings,
+                         maxDraws: int, maxRelaxationAttempts: int,
+                         z3TimeoutMs: uint, queryMemo: FlipQueryMemo
+                        ): ConcolicFlipResult =
   ## RFC-fuzzer-nextgen G2 steps 4-5, built entirely on `runConcolicCollectImpl`
   ## (G1b, called once here — no re-implementation of draw-symbolication or
   ## concrete-trace following). `targetBranchIndex` is the caller-supplied

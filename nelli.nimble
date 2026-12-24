@@ -1826,6 +1826,8 @@ task test, "Run the test suite":
             "tsymex_0016_k8b_axes_build_fieldoff",
             # RFC-0016 WIN-H: generated batches keep one run per C frame
             "tsymex_0016_winh_batchframe",
+            # WIN-H2: the engine owns its stack on POSIX too.
+            "tsymex_0016_winh2_smallstack",
             # RFC-0016 K8c INT-115: runtime storage fidelity, by holder x element kind
             "tsymex_0016_k8c_local_str",
             "tsymex_0016_k8c_local_seq",

@@ -11,6 +11,8 @@
 ## The generators now emit one proc per run, and `runBatch_<tag>` only calls
 ## them; this pins that shape, which is what bounds the frame on any compiler.
 import std/[unittest, strutils]
+import ./s8cu_helpers
+import nelli/symex
 import ./s0016_k8a_gen
 import ./s0016_k8c_storage
 
@@ -42,3 +44,19 @@ suite "WIN-H: generated batches keep one run per frame":
       cases.add Case(prog: p, tw: twNone)
     check cases.len == 12
     check checkBounded(casesSrc(cases, false, "wh"), "wh") == 1
+
+# The batches are walked by `pinExactImpl` per run; the verdict of one run,
+# walked through the K9 verb on both sides, is what a frame-bounded batch
+# must still return.
+proc whBatchRun(x: int) =
+  if x * 2 == 14: symexTarget("wh_batch_reach")
+
+proc whBatchRefute(x: int) =
+  if x * 2 == 15: symexTarget("wh_batch_refute")
+
+suite "WIN-H: one run still decides":
+  test "a run reaches, and an unreachable run is refuted":
+    let a = pinFind(whBatchRun, tLabel("wh_batch_reach"))
+    let b = pinFind(whBatchRefute, tLabel("wh_batch_refute"))
+    check a.status == sxSat
+    check b.status == sxUnsat

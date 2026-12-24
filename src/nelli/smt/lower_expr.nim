@@ -2217,7 +2217,7 @@ proc guardLiteral*(cond: Z3Bool): GuardLiteral =
   ## RFC-0005 S8bv: read off the term, not its printed form: printing a guard
   ## over a builtin set's unrolled counter (an `ite` chain sharing each step
   ## twice) did not finish in 400 s.
-  let s = simplify(cond)
+  let s = simplifyBounded(cond)
   case Z3_get_bool_value(s.ctx.raw, s.raw)
   of Z3_L_TRUE: glTrue
   of Z3_L_FALSE: glFalse
@@ -2237,7 +2237,7 @@ proc slotsNeededTerm(n: Z3Int): Z3Int =
   while q >= 4:
     result = ite(want <= mkInt(int(q)), mkInt(int(q)), result)
     q = q shr 1
-  result = simplify(result)
+  result = simplifyBounded(result)
 
 proc tableStoreSV*(recv, keySV, val: SymVal): SymVal =
   ## `t[k] = v` over a table value (`iekTableSet`'s store, shared with the
@@ -2321,7 +2321,7 @@ proc tableStoreSV*(recv, keySV, val: SymVal): SymVal =
     let d = recv.tabCap
     let c = recv.tabSize
     let rehash = d < c + c div 2 or d - c < mkInt(4)
-    ordered = ordered.withTabCap(simplify(ite(wasPresent, d,
+    ordered = ordered.withTabCap(simplifyBounded(ite(wasPresent, d,
       ite(d == mkInt(0), mkInt(64), ite(rehash, d * 2, d)))))
   ordered
 
@@ -2379,7 +2379,7 @@ proc tableStoreIfSV*(recv: SymVal; active: Z3Bool; keySV, val: SymVal): SymVal =
     tabSize: ite(active, stored.tabSize, recv.tabSize),
     tabKeyTy: recv.tabKeyTy, tabValTy: recv.tabValTy)
   if tabCapacityKnown(recv) and tabCapacityKnown(stored):
-    result = result.withTabCap(simplify(ite(active, stored.tabCap, recv.tabCap)))
+    result = result.withTabCap(simplifyBounded(ite(active, stored.tabCap, recv.tabCap)))
   if tabOrderKnown(recv) and tabOrderKnown(stored):
     result.tabOrdKnown = true
     result.tabOrdStamp = wrap[Z3AnyAst](ctx, checkedIte(ctx, active.raw,
@@ -2699,14 +2699,14 @@ proc literalPosition*(idx: SymVal; lo: int64; n: int): int =
   ## deep, took three minutes of walking.
   if idx.kind notin {svInt, svBV8, svBV16, svBV32, svBV64}: return -1
   let ctx = requireCurrentContext()
-  let folded = ctx.checkErr Z3_simplify(ctx.raw, rawAstOf(idx))
-  if not Z3_is_numeral_ast(ctx.raw, folded): return -1
+  let folded = simplifyBounded(wrap[Z3AnyAst](ctx, rawAstOf(idx)))
+  if not Z3_is_numeral_ast(ctx.raw, folded.raw): return -1
   var v: int64
   if idx.kind == svInt:
-    if not Z3_get_numeral_int64(ctx.raw, folded, addr v): return -1
+    if not Z3_get_numeral_int64(ctx.raw, folded.raw, addr v): return -1
   else:
     var u: uint64
-    if not Z3_get_numeral_uint64(ctx.raw, folded, addr u): return -1
+    if not Z3_get_numeral_uint64(ctx.raw, folded.raw, addr u): return -1
     let w = case idx.kind
       of svBV8: 8
       of svBV16: 16
@@ -3792,7 +3792,8 @@ proc mulOverflowSplit*(a, b: SymVal): Option[Z3Bool] =
     ## The operand as an `ite` tree over numerals, or `none`.
     var t = rawAnyAstOf(sv)
     if declOf(t) + 1 == selectDeclKind:
-      t = keep(ctx.checkErr Z3_simplify(ctx.raw, t))
+      hold.add simplifyBounded(wrap[Z3AnyAst](ctx, t))
+      t = hold[^1].raw
     var budget = mulSplitLeafBudget
     if leaves(t, budget): some(t) else: none(RawZ3Ast)
   var c = choice(a)
@@ -4286,7 +4287,7 @@ proc seqLenUpperBound*(l: Z3Int): Option[int] =
       let y = bound(args[2], depth + 1)
       if x.isNone or y.isNone: none(int) else: some(max(x.get, y.get))
     else: none(int)
-  bound(toAnyAst(simplify(l)), 0)
+  bound(toAnyAst(simplifyBounded(l)), 0)
 
 proc maskedSeqData*(ctx: Z3Context; data: Z3AnyAst; len: Z3Int;
                    dflt: Z3AnyAst): Z3AnyAst =
@@ -4944,7 +4945,7 @@ proc unwrittenIn*(sv: SymVal; simplified = false): string =
   var keep: seq[Z3AnyAst]
   if simplified:
     for i in 0 ..< roots.len:
-      keep.add wrap[Z3AnyAst](ctx, ctx.checkErr Z3_simplify(ctx.raw, roots[i]))
+      keep.add simplifyBounded(wrap[Z3AnyAst](ctx, roots[i]))
       roots[i] = keep[^1].raw
   var seen: HashSet[int]
   var stack = roots
@@ -5041,10 +5042,10 @@ proc imgReadDef*(img: seq[Z3BitVec[64]]; off, size: int): Z3BitVec[64] =
   let data = imgRead(img, off, size)
   let mask = imgReadMask(img, off, size)
   let ctx = requireCurrentContext()
-  let folded = ctx.checkErr Z3_simplify(ctx.raw, mask.raw)
-  if Z3_is_numeral_ast(ctx.raw, folded):
+  let folded = simplifyBounded(mask)
+  if Z3_is_numeral_ast(ctx.raw, folded.raw):
     var u: uint64
-    if Z3_get_numeral_uint64(ctx.raw, folded, addr u) and u == 0: return data
+    if Z3_get_numeral_uint64(ctx.raw, folded.raw, addr u) and u == 0: return data
   glUnwrittenFresh(ctx)
   let fresh = mkBitVecVar[64](freshDegradeName("__variantBytes"))
   registerUnwritten(ctx, SymVal(kind: svBV64, bv64: fresh, signed: false),
@@ -7095,7 +7096,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       # and `clear` keep the store). Where either is not, any key added since
       # may have rehashed (`presenceAdded`), kept or taken out again.
       if tabCapacityKnown(cur) and tabCapacityKnown(base):
-        SymVal(kind: svBool, bo: simplify(cur.tabCap != base.tabCap))
+        SymVal(kind: svBool, bo: simplifyBounded(cur.tabCap != base.tabCap))
       else:
         SymVal(kind: svBool, bo: presenceAdded(cur.tabPresentRaw,
                                                base.tabPresentRaw))

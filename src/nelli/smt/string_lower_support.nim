@@ -22,7 +22,7 @@ import ./z3check   ## RFC-0005 S8m: `checkedIte` / `checkedEq`
 
 proc literalStringBytes*(z: Z3String): tuple[ok: bool, s: string] =
   ## RFC-0005 S8cf. `z`'s bytes when it folds to a literal.
-  let v = simplify(z)
+  let v = simplifyBounded(z)
   if not Z3_is_string(v.ctx.raw, v.raw): return
   for cp in getStringContents(v):
     if cp notin 0 .. 255: return
@@ -70,8 +70,8 @@ proc splitNeedle*(needle: Z3String): Z3String =
   ## `needle` itself when it is computed. Folding keeps a literal's
   ## axioms in the literal forms (`NotIn`) Z3 decides fastest.
   let ctx = needle.ctx
-  let f = ctx.checkErr Z3_simplify(ctx.raw, needle.raw)
-  if Z3_is_string(ctx.raw, f): wrap[Z3String](ctx, f) else: needle
+  let f = simplifyBounded(needle)
+  if Z3_is_string(ctx.raw, f.raw): f else: needle
 
 proc literalLen*(c: Z3String): int =
   ## RFC-0005 S8au. The length of `c` when it is a string literal, else -1.
@@ -146,8 +146,8 @@ proc holds*(ni: NotIn; t: Z3String): Z3Bool =
 proc foldLit(ctx: Z3Context; t: Z3String): Z3String =
   ## RFC-0005 S8au. `t` simplified when it folds to a literal (a slice of
   ## a literal needle), else `t`.
-  let f = ctx.checkErr Z3_simplify(ctx.raw, t.raw)
-  if Z3_is_string(ctx.raw, f): wrap[Z3String](ctx, f) else: t
+  let f = simplifyBounded(t)
+  if Z3_is_string(ctx.raw, f.raw): f else: t
 
 proc matchChars(ctx: Z3Context; s: Z3String; ix: Z3Int; c: Z3String;
                 n: int): Z3Bool =
@@ -312,9 +312,9 @@ proc lowerIndexSplit*(s, c: Z3String; start: Z3Int; last = false): Z3Int =
   # from offset 0 to 0): a false `sxUnsat` on `s.rfind("") == 2` and a
   # false hit on `s.rfind("") != s.len` (batch 6).
   let term = if last: lastIndexOf(s, c) else: indexOf(s, c, start)
-  let folded = ctx.checkErr Z3_simplify(ctx.raw, term.raw)
-  if Z3_is_numeral_ast(ctx.raw, folded):
-    return wrap[Z3Int](ctx, folded)
+  let folded = simplifyBounded(term)
+  if Z3_is_numeral_ast(ctx.raw, folded.raw):
+    return folded
   inc indexSplitCounter
   let tag = "__s8ag_ix" & $indexSplitCounter
   let sp = IndexSplit(ix: mkIntVar(ctx, tag), s: s, c: c, start: start,
@@ -778,10 +778,10 @@ proc isStringConst*(ctx: Z3Context; t: RawZ3Ast): bool =
 proc smallNumeral*(ctx: Z3Context; t: RawZ3Ast): Option[int] =
   ## RFC-0016 INT-74. `t`'s value when it folds to an integer numeral in
   ## `-2^31 .. 2^31`.
-  let folded = ctx.checkErr Z3_simplify(ctx.raw, t)
-  if not Z3_is_numeral_ast(ctx.raw, folded): return
+  let folded = simplifyBounded(wrap[Z3AnyAst](ctx, t))
+  if not Z3_is_numeral_ast(ctx.raw, folded.raw): return
   var v: int64
-  if not Z3_get_numeral_int64(ctx.raw, folded, addr v): return
+  if not Z3_get_numeral_int64(ctx.raw, folded.raw, addr v): return
   if v < -(1'i64 shl 31) or v > (1'i64 shl 31): return
   some(int(v))
 
@@ -864,7 +864,7 @@ proc knownStrLen*(ctx: Z3Context; t: Z3String): int =
     memo[id] = result
   result = go(toAnyAst(t), 0)
   if result < 0:
-    let folded = simplify(len(t))
+    let folded = simplifyBounded(len(t))
     if getAstKind(folded) == akNumeral:
       try: result = parseInt(getNumeralString(folded))
       except CatchableError: result = -1

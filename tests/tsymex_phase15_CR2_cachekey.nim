@@ -2104,7 +2104,8 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 997
     # RFC-0016 WIN-F1 (997->1001): a regex call on a literal subject past the safe length is read at its no-limit value (a fresh constant), not as a `str.in_re` over the literal, which Z3 4.13.4's simplifier did not finish. Verdicts do not change.
     check parseInt(symexWalkerVersion) >= 1001
-    check symexWalkerVersion == "1001"
+    # RFC-0016 WIN-F1b (1001->1007): a many-attempt search over a literal past the safe length is a bare fresh constant under its limit site, not run and not a `str.in_re`.
+    check symexWalkerVersion == "1007"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

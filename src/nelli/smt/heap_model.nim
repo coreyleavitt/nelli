@@ -742,9 +742,9 @@ proc discEqBV*[W: static int](bv: Z3BitVec[W]; tagOrd: int64): Z3Bool =
   let eq = bv == mkBitVec[W](tagOrd)
   if not isNumeralAst(bv.ctx, bv.raw): return eq
   let ctx = bv.ctx
-  let r = ctx.checkErr Z3_simplify(ctx.raw, eq.raw)
-  if Z3_get_bool_value(ctx.raw, r) == Z3_L_UNDEF: eq
-  else: wrap[Z3Bool](ctx, r)
+  let r = simplifyBounded(eq)
+  if Z3_get_bool_value(ctx.raw, r.raw) == Z3_L_UNDEF: eq
+  else: r
 
 proc variantDiscEq*(d: SymVal, tagOrd: int64): Z3Bool =
   ## `disc == tagOrd` over a variant discriminator's SymVal, whatever BV

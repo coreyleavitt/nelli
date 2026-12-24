@@ -649,7 +649,7 @@ proc regexLimitSite[T](sp: RegexSpec; pr: PcreParse; subject: Z3String;
         not anchoredCall and pcreSearchEngine() == peJit837)
       if m.never: return
       safe = m.safe
-  let lenS = simplify(len(subject))
+  let lenS = simplifyBounded(len(subject))
   if isNumeralAst(lenS.ctx, lenS.raw) and
      parseBiggestInt(getNumeralString(lenS)) <= safe:
     return
@@ -676,14 +676,26 @@ proc literalCall(sp: RegexSpec; pr: PcreParse; subject, by: Z3String;
   if not s.ok: return
   let reach = regexReach(sp, pr)
   if not reach.never and s.s.len > reach.safe: return
-  let st = simplify(start)
+  let st = simplifyBounded(start)
   if not isNumeralAst(st.ctx, st.raw): return
   let b = literalStringBytes(by)
   if sp.entry == "replace" and not b.ok: return
   concreteEntry(sp, pr, s.s, int(parseBiggestInt(getNumeralString(st))), b.s)
 
+type PastSafe = object
+  ## RFC-0016 WIN-F1, WIN-F1b. `literalPastSafe`'s reading of a call.
+  unrun: bool          ## a literal past the safe length, a search too long to run
+  point: RegexPoint    ## its no-limit value, when the automaton was run
+
+const pastSafeAttempts = 2
+  ## RFC-0016 WIN-F1b. The most `match()` attempts (`concreteAttempts`: the
+  ## end of the subject is always one) `literalPastSafe` runs the automaton
+  ## for. A search that makes more is quadratic in the subject
+  ## (`find(<3000 bytes>, re"(a|b)*c")` took 141 s), so its value is left
+  ## to the limit world's site and the walk reads it as a fresh constant.
+
 proc literalPastSafe(sp: RegexSpec; pr: PcreParse; subject: Z3String;
-                     start: Z3Int): RegexPoint =
+                     start: Z3Int): PastSafe =
   ## RFC-0016 WIN-F1. `literalCall` where the literal subject is PAST the
   ## safe length: the call's value in the world where PCRE stops at no limit
   ## (`concreteEntry`, the automaton the Z3 encoding is verified against).
@@ -692,13 +704,21 @@ proc literalPastSafe(sp: RegexSpec; pr: PcreParse; subject: Z3String;
   ## literal, is a term Z3's simplifier takes minutes over on 4.13.4 (no
   ## rlimit poll; `guardLiteral`), and a call that is a ground fact needs no
   ## search.
+  ## RFC-0016 WIN-F1b: a search of many attempts is not run (see
+  ## `pastSafeAttempts`): `unrun`. Its value is then any
+  ## the call could have, which the registered limit site (the subject is
+  ## past `reach.safe` and the pattern can reach a limit, checked here)
+  ## declines wherever a verdict rests on it.
   let s = literalStringBytes(subject)
   if not s.ok: return
   let reach = regexReach(sp, pr)
   if reach.never or s.s.len <= reach.safe: return
-  let st = simplify(start)
+  let st = simplifyBounded(start)
   if not isNumeralAst(st.ctx, st.raw): return
-  concreteEntry(sp, pr, s.s, int(parseBiggestInt(getNumeralString(st))), "")
+  let at = int(parseBiggestInt(getNumeralString(st)))
+  if concreteAttempts(sp, pr, s.s, at) > pastSafeAttempts:
+    return PastSafe(unrun: true)
+  PastSafe(point: concreteEntry(sp, pr, s.s, at, ""))
 
 proc regexLimitInt(): tuple[v: Z3Int; c: seq[Z3Bool]] =
   ## RFC-0005 S8cf. The `int` result a call stopped at a limit returns:
@@ -832,19 +852,20 @@ proc lowerRegexCall(env: Env, e: IRExpr): SymVal =
              of svBool: SymVal(kind: svBool, bo: mkBool(lit.b))
              else: SymVal(kind: svInt, zi: mkInt(lit.i))
   var r: RxResult
-  let past = if capture or kind notin {svBool, svInt}: RegexPoint()
+  let past = if capture or kind notin {svBool, svInt}: PastSafe()
              else: literalPastSafe(sp, pr, recv.str, start)
-  if past.ok:
+  if past.unrun or past.point.ok:
     # RFC-0016 WIN-F1: a literal subject past the safe length, read at its
     # value (a fresh constant, so the call stays one site the limit world
-    # reads) and not as a membership over the literal.
+    # reads) and not as a membership over the literal. RFC-0016 WIN-F1b:
+    # where the value is not computed, the constant is bare.
     r = RxResult(outcome: roValue)
     if kind == svBool:
       r.b = mkBoolVar(regexFreshName("__regexLitCall"))
-      r.defs.add (r.b == mkBool(past.b))
+      if past.point.ok: r.defs.add (r.b == mkBool(past.point.b))
     else:
       r.i = mkIntVar(regexFreshName("__regexLitCall"))
-      r.defs.add (r.i == mkInt(past.i))
+      if past.point.ok: r.defs.add (r.i == mkInt(past.point.i))
   else:
     r = lowerRegexEntry(sp, pr, recv.str, start, regexFreshName, arrLen,
                         old, oldI)
@@ -1067,10 +1088,10 @@ proc fmtSepByteStr(sep: SymVal): Z3String =
   ## constant (no `str.from_code` of a converted bit-vector). Any other kind
   ## is `needleAsStr`'s bridge (a char literal at another width).
   if sep.kind != svBV8: return needleAsStr(sep, "formatFloat decimalSep")
-  result = simplify(fromCode(mkInt(255)))
+  result = simplifyBounded(fromCode(mkInt(255)))
   for k in countdown(254, 0):
     result = ite(sep.bv8 == mkBitVec[8](uint8(k)),
-                 simplify(fromCode(mkInt(k))), result)
+                 simplifyBounded(fromCode(mkInt(k))), result)
 
 proc lowerIntToStr(operand: SymVal; strOp = "$";
                    point = none(Z3String)): SymVal =
@@ -1590,8 +1611,8 @@ proc replaceAllRec(s, sub, by: Z3String): SymVal =
             self(substr(u, past, len(u) - past), fuel - mkInt(1))))
   let term = ite(len(sub) == mkInt(0), s, f(s, len(s) + mkInt(1)))
   var facts = ReplaceFacts(mn: 0, mx: -1, first: pcreAnyByte)
-  let subS = simplify(sub)
-  let subLen = simplify(len(sub))
+  let subS = simplifyBounded(sub)
+  let subLen = simplifyBounded(len(sub))
   if foldedLiteral(subS):
     let codes = getStringContents(subS)
     if codes.len >= 1 and codes[0] <= 0xFF:
@@ -1954,7 +1975,7 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
       if cs.card <= 32:
         var first = true
         for c in cs:
-          let hit = contains(s, simplify(fromCode(mkInt(ord(c)))))
+          let hit = contains(s, simplifyBounded(fromCode(mkInt(ord(c)))))
           some = (if first: hit else: some or hit)
           first = false
       regexRecFactConds.add (v >= mkInt(0)) and (v <= len(s)) and
@@ -2204,7 +2225,7 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     let litCall = literalCall(sp, pr, recv.str, repl.str, mkInt(0))
     if litCall.ok: return SymVal(kind: svString, str: mkString(litCall.s))
     let (isShape, sh) = regexReplaceShape(pr)
-    let lenS = simplify(len(recv.str))
+    let lenS = simplifyBounded(len(recv.str))
     let known = isNumeralAst(lenS.ctx, lenS.raw)
     var term: Z3String
     var viaStep = false   # RFC-0005 S8cf (item 8): read at points first
@@ -2300,7 +2321,7 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     let rStr = needleAsStr(r, "iekStrConcat")
     var cat = concat(lStr, rStr)
     if literalLen(lStr) >= 0 and literalLen(rStr) >= 0:
-      let f = simplify(cat)
+      let f = simplifyBounded(cat)
       if literalLen(f) >= 0: cat = f
     SymVal(kind: svString, str: cat, strBuf: sbOwned)
   of iekIntToStr:

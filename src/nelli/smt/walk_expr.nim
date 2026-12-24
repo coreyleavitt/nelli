@@ -2080,14 +2080,14 @@ proc foldPinnedRegexCalls*(ctx: Z3Context; pins: seq[Z3Bool];
   var dropped: HashSet[int]
   for st in regexPointSites:
     if astId(ctx, st.exact.raw) notin ids: continue
-    let subj = literalStringBytes(simplify(wrap[Z3String](ctx,
+    let subj = literalStringBytes(simplifyBounded(wrap[Z3String](ctx,
                  subst(st.subject.raw, pf, pt))))
     if not subj.ok: continue
-    let start = simplify(wrap[Z3Int](ctx, subst(st.start.raw, pf, pt)))
+    let start = simplifyBounded(wrap[Z3Int](ctx, subst(st.start.raw, pf, pt)))
     if not isNumeralAst(ctx, start.raw): continue
     var by = ""
     if st.sp.entry == "replace":
-      let b = literalStringBytes(simplify(wrap[Z3String](ctx,
+      let b = literalStringBytes(simplifyBounded(wrap[Z3String](ctx,
                 subst(st.by.raw, pf, pt))))
       if not b.ok: continue
       by = b.s
@@ -3942,7 +3942,7 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
     of glFalse: none(SymVal)
     of glTrue:
       some(SymVal(kind: svBool,
-                  bo: simplify(toZ3Int(callerEnv[a.lenName]) ==
+                  bo: simplifyBounded(toZ3Int(callerEnv[a.lenName]) ==
                                oneEntry)))
     of glOpen:
       loopGoneWhy = "on a slot its key may have left (not decided here)"

@@ -1013,7 +1013,7 @@ proc ownFactAtoms(ctx: Z3Context; facts: openArray[Z3Bool]):
                       orK: ownDeclKind(toAnyAst(pb or pe)),
                       notK: ownDeclKind(toAnyAst(not pb)))
   var todo: seq[(Z3AnyAst, bool, int)]
-  for f in facts: todo.add (toAnyAst(simplify(f)), true, 0)
+  for f in facts: todo.add (toAnyAst(simplifyBounded(f)), true, 0)
   while todo.len > 0 and todo.len < 512:
     let (u, pos, depth) = todo.pop()
     let k = ownDeclKind(u)
@@ -1044,7 +1044,7 @@ proc strOwnCellKnown(ctx: Z3Context; p: Path; key: string;
   ## equal to the recorded one reads the record, and one that cannot tell
   ## them apart does not (a model may set the flag either way). No solver
   ## runs; a flag that stays open is unknown.
-  var flag = simplify(wrap[Z3Bool](ctx, checkedSelect(
+  var flag = simplifyBounded(wrap[Z3Bool](ctx, checkedSelect(
     ctx, p.heaps[strOwnKnownKey(key)].raw, refAst.raw)))
   template decided(): untyped =
     Z3_get_bool_value(ctx.raw, flag.raw)
@@ -1053,18 +1053,18 @@ proc strOwnCellKnown(ctx: Z3Context; p: Path; key: string;
   let lo = max(0, p.pc.len - 64)
   let atoms = ownFactAtoms(ctx, p.pc[lo ..< p.pc.len])
   for u in atoms.holds:
-    flag = simplify(substitute(flag, u, toAnyAst(mkBool(true))))
+    flag = simplifyBounded(substitute(flag, u, toAnyAst(mkBool(true))))
   for u in atoms.fails:
-    flag = simplify(substitute(flag, u, toAnyAst(mkBool(false))))
+    flag = simplifyBounded(substitute(flag, u, toAnyAst(mkBool(false))))
   for (x, y) in atoms.neqs:
     for (u, v) in [(x, y), (y, x)]:
-      flag = simplify(substitute(flag, wrap[Z3AnyAst](ctx,
+      flag = simplifyBounded(substitute(flag, wrap[Z3AnyAst](ctx,
         checkedEq(ctx, u.raw, v.raw)), toAnyAst(mkBool(false))))
   if decided() == Z3_L_TRUE: return true
   if decided() == Z3_L_FALSE: return false
   for (x, y) in atoms.eqs:
-    let viaX = simplify(substitute(flag, x, y))
-    let viaY = simplify(substitute(flag, y, x))
+    let viaX = simplifyBounded(substitute(flag, x, y))
+    let viaY = simplifyBounded(substitute(flag, y, x))
     if Z3_get_bool_value(ctx.raw, viaX.raw) == Z3_L_TRUE or
        Z3_get_bool_value(ctx.raw, viaY.raw) == Z3_L_TRUE: return true
     flag = viaX
@@ -1107,7 +1107,7 @@ proc arrayLocIx(ix: SymVal; n: int): Option[int] =
   ## RFC-0005 S8bu. The position an array step's index (`locGet`) names,
   ## when its term folds to a numeral in `0 ..< n`.
   if ix.kind notin {svInt, svBV8, svBV16, svBV32, svBV64}: return none(int)
-  let folded = simplify(toZ3Int(ix))
+  let folded = simplifyBounded(toZ3Int(ix))
   if getAstKind(folded) != akNumeral: return none(int)
   try:
     let k = parseInt(getNumeralString(folded))
@@ -1509,7 +1509,7 @@ proc walkAddrCell(stmt: IRStmt; paths: seq[Path]; w: var WalkCtx): seq[Path] =
 
 proc foldedBool*(ctx: Z3Context; b: Z3Bool): Option[bool] =
   ## RFC-0005 S8ca. `b` simplified, when that is `true` or `false`.
-  let s = simplify(b)
+  let s = simplifyBounded(b)
   case Z3_get_bool_value(ctx.raw, s.raw)
   of Z3_L_TRUE: some(true)
   of Z3_L_FALSE: some(false)

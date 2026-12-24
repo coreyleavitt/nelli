@@ -2489,7 +2489,7 @@ proc walkSetLenArm(stmt: IRStmt, paths: seq[Path],
          smallNumeral(newLen.ctx, newLen.raw).isSome:
         let n = smallNumeral(newLen.ctx, newLen.raw).get
         if n >= 0 and n <= literalLen(baseSV.str):
-          let cut = simplify(substr(baseSV.str, mkInt(0), newLen))
+          let cut = simplifyBounded(substr(baseSV.str, mkInt(0), newLen))
           if literalLen(cut) >= 0:
             env2[stmt.slRetName] = SymVal(kind: svString, str: cut,
                                           strBuf: sbOwned)
@@ -2506,7 +2506,7 @@ proc walkSetLenArm(stmt: IRStmt, paths: seq[Path],
         let n = smallNumeral(newLen.ctx, newLen.raw).get
         let l0 = literalLen(baseSV.str)
         if n > l0 and n <= literalGrowFoldMax:
-          let grown = simplify(concat(baseSV.str,
+          let grown = simplifyBounded(concat(baseSV.str,
             mkString(repeat('\x00', n - l0))))
           if literalLen(grown) == n:
             env2[stmt.slRetName] = SymVal(kind: svString, str: grown,
@@ -5999,7 +5999,7 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
             let snapTab = snapO.get
             let mv =
               if tabCapacityKnown(tabV) and tabCapacityKnown(snapTab):
-                simplify(tabV.tabCap != snapTab.tabCap)
+                simplifyBounded(tabV.tabCap != snapTab.tabCap)
               else:
                 let g = tabV.tabSize > snapTab.tabSize
                 if src.isCall: g or rm else: g
@@ -9634,7 +9634,7 @@ proc concreteSeqLen(seqSV: SymVal): Option[int] =
   ## return its concrete value; otherwise `none`. `iekSeqAdd` produces a length
   ## like `0 + 1 + 1` that is NOT a bare numeral until simplified, so we
   ## `simplify` first (decidable, cheap) before inspecting the AST kind.
-  let folded = simplify(seqSV.seqLen) # [placeholder-audited]
+  let folded = simplifyBounded(seqSV.seqLen) # [placeholder-audited]
   if getAstKind(folded) == akNumeral:
     try: some(parseInt(getNumeralString(folded)))
     except CatchableError: none(int)
@@ -10832,7 +10832,7 @@ proc seqLenFixed(ctx: Z3Context; seqSV: SymVal; lenZ: Z3Int): bool =
   ## `check-sat`; a miss only declines (the NaN arm of a float sort,
   ## `floatSortSplit`), so it is never a wrong verdict.
   if concreteSeqLen(seqSV).isSome: return true
-  let lenS = toAnyAst(simplify(lenZ))
+  let lenS = toAnyAst(simplifyBounded(lenZ))
   var stack: seq[Z3AnyAst]
   for t in currentCallerPc: stack.add toAnyAst(t)
   while stack.len > 0:
@@ -10842,8 +10842,8 @@ proc seqLenFixed(ctx: Z3Context; seqSV: SymVal; lenZ: Z3Int): bool =
     if dn == "and":
       for i in 0 ..< getAppNumArgs(t): stack.add getAppArg(t, i)
     elif dn == "=" and getAppNumArgs(t) == 2:
-      let a = simplify(getAppArg(t, 0))
-      let b = simplify(getAppArg(t, 1))
+      let a = simplifyBounded(getAppArg(t, 0))
+      let b = simplifyBounded(getAppArg(t, 1))
       if (astEqual(a, lenS) and getAstKind(b) == akNumeral) or
          (astEqual(b, lenS) and getAstKind(a) == akNumeral):
         return true
@@ -11367,7 +11367,7 @@ proc lowerHofCall(env: Env, e: IRExpr): SymVal =
         keptLen = keptLen + ite(inRange and predSV.bo, mkInt(1), mkInt(0))
     if e.hofOp == "map":
       return mkSeqSV(lenZ, arrs, outTy)
-    return mkSeqSV(simplify(keptLen), arrs, outTy)
+    return mkSeqSV(simplifyBounded(keptLen), arrs, outTy)
   if canInline:
     let n = lenOpt.get
     case e.hofOp
@@ -11443,7 +11443,7 @@ proc lowerHofCall(env: Env, e: IRExpr): SymVal =
         if stored.isNone: return seqStoreDecline("filter", elemTy, elemSV)
         arrs = stored.get
         keptLen = keptLen + ite(predSV.bo, mkInt(1), mkInt(0))
-      mkSeqSV(simplify(keptLen), arrs, elemTy)
+      mkSeqSV(simplifyBounded(keptLen), arrs, elemTy)
     of "fold":
       # Left-fold: acc = folder(acc, elem_i), from the init accumulator.
       doAssert e.hofInit != nil, "fold inline path requires an init accumulator"

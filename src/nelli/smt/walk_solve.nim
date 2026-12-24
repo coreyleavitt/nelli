@@ -2758,7 +2758,7 @@ proc fpIntervalRefutes*(ctx: Z3Context; roots: openArray[Z3Bool]): bool =
         if Z3_is_numeral_ast(c, t) and not Z3_fpa_is_numeral_nan(c, t) and
            not Z3_fpa_is_numeral_inf(c, t):
           let real = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_fpa_to_real(c, t))
-          let r = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_simplify(c, real.raw))
+          let r = simplifyBounded(real)
           if Z3_get_ast_kind(c, r.raw) == Z3_NUMERAL_AST:
             let v = float64(Z3_get_numeral_double(c, r.raw))
             if v == 0.0:
@@ -3289,7 +3289,7 @@ proc seqRangeFacts*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3Bool] =
     if id notin simpOf:
       simpOf[id] =
         if getAstKind(a) == akApp and unpackApp(a).args.len > 0:
-          wrap[Z3AnyAst](ctx, ctx.checkErr Z3_simplify(ctx.raw, a.raw))
+          simplifyBounded(a)
         else: a
     simpOf[id]
   proc cls(a: Z3AnyAst): int =
@@ -3326,7 +3326,7 @@ proc seqRangeFacts*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3Bool] =
       of lrContains: ctx.checkErr Z3_mk_seq_contains(ctx.raw, x.raw, y.raw)
       of lrPrefix: ctx.checkErr Z3_mk_seq_prefix(ctx.raw, x.raw, y.raw)
       of lrSuffix: ctx.checkErr Z3_mk_seq_suffix(ctx.raw, x.raw, y.raw)
-    let v = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_simplify(ctx.raw, term))
+    let v = simplifyBounded(wrap[Z3AnyAst](ctx, term))
     case $Z3_ast_to_string(ctx.raw, v.raw)
     of "true": 1
     of "false": 0
@@ -6803,7 +6803,7 @@ proc foldPinnedPoints*(ctx: Z3Context; roots: seq[Z3Bool]): seq[Z3Bool] =
     let id = astId(ctx, st.subject.raw)
     if id notin lits: continue
     let lit = literalStringBytes(wrap[Z3String](ctx, lits[id]))
-    let startS = simplify(st.start)
+    let startS = simplifyBounded(st.start)
     if not lit.ok or not isNumeralAst(ctx, startS.raw): continue
     var by = ""
     if st.sp.entry == "replace":
@@ -6935,7 +6935,7 @@ proc pointCheck*(ctx: Z3Context; query: openArray[Z3Bool];
       let id = astId(ctx, st.subject.raw)
       if id notin lits: break pinned
       let lit = literalStringBytes(wrap[Z3String](ctx, lits[id]))
-      let startS = simplify(st.start)
+      let startS = simplifyBounded(st.start)
       if not lit.ok or not isNumeralAst(ctx, startS.raw): break pinned
       var by = ""
       if st.sp.entry == "replace":
@@ -6969,7 +6969,7 @@ proc pointCheck*(ctx: Z3Context; query: openArray[Z3Bool];
       let id = astId(ctx, st.subject.raw)
       if id notin lits: continue
       let lit = literalStringBytes(wrap[Z3String](ctx, lits[id]))
-      let startS = simplify(st.start)
+      let startS = simplifyBounded(st.start)
       if not lit.ok or not isNumeralAst(ctx, startS.raw): continue
       let p = pointValue(st, lit.s, "",
                          int(parseBiggestInt(getNumeralString(startS))))
@@ -7011,7 +7011,7 @@ proc pointCheck*(ctx: Z3Context; query: openArray[Z3Bool];
       pins = @[]
       for r in query:
         if astId(ctx, r.raw) in gone: continue
-        pins.add simplify(subst(subst(r.raw, fs, ts).raw, ff, tt))
+        pins.add simplifyBounded(subst(subst(r.raw, fs, ts).raw, ff, tt))
       var live: HashSet[string]
       for r in pins: live = live + constsOf(toAnyAst(r))
       var keep: seq[Lifted]
@@ -7091,7 +7091,7 @@ proc pointCheck*(ctx: Z3Context; query: openArray[Z3Bool];
   var opts: seq[Z3Bool]
   let isReplace = st0.sp.entry == "replace"
   let byLit = literalStringBytes(st0.by)
-  let startSimp = simplify(st0.start)
+  let startSimp = simplifyBounded(st0.start)
   if isNumeralAst(ctx, startSimp.raw) and (byLit.ok or not isReplace):
     let start = int(parseBiggestInt(getNumeralString(startSimp)))
     for w in words:
@@ -8041,7 +8041,7 @@ proc flatFreshAny[T](ctx: Z3Context; like: T): Z3AnyAst =
 proc flatCellNumeral(ctx: Z3Context; c: Z3BitVec[64]): Option[uint64] =
   ## RFC-0016 INT-06e. The value of a 64-bit cell that simplifies to a
   ## numeral, else none.
-  let f = wrap[Z3BitVec[64]](ctx, ctx.checkErr Z3_simplify(ctx.raw, c.raw))
+  let f = simplifyBounded(c)
   var u: uint64
   if Z3_is_numeral_ast(ctx.raw, f.raw) and
      Z3_get_numeral_uint64(ctx.raw, f.raw, addr u):

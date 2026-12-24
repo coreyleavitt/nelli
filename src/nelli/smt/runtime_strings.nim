@@ -682,6 +682,24 @@ proc literalCall(sp: RegexSpec; pr: PcreParse; subject, by: Z3String;
   if sp.entry == "replace" and not b.ok: return
   concreteEntry(sp, pr, s.s, int(parseBiggestInt(getNumeralString(st))), b.s)
 
+proc literalPastSafe(sp: RegexSpec; pr: PcreParse; subject: Z3String;
+                     start: Z3Int): RegexPoint =
+  ## RFC-0016 WIN-F1. `literalCall` where the literal subject is PAST the
+  ## safe length: the call's value in the world where PCRE stops at no limit
+  ## (`concreteEntry`, the automaton the Z3 encoding is verified against).
+  ## The limit world stays a site (`regexLimitOfCall`) over the value this
+  ## stands in for. The encoding it replaces, a `str.in_re` over the whole
+  ## literal, is a term Z3's simplifier takes minutes over on 4.13.4 (no
+  ## rlimit poll; `guardLiteral`), and a call that is a ground fact needs no
+  ## search.
+  let s = literalStringBytes(subject)
+  if not s.ok: return
+  let reach = regexReach(sp, pr)
+  if reach.never or s.s.len <= reach.safe: return
+  let st = simplify(start)
+  if not isNumeralAst(st.ctx, st.raw): return
+  concreteEntry(sp, pr, s.s, int(parseBiggestInt(getNumeralString(st))), "")
+
 proc regexLimitInt(): tuple[v: Z3Int; c: seq[Z3Bool]] =
   ## RFC-0005 S8cf. The `int` result a call stopped at a limit returns:
   ## PCRE_ERROR_MATCHLIMIT, _RECURSIONLIMIT or _JIT_STACKLIMIT, as is.
@@ -813,8 +831,23 @@ proc lowerRegexCall(env: Env, e: IRExpr): SymVal =
       return case kind
              of svBool: SymVal(kind: svBool, bo: mkBool(lit.b))
              else: SymVal(kind: svInt, zi: mkInt(lit.i))
-  var r = lowerRegexEntry(sp, pr, recv.str, start, regexFreshName, arrLen,
-                          old, oldI)
+  var r: RxResult
+  let past = if capture or kind notin {svBool, svInt}: RegexPoint()
+             else: literalPastSafe(sp, pr, recv.str, start)
+  if past.ok:
+    # RFC-0016 WIN-F1: a literal subject past the safe length, read at its
+    # value (a fresh constant, so the call stays one site the limit world
+    # reads) and not as a membership over the literal.
+    r = RxResult(outcome: roValue)
+    if kind == svBool:
+      r.b = mkBoolVar(regexFreshName("__regexLitCall"))
+      r.defs.add (r.b == mkBool(past.b))
+    else:
+      r.i = mkIntVar(regexFreshName("__regexLitCall"))
+      r.defs.add (r.i == mkInt(past.i))
+  else:
+    r = lowerRegexEntry(sp, pr, recv.str, start, regexFreshName, arrLen,
+                        old, oldI)
   if r.outcome == roUnmodelled and not capture and
      concreteEntry(sp, pr, "", 0).ok:
     # RFC-0005 S8cf (item 9): the encoding is past its size cap, the automaton

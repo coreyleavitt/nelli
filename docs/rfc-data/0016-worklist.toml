@@ -6587,3 +6587,39 @@ source = "WIN-E"
 evidence = "Linux c, `-d:nelliReplayReexec`, eos: prc05l_tableview, k9c_kinds_c, hrv09d_hof, hrv09h_havocmap, w52_hostfacts all rc=0 failed=0. Windows: msvc-win-a.log (hrv09d o1r, k9c line 212, w52 line 134 `div/int16Min/minusOne/unchecked`), mw-failed.log (prc05l, hrv09h)."
 cells = []
 pins = ["tsymex_0016_prc05l_tableview", "tsymex_0016_k9c_kinds_c", "tsymex_0016_hrv09d_hof", "tsymex_0016_hrv09h_havocmap", "tsymex_0016_w52_hostfacts"]
+
+[[row]]
+id = "WIN-F1"
+table = "5.8c"
+title = "tsymex_0016_crh09_harvest ran to the 900 s kill on Z3 4.13.4 (21 minutes then beSolverUndef on Windows): a regex call on a literal subject past the safe length was a str.in_re over the whole literal, which 4.13.4's simplifier took over 600 s on"
+class = "liveness (a non-terminating Z3 call that polls no rlimit) on the supported Z3 4.13.4"
+state = "closed"
+note = "Root cause, by a SIGALRM stack trace of the hung run on 4.13.4: `guardLiteral` (`lower_expr.nim`) calls `Z3_simplify` on the guard `k == 1 or <str.in_re over the 100000-byte literal>` of `rxBigHit`, and the simplifier on 4.13.4 does not return (it polls no rlimit, and the stall backstop covers only solver checks); Z3 5.1 folds the same term at once. No solver query was outstanding (the walk's only prior query had returned). Fix (walker 1001, a placeholder): `literalPastSafe` (`runtime_strings.nim`) reads a non-capture call whose subject is a literal past `limitReach`'s safe length at its no-limit value (`concreteEntry`, the automaton the Z3 encoding is verified against) as a fresh constant `__regexLitCall` with its defining fact; the call stays one `regexLimitSite`, so the limit world and the `machine stack` decline are the same, and the term holds no membership over the literal. match, startsWith, contains-shaped bool entries and matchLen-shaped int entries take it; find stays open (WIN-F1b)."
+source = "windows-ci parity"
+evidence = "RED (Z3 4.13.4, eos image z3-4.13.4-parity, c): with `literalPastSafe` disabled, `tsymex_0016_winf1_literal_past_safe` fails the hit, miss, startsWith and refuted-path shapes (each child still running at its 100 s cap, `hung=true`). A probe copy of the pin shape was still running at 240 s locally on 4.13.4 and its SIGALRM trace ends in `guardLiteral` > `simplify` > `Z3_simplify`. GREEN: the probe ends in 19.6 s with the `machine stack` decline; `tsymex_0016_winf1_literal_past_safe` c 4.13.4 rc=0 failed=0 (254 s with the build); the crh09 pcre stack-depth pin passes on 4.13.4 (the first test of the file). Mutation: `literalPastSafe` made to return at once makes the four shapes RED (hung at the cap). Remainders: WIN-F1b, WIN-F1c."
+cells = []
+pins = ["tsymex_0016_winf1_literal_past_safe", "tsymex_0016_crh09_harvest"]
+
+[[row]]
+id = "WIN-F1b"
+table = "5.8c"
+title = "find on a literal subject past the safe length does not end within 45 s on any Z3 (4.13.4 and 5.1): concreteEntry is not ok for the unanchored call, so it keeps the str.in_re encoding"
+class = "liveness (a non-terminating Z3 call that polls no rlimit)"
+state = "open"
+note = "`k == 1 or find(<100000-byte literal>, re\"(a|b)*c\") == 5` is still running at the child's cap on Z3 5.1 and on 4.13.4. The no-limit value is not read for it (`literalPastSafe` finds `concreteEntry` not ok), so `lowerRegexEntry`'s encoding over the literal is built and met by the same simplify. Not a 4.13.4 divergence and not in the crh09 pin; found by this slice's find shape. Next step: make `concreteEntry` ok for the unanchored entries at a literal, or read the call at its exact value by the engine of `pcre_engine`."
+source = "WIN-F1"
+evidence = "`tsymex_0016_winf1_literal_past_safe` (c, eos): the findpos child `hung=true` at 100 s on the default image (Z3 5.1) and on z3-4.13.4-parity; the pin below records it at a 45 s cap."
+cells = []
+pins = ["tsymex_0016_winf1_literal_past_safe"]
+
+[[row]]
+id = "WIN-F1c"
+table = "5.8c"
+title = "tsymex_0016_crh09_harvest CRH-10 (four x = x * x + k steps) does not end inside its 40 s child cap on Z3 4.13.4"
+class = "liveness (a nonlinear bit-vector walk) on the supported Z3 4.13.4"
+state = "open"
+note = "Masked until WIN-F1: the file never reached the CRH-10 suite on 4.13.4. After WIN-F1 the HRV and pcre tests pass and two tests fail on 4.13.4 only: `four `x = x * x + k` steps end inside the cap, exact` (a child still running at 40 s) and `each verdict is judged natively` (`r4.errors.len` 1, `r1.errors.len` 1: a recorded decline where Z3 5.1 is exact). The cause is not located (the shape is `bvIntForm`'s integer form of a nonlinear query); eos ran it beside another build, so a load effect is not excluded."
+source = "WIN-F1"
+evidence = "eos z3-4.13.4-parity, c, label f1-g413c: crh09_harvest rc=1 failed=2 (lines 205-206, 211, 216); the same two tests pass on Z3 5.1."
+cells = []
+pins = ["tsymex_0016_crh09_harvest"]

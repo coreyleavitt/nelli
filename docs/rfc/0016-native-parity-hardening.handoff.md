@@ -9630,3 +9630,17 @@ Pins: `tests/tsymex_0016_k9d_let_global_reexec.nim` (+ `.nim.cfg`, the base suit
 Runs (logs `w6win-e1..e5.log` in the scratchpad): RED c, base, define twin of k9d_let_global rc=1 (1 failed). GREEN c: k9d_let_global_reexec, k9d_let_global, win_e_allocfault, replay3_oom, replay3_oom_malloc, CR2_cachekey, n36_raise_class_audit, d3b_walklog, k9d_census, crh07_rawhold_census, d3_include_census, universe. GREEN cpp: k9d_let_global_reexec, k9d_let_global, win_e_allocfault, replay3_oom, replay3_oom_malloc, CR2_cachekey. Every test that names `replayproc` or `nelliReplayReexec` (52 files) on c: all 52 rc=0 failed=0. Mutation: `wireGetLet` reduced to `wireGet` makes k9d_let_global_reexec RED (1 failed); `windowsAllocFailure` forced false makes win_e_allocfault RED (1 failed); both restored.
 
 Not run: a Windows host, so the msvc and mingw legs are the verification for k9d_let_global and replay3_oom_malloc; replay3_oom_malloc's own Windows arm depends on the child's exit code being 0xC0000005 (unverified; the existing `childEnd` maps any code at or above 0xC0000000 to `reSignalled` with that code).
+
+## 2026-12-24 WIN-F1: a literal-subject regex call no longer hangs Z3 4.13.4 (walker 1001, a placeholder; base 997)
+
+`tsymex_0016_crh09_harvest` was killed at 900 s on Linux Z3 4.13.4 at the pcre stack-depth pin (`rxBigHit`/`rxBigMiss`, a 100000-byte literal subject), and burned about 21 minutes on Windows before `beSolverUndef`. Z3 5.1 passes.
+
+Where the time went: not a solver query. The walk's only query had returned; a SIGALRM handler in a probe copy printed the Nim stack at 60 s: `walkStmt` > `guardLiteral` (`lower_expr.nim`) > `simplify` > `Z3_simplify`. The guard is `k == 1 or <str.in_re over the 100000-byte literal>`; 4.13.4's simplifier does not return on that term and polls no rlimit (the stall backstop and `queryTimeoutMs` bound solver checks only). 5.1 folds it at once.
+
+Fix: `literalPastSafe` (`runtime_strings.nim`), beside `literalCall`: a non-capture bool or int entry on a literal subject past `limitReach`'s safe length is read at its no-limit value by `concreteEntry` (the automaton the Z3 encoding is verified against) as a fresh constant `__regexLitCall` with its defining fact, in place of `lowerRegexEntry`'s membership over the literal. The call is still one `regexLimitSite`, so the limit world and the `machine stack` decline are unchanged. Walker 1001, CR2 exact pin and a `>= 1001` floor pin.
+
+Pins: `tests/tsymex_0016_winf1_literal_past_safe.nim` (registered), one child per shape at a 100 s cap: match hit and miss, startsWith (declines by name, untrusted), a refuted path (trusted `sxUnsat`), and an open pin for find.
+
+Results (eos): RED, 4.13.4 c, with `literalPastSafe` returning at once: the four shapes `hung=true` at 100 s (mutation check, same run). GREEN 4.13.4 c: winf1 rc=0 failed=0. crh09 on 4.13.4 c: the pcre stack-depth test now passes, but two CRH-10 tests fail (WIN-F1c).
+
+Remainders: WIN-F1b (find on a literal past the safe length hangs on every Z3: `concreteEntry` is not ok for it) and WIN-F1c (CRH-10 nonlin4 past its 40 s cap on 4.13.4, masked until now; load not excluded). The Windows expected-outcome for the stack-depth pin ("machine stack") is unchanged: the hang itself was the defect.

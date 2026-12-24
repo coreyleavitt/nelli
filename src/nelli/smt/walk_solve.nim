@@ -5405,6 +5405,28 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
     side.add keep(ctx.checkErr Z3_mk_implies(r,
       nary(Z3_mk_and, @[le(lo(w), e), le(e, hi(w))]),
       keep(checkedEq(ctx, q, lit(0)))))
+  var squared: HashSet[int]
+  proc squareLemmas(x: RawZ3Ast; w: int) =
+    ## RFC-0016 WIN-F1c. `x * x` over the integers is never negative, and a
+    ## square no larger than `hi(w)` has a root no larger than the integer
+    ## square root of `hi(w)`: both theorems of the integers, asserted once
+    ## per operand and width. Z3's nonlinear arithmetic does not derive that
+    ## root bound from the square's, so without it the exact form of the
+    ## add side of `x * x + k` (the product known not to overflow) was
+    ## undecided at `bvIntFormRLimit` on Z3 4.13.4 and on 5.1, and the
+    ## wrapped form on 4.13.4 alone: the bit-vector query then spent its
+    ## whole `queryRLimit` (CRH-10 on 4.13.4).
+    let key = astId(ctx, x) * 128 + w
+    if key in squared: return
+    squared.incl key
+    let p = nary(Z3_mk_mul, @[x, x])
+    let h = if w < 64: (1'u64 shl (w - 1)) - 1 else: uint64(high(int64))
+    var s = uint64(sqrt(float64(h)))
+    while s * s > h: dec s
+    while (s + 1) * (s + 1) <= h: inc s
+    side.add le(lit(0), p)
+    side.add keep(ctx.checkErr Z3_mk_implies(r, le(p, hi(w)),
+      nary(Z3_mk_and, @[le(lit(-int64(s)), x), le(x, lit(int64(s)))])))
   proc unsignedOf(v: RawZ3Ast; w: int): RawZ3Ast =
     keep(checkedIte(ctx, lt(v, lit(0)),
                                 nary(Z3_mk_add, @[v, pow2(w)]), v))
@@ -5535,6 +5557,8 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
               elif k == K.add: nary(Z3_mk_add, args)
               elif k == K.sub: nary(Z3_mk_sub, args)
               else: nary(Z3_mk_mul, args)
+      if k == K.mul and n == 2 and astId(ctx, args[0]) == astId(ctx, args[1]):
+        squareLemmas(args[0], w)
       let unwrapped =
         if k == K.add: id in addPos and id in addNeg
         elif k == K.mul and n == 2: id in mulOv and id in mulUd
@@ -5559,6 +5583,7 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
         let p = nary(Z3_mk_mul, @[unsignedOf(args[0], aw), unsignedOf(args[1], aw)])
         result = lt(p, pow2(aw))
       else:
+        if astId(ctx, args[0]) == astId(ctx, args[1]): squareLemmas(args[0], aw)
         let p = nary(Z3_mk_mul, @[args[0], args[1]])
         result = if k == K.smulNoOvfl: le(p, hi(aw)) else: le(lo(aw), p)
     elif k == K.sext:

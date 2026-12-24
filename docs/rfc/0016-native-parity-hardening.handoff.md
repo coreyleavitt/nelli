@@ -9646,3 +9646,15 @@ Runs (eos): c on Z3 4.13.4 and on Z3 5.1, all rc=0 failed=0: win_f2_sortinv, w36
 Mutation (c, 4.13.4 unless noted): (M1) the lemma restored makes ss3s (w36k), sl2s (w36l) and ws1/ws2 (win_f2_sortinv) sxUnknown, 1 failed each. (M3) the dual lemma `find(rank(i)) == i` weakened to `rank(i) < len` makes pi2 and pt2 sxUnsat go red (5.1, 1 failed). (M2) the kind-1 lemma `find(j) < len` removed entirely stays green: no twin depends on it (the counting argument through the dual lemma suffices for every refutation); it is kept as the model's range fact and is not pinned. Restored after each.
 
 Remainder: the cpp+4.13.4 sxUnknown above; the string sat twins of the contains pins (sxUnknown on 5.1 with and without the lemma). Not run: a Windows host.
+
+## 2026-12-24 WIN-F5: cpp on Z3 4.13.4 is an unadmitted build row, not a defect
+
+WIN-F2 recorded every `pinFind` as `sxUnknown` on cpp with Z3 4.13.4 (k9d_pinfind 42 failed, w36i_sorted 12, win_f2_sortinv 4, w36k 5, w36l 1, w36n 8) and left it uninvestigated.
+
+Image or product? Neither. The image is right: `localhost/nelli-dev:z3-4.13.4-parity` carries one libz3 (`/usr/lib64/libz3.so.4.13`, with `.so.4` and `.so` symlinks) and the 4.13.4 headers; the distro 5.x files are removed, and a cpp probe prints `z3FullVersion() == 4.13.4.0`. The product is also right: `rowOf` returns `brLinuxCpp` only under Z3 5.1 (`of z3v4_13_4, z3Other: none(BuildRow)`), so `admitHost` declines the first run with `feHostUnadmitted` ("no verified build row covers this build under z3=4.13.4 [field: row]"). The probe's `symexFind(sutHit, tLabel("hit"))` is `sxUnknown`, `rsNotNeeded`, with exactly that one error. `tsymex_0016_k5a_profile` already pins the refusal (`admitHost(host(z3v4_13_4), cpp, gcc).get.field == bfRow`, "Linux cpp is pinned on 5.1 only"). A suite that asserts a verdict fails there by construction; the counts above are that decline.
+
+No code, image or pin change, no walker bump, no census entry. The worklist row WIN-F5 is closed with that evidence. WIN-F2's cpp 4.13.4 checks stay unrun: the combination cannot produce a verdict by design, so there is nothing to record there.
+
+Fork for the owner (not taken): admit cpp on 4.13.4 as a sixth row. It would add a `BuildRow`, a `rows` claim on every cell, a universe-join row and a CI leg (CI-B has none for it; the Windows legs are c only). Nothing links that pair today, so the standing answer is the loud decline.
+
+Trap: the 4.13.4 run recipe is c only. `eosrun413.sh <wt> <label> cpp ...` is meaningful solely as a probe of the refusal.

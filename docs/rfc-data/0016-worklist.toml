@@ -6563,3 +6563,27 @@ evidence = "GREEN c with NELLI_PIN_DIR over the sweep records: universe join (no
 cells = ["stdlib:math.sin", "construct:uncheckedAssign/diff", "construct:for/table/lenChangedAssertOff", "errorkind:feUncheckedDiscBytes", "errorkind:weInternalWalkerFault", "errorkind:ekZ3Error"]
 sha = "ddd84670"
 pins = ["tsymex_0016_prc41_libm_unary", "tsymex_0016_prc41_libm_binary", "tsymex_0016_prc41_libm_exp", "tsymex_0016_prc_libm1", "tsymex_0016_w19e_instassert", "tsymex_0016_int137_backstop", "tsymex_0016_prc_nestvar_c"]
+
+[[row]]
+id = "WIN-E"
+table = "5.8c"
+title = "Windows replay divergences (cluster C3): a re-executed child never confirmed an ambient read of a `let` array or tuple, and an access violation at the job's memory limit under `-d:useMalloc` was cached as the program's own crash"
+class = "precision (k9d: an undecided verdict a fork decides) and soundness (replay3_oom_malloc: a run-dependent ending stored)"
+state = "closed"
+note = "Two of the seven suites reproduce on Linux under `-d:nelliReplayReexec` and are fixed (walker 997, a placeholder). (1) `tsymex_0016_k9d_let_global`: `replayFootprint` lists a user `let` global and the wire wrote the host's value into the child's copy through its address; a `let` array or tuple with a constant initialiser is read-only data (probed natively: SIGSEGV on Linux, an access violation on Windows), so the child died before the target and the replay stayed unconfirmed (`sxUnknown`, `rsNotNeeded`) where a fork gives `sxSat`/`rsAmbient`. `wireGetLet` writes the host's value only where the child's own initialiser made a different one, for a type with no pointer in it. (2) `tsymex_0016_replay3_oom_malloc` (msvc): `signalledFromOutside` was `false` on Windows, so a child ended by 0xC0000005 under `-d:useMalloc` (the failed allocation returns nil, Nim writes through it) was cached; `windowsAllocFailure` makes it run-dependent exactly as `SIGSEGV` is on POSIX. The other five do not reproduce under the define: see WIN-E2."
+source = "msvc-triage C3"
+evidence = "RED (base f2b854d9, scratch `-d:nelliReplayReexec` twin of k9d_let_global, c): `r.status was sxUnknown`, `replay was rsNotNeeded` at lines 118-119 and 125-126, the Windows failure exactly. GREEN c: k9d_let_global_reexec, k9d_let_global, win_e_allocfault, replay3_oom, replay3_oom_malloc, CR2_cachekey, n36_raise_class_audit, d3b_walklog, k9d_census, crh07_rawhold_census, d3_include_census, universe, and every test naming `replayproc` or `nelliReplayReexec` (log `w6win-e3.log`); cpp: see the handoff entry. Mutation: `wireGetLet` back to `wireGet` makes k9d_let_global_reexec RED (1 failed); `windowsAllocFailure` forced false makes win_e_allocfault RED (1 failed). Not run: a Windows host (the `replay3_oom_malloc` Windows arm is pinned through its platform-neutral predicate only)."
+cells = []
+pins = ["tsymex_0016_k9d_let_global_reexec", "tsymex_0016_win_e_allocfault", "tsymex_0016_k9d_let_global", "tsymex_0016_replay3_oom_malloc"]
+
+[[row]]
+id = "WIN-E2"
+table = "5.8c"
+title = "Windows-only verdicts that no Linux run reproduces, re-exec included: prc05l_tableview, k9c_kinds_c (feExtractionFailed), hrv09d_hof (o1r), hrv09h_havocmap, w52_hostfacts (int16/int8 unchecked div)"
+class = "unclassified until a Windows run names the cause"
+state = "open"
+note = "Each passes on Linux c with `-d:nelliReplayReexec` (eos, `w6win-e1.log`), so none is the re-exec protocol itself. msvc only: hrv09d_hof (the walker says `sxRaised(OverflowDefect)` for `o1r`, which the pin refutes; the walk is Z3-only, so the cause is the msvc build profile or the Windows Z3, not replay), k9c_kinds_c (`extractBoth` trusted `sxSat` where Linux declines `feExtractionFailed`), w52_hostfacts (`sDivU16`/`sDivU8` unchecked: the witness does not hit natively, a vcc codegen or promotion difference). Both Windows legs: prc05l_tableview (`feTableIterOrder` verdicts untrusted, the replay does not confirm), hrv09h_havocmap (`sxRaised` expected, C5 solver class). Next step needs a Windows host or the run's `--passC` and Z3 version in the log, not a Linux guess."
+source = "WIN-E"
+evidence = "Linux c, `-d:nelliReplayReexec`, eos: prc05l_tableview, k9c_kinds_c, hrv09d_hof, hrv09h_havocmap, w52_hostfacts all rc=0 failed=0. Windows: msvc-win-a.log (hrv09d o1r, k9c line 212, w52 line 134 `div/int16Min/minusOne/unchecked`), mw-failed.log (prc05l, hrv09h)."
+cells = []
+pins = []

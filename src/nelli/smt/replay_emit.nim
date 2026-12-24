@@ -434,8 +434,13 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
       var getGlobals = newStmtList()
       var putGlobals = newStmtList()
       for g in fp.globals:
-        getGlobals.add quote do:
-          wireGet(`rd`, cast[ptr typeof(`g`)](unsafeAddr `g`)[])
+        if g.symKind == nskLet:
+          # RFC-0016 WIN-E: read-only data is not written (`wireGetLet`).
+          getGlobals.add quote do:
+            wireGetLet(`rd`, cast[ptr typeof(`g`)](unsafeAddr `g`)[])
+        else:
+          getGlobals.add quote do:
+            wireGet(`rd`, cast[ptr typeof(`g`)](unsafeAddr `g`)[])
         # RFC-0016 W3-z R10 follow-up: the decline names the variable whose
         # value cannot cross, as a forked run's unlifted hint does.
         let gName = newLit("`" & g.strVal & "` holds ")

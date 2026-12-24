@@ -627,3 +627,32 @@ proc isWireableType*(t: NimNode): bool =
   ## RFC-0005 S8ct. `t` (a `getTypeInst`) can be marshalled, values permitting.
   var seen: seq[NimNode]
   wireableImpl(t, seen)
+
+proc wireGetLet*[T](r: var WireReader; x: var T) =
+  ## RFC-0016 WIN-E. As `wireGet`, for a module-level `let` the re-executed
+  ## child holds: the host's value is applied to `x` only where it differs
+  ## from the one the child's own initialiser made. A `let` of a by-value type
+  ## with a constant initialiser (an array, a tuple, a plain object) is emitted
+  ## as read-only data, and a write through its address ends the process
+  ## (SIGSEGV, access violation): the child died before the target and the
+  ## replay never confirmed. A fork inherits the value and writes nothing, so
+  ## this is what the re-exec child does to match it. A `let` the
+  ## initialiser made differently from the host (read-only data cannot
+  ## differ: its value is the compiler's) is written as before. Only a type
+  ## with no pointer in it is compared: a `ref` or closure it holds has an
+  ## identity the wire gives the child's other globals (`cells`), which
+  ## keeping the child's own cell would split.
+  when supportsCopyMem(T):
+    var host: T
+    r.wireGet(host)
+    var a, b: WireWriter
+    var same = false
+    try:
+      a.wirePut(host)
+      b.wirePut(x)
+      same = a.data == b.data
+    except WireError:
+      same = false
+    if not same: x = host
+  else:
+    r.wireGet(x)

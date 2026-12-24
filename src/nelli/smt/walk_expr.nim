@@ -1014,6 +1014,8 @@ proc opaqueRaiseForks*(w: var WalkCtx; paths: seq[Path];
                  split.unknown.join(", ") & ", which the exception " &
                  "hierarchy does not know: it may be a subtype the " &
                  "raise is not split into (feOpaqueCallUnmodelled)"))
+        if rp.opaqueSites.len > 0:   # RFC-0016 WIN-F3a: this fork raised
+          rp.opaqueSites[^1].raised = st
         result.add walkExprHooks.routeRaise(rp, st, none(string), w)
     result.add forkPathTainted(p, p.pc, p.env, dRet)
 

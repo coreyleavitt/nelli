@@ -1213,6 +1213,52 @@ proc havocOpaqueHeaps*(w: var WalkCtx; p: Path; stmt: IRStmt): bool =
     p.allocCounters[ck] = p.allocCounters.getOrDefault(ck, 0) + 1
   true
 
+proc openOpaqueSite*(p: Path; stmt: IRStmt; avals: seq[SymVal]): Path =
+  ## RFC-0016 WIN-F3a. `p` as the path that walks past opaque call `stmt`,
+  ## a fork carrying its site: the callee, the lowered arguments, and each
+  ## integer or bool value the call may read (an argument, or a field of a
+  ## ref argument's object) as it stands BEFORE the call. A cell the path has
+  ## not touched is read from its input constant (`heapInputName`), named
+  ## here and built when a refinement needs it. `closeOpaqueSite` adds what
+  ## the call left behind. The site is a hypothesis carrier only: nothing
+  ## here changes what the walk concludes.
+  result = forkPath(p, p.pc, p.env)
+  var site = OpaqueSite(callee: stmt.callee, args: avals)
+  for i, a in avals:
+    case a.kind
+    of svInt, svBV8, svBV16, svBV32, svBV64, svBool:
+      site.cells.add OpaqueSiteCell(arg: i)
+    of svRef:
+      let ty = a.refPointee
+      if not fieldSplitPointee(ty): continue
+      for j, fname in ty.fieldNames:
+        let fty = ty.fields[j]
+        if fty.kind notin {itInt, itBool}: continue
+        let key = fieldHeapKey(ty, fname)
+        var c = OpaqueSiteCell(arg: i, field: fname, key: key, pointee: ty,
+                               fieldTy: fty)
+        if result.heaps.hasKey(key):
+          c.hasPre = true
+          c.pre = result.heaps[key]
+        else:
+          c.preName = heapInputName(result, key)
+        site.cells.add c
+    else: discard
+  result.opaqueSites.add site
+
+proc closeOpaqueSite*(p: Path) =
+  ## RFC-0016 WIN-F3a. The values the call may have left (`openOpaqueSite`'s
+  ## cells AFTER `havocOpaqueWrites`): the path's array, or the constant the
+  ## havoc epoch names.
+  if p.opaqueSites.len == 0: return
+  for c in p.opaqueSites[^1].cells.mitems:
+    if c.key.len == 0: continue
+    if p.heaps.hasKey(c.key):
+      c.hasPost = true
+      c.post = p.heaps[c.key]
+    else:
+      c.postName = heapInputName(p, c.key)
+
 proc havocOpaqueWrites*(w: var WalkCtx; p: Path; stmt: IRStmt) =
   ## RFC-0005 S8as. An inert opaque call returned on `p`: rebind every name
   ## its effect summary lists (`IRStmt.opaqueHavoc`; `havocAllGlobals` is

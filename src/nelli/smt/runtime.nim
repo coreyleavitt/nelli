@@ -45,6 +45,7 @@ import ./abstraction
 import ./symval   ## RFC-0016 review D3c-1: the value core (SymVal, Env, the Symex*Error family)
 import ./walk_state   ## RFC-0016 review D3c-2: the per-run walk state, the sinks and the hooks
 import ./walk_types   ## RFC-0016 INT-34 B2: Path, the frames, WalkCtx, the Raw* results
+import ../engine/opaque_observe   ## RFC-0016 WIN-F3a: OpaqueSample, opaqueLine
 from std/importutils import privateAccess
 privateAccess(RawWitness)     ## its fields stay private to walk_types (see its header)
 privateAccess(SatCandidate)   ## `input`, as for `replay_settle.nim`
@@ -3644,11 +3645,14 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
         w.sinks.regexRaiseMsgs = @[]
         w.sinks.raiseOrder = @[]              ## RFC-0005 S8bb: the order log
         claimStrayPendingTaint()        ## RFC-0005 review R1-04
+        # RFC-0016 WIN-F3a: the argument values are kept, for the site the
+        # call leaves on each survivor (`openOpaqueSite`).
+        var avals: seq[SymVal]
         for arg in stmt.cargs:
-          discard lower(p.env, arg)
+          avals.add lower(p.env, arg)
         let pd = drainPendingLowerEffects(p)
         for sp in drainScalarRaiseForks(pd, w):  ## parseInt/div-mod/overflow/index raise forks
-          out1.add sp
+          out1.add openOpaqueSite(sp, stmt, avals)
       # RFC-0005 S8as: the call ran (on the survivors of its arguments'
       # raise forks), so each name its effect summary lists
       # (`IRStmt.opaqueHavoc`) may hold anything of its type now.
@@ -3658,7 +3662,9 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
       # listing takes clean paths only).
       if not w.tailGate and stmt.opaqueUndefined != {}:
         out1 = noteOpaqueUndefined(w, out1, stmt)
-      for sp in out1: havocOpaqueWrites(w, sp, stmt)
+      for sp in out1:
+        havocOpaqueWrites(w, sp, stmt)
+        closeOpaqueSite(sp)
       return exact(opaqueRaiseForks(w, out1, stmt))
     # Don't resolve a body; allocate fresh retSym; mark path
     # uncertain so any target reached on this path degrades to
@@ -5083,6 +5089,7 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         # RFC-0005 S1: `pathTaint` is PRODUCED here -- the hitting path's
         # taint, which `admitSolvedHit` routes on.
         of sxSat:    w.admitSolvedHit(RawResult(status: sxSat, witness: wit,
+                                                hit: solveOn,   # RFC-0016 WIN-F3a
                                                 soundness: Soundness(pathTaint: hitTaint,
                                                      witnessUndefined: ubOrdinals(p.undefined)),
                                                 undefinedViaOnly: ubOrdinals(p.undefinedViaOnly),   # W3-z R7
@@ -7676,6 +7683,7 @@ proc routeRaise(p: Path, typeId: string, msg: Option[string],
       r.undefinedViaOnly = ubOrdinals(rp.undefinedViaOnly)   # W3-z R7
       r.nilDerefOnPath = rp.nilDeref   # RFC-0005 S8k
       r.errors.add candErrs
+      r.hit = rp   # RFC-0016 WIN-F3a
       w.admitSolvedHit(r)
     of sxUnknown:
       # RFC-0005 S1b (§3.1 solver-undef row): the raised finding's path could
@@ -11591,6 +11599,136 @@ proc drainRunTaint[T](dst: var T; drained: openArray[seq[SymexErrorInfo]];
     t = t + runTaintOf(errs)
   dst.runTaint = t
 
+# ---- RFC-0016 WIN-F3a: refining a refuted candidate under opaque samples -----
+
+proc siteCellValue(ctx: Z3Context; c: OpaqueSiteCell; sv: SymVal;
+                   post: bool): Option[SymVal] =
+  ## The value of cell `c` of a site whose argument is `sv`, before (`post`
+  ## false) or after the call: the argument itself for a scalar argument, else
+  ## the field's array selected at the ref. None when it cannot be read.
+  if c.field.len == 0:
+    return some(sv)
+  if sv.kind != svRef: return none(SymVal)
+  let has = if post: c.hasPost else: c.hasPre
+  var arr = if post: c.post else: c.pre
+  if not has:
+    let name = if post: c.postName else: c.preName
+    if name.len == 0: return none(SymVal)
+    arr = mkHeapArrayVar(ctx, allocRefSort(ctx, c.pointee), c.fieldTy, name)
+  some(heapSelect(ctx, arr, sv.refAst, c.fieldTy))
+
+proc cellEquals(sv: SymVal; v: int64): Option[Z3Bool] =
+  case sv.kind
+  of svBool: some(if v != 0: sv.bo else: not sv.bo)
+  of svInt, svBV8, svBV16, svBV32, svBV64: some(toZ3Int(sv) == mkInt(int(v)))
+  else: none(Z3Bool)
+
+proc opaqueFacts(ctx: Z3Context; sites: seq[OpaqueSite];
+                 samples: seq[OpaqueSample]): seq[Z3Bool] =
+  ## RFC-0016 WIN-F3a (Godefroid, PLDI 2011). Each sample as a hypothesis on
+  ## each site of the same callee: when the site's inputs are the sample's,
+  ## its outputs are the sample's (`(in == m.in) -> (out == m.out)`), and a
+  ## site that returned where the sample raised (or the reverse, or another
+  ## type) cannot have those inputs. A hypothesis, never a fact: nothing here
+  ## is ever read as `sxUnsat`.
+  for site in sites:
+    for m in samples:
+      if m.callee != site.callee: continue
+      var ins: seq[Z3Bool]
+      var resolved = true
+      for oc in m.ins:
+        var found = false
+        for c in site.cells:
+          if c.arg != oc.arg or c.field != oc.field: continue
+          if oc.arg >= site.args.len: break
+          let v = siteCellValue(ctx, c, site.args[oc.arg], false)
+          if v.isSome:
+            let e = cellEquals(v.get, oc.val)
+            if e.isSome:
+              ins.add e.get
+              found = true
+          break
+        if not found: resolved = false
+      if not resolved or ins.len == 0: continue
+      var inCond = ins[0]
+      for k in 1 ..< ins.len: inCond = inCond and ins[k]
+      if site.raised.len > 0 or m.raised.len > 0:
+        if site.raised == m.raised: continue
+        result.add not inCond
+        continue
+      var outs: seq[Z3Bool]
+      for oc in m.outs:
+        for c in site.cells:
+          if c.arg != oc.arg or c.field != oc.field: continue
+          if oc.arg >= site.args.len: break
+          let v = siteCellValue(ctx, c, site.args[oc.arg], true)
+          if v.isSome:
+            let e = cellEquals(v.get, oc.val)
+            if e.isSome: outs.add e.get
+          break
+      if outs.len == 0: continue
+      var outCond = outs[0]
+      for k in 1 ..< outs.len: outCond = outCond and outs[k]
+      result.add implies(inCond, outCond)
+
+proc refineOpaque(w: var WalkCtx; ctx: Z3Context; replay: CandidateReplay;
+                  order: seq[int];
+                  firstSamples: seq[OpaqueSample]): int =
+  ## RFC-0016 WIN-F3a. The candidates in `order` were replayed and none was
+  ## confirmed; `firstSamples` are the opaque calls those replays saw. Each
+  ## refuted candidate whose path walked past an opaque call is re-solved
+  ## under the samples as hypotheses and the new model replayed, until a
+  ## replay confirms (its index into `w.candidates` is the answer), the
+  ## hypotheses contradict the path (the candidate stays unknown: a
+  ## hypothesis proves no `sxUnsat`), a replay brings no new sample
+  ## (fixpoint), or the candidate's solver allowance, the one
+  ## `taintedSolveRLimit` its own solve ran under, is spent across the
+  ## rounds. Every new model is a candidate like any other: only a native
+  ## replay turns it into a verdict.
+  result = -1
+  var samples = firstSamples
+  if samples.len == 0: return
+  let saved = w.settings
+  defer: w.settings = saved
+  let limit = int(taintedSolveRLimit(saved))
+  for idx in order:
+    var cur = idx
+    let base = w.candidates[idx]
+    if base.hit == nil or base.hit.opaqueSites.len == 0: continue
+    var spent = 0
+    while true:
+      if limit != 0 and spent >= limit: break
+      let hit = base.hit
+      let facts = opaqueFacts(ctx, hit.opaqueSites, samples)
+      if facts.len == 0: break
+      let p2 = forkPath(hit, hit.pc & facts, hit.env)
+      if limit != 0: w.settings.budget.queryRLimit = uint(limit - spent)
+      let before = ownContextUnits
+      let (st, wit, errs, _, hitTaint) = solveTargetHit(w, p2)
+      spent += max(ownContextUnits - before, 0)
+      if st != sxSat: break
+      var r = w.candidates[cur]
+      case r.status
+      of sxSat: r.witness = wit
+      of sxRaised: r.raisedWitness = wit
+      else: break
+      r.errors = w.candidates[idx].errors & errs
+      r.soundness.pathTaint = r.soundness.pathTaint + hitTaint
+      w.candidates.add r
+      let ni = w.candidates.len - 1
+      let res = replay(@[ni], @[toCandidate(r)])
+      if res.confirmed >= 0: return ni
+      var fresh = false
+      for m in res.samples:
+        var known = false
+        for k in samples:
+          if opaqueLine(k) == opaqueLine(m): known = true
+        if not known:
+          samples.add m
+          fresh = true
+      if not fresh: break
+      cur = ni
+
 proc runSymexImpl(prog: SymexProgram,
                   target: SymexTarget,
                   settings: SymexSettings;
@@ -13105,8 +13243,11 @@ proc runSymexImpl(prog: SymexProgram,
               order.add i
               cands.add toCandidate(c)
       if order.len > 0:
-        let k = replay(order, cands).confirmed
-        if k >= 0: confirmed = order[k]
+        let first = replay(order, cands)
+        if first.confirmed >= 0: confirmed = order[first.confirmed]
+        else:
+          # RFC-0016 WIN-F3a: the replays' opaque calls refine the refuted.
+          confirmed = refineOpaque(w, ctx, replay, order, first.samples)
     # RFC-0016 W3-z R2 (section 9: replay is no evidence for undefined
     # behaviour). A label candidate a replay confirms is held to the
     # whole-run gate the winner is: its tail is walked under its model pins,

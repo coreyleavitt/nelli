@@ -217,6 +217,7 @@ suite "HRV-09h":
         for j in 0 ..< n: xs[j] = v + j
         v1r(xs); v2r(xs); f1r(xs)
     check "hit" notin symexCaptureEnd()
+    check raisesOverflow(proc() = h4o(high(int), 0))   # WIN-F3a: the raise is native
     for f in [proc() = h1(2, 0), proc() = h2(4, 0), proc() = h3(0, 5),
               proc() = h4(1, 2), proc() = h4s(0, 1), proc() = h5(10, 0),
               proc() = h6(9), proc() = f1(@[2, 1, 3])]:
@@ -240,7 +241,12 @@ suite "HRV-09h":
   test "(1) an opaque call in the body that may raise refutes nothing (HRV-09j)":
     let r = pinFind(h4o, tLabel("hit"))
     checkpoint $r.status & " " & show(r.errors)
-    check r.status == sxUnknown
+    # RFC-0016 WIN-F3a: was `sxUnknown` (the first havoc model was refuted).
+    # `ext3` writes `x * 3`, which overflows natively for a large `x`
+    # (`h4o(high(int), 0)` raises `OverflowDefect` inside the call, checked
+    # in the native test below), so the claim the replay confirms once the
+    # candidate is refined under the sampled calls is the native truth.
+    check r.status == sxRaised
     check named(r.errors, feOpaqueEffectHavoc)
 
   test "(1) a free length is exact (HRV-09i: the havoc lifted per index)":

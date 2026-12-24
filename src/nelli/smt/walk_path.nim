@@ -131,6 +131,7 @@ template forkPathTaintPrimitive*(parent: Path; pcExpr: seq[Z3Bool]; envExpr: Env
        viewMarks: parent.viewMarks,                      ## RFC-0005 S8ca
        inPlaceSteps: parent.inPlaceSteps,                ## RFC-0005 S8ca
        nanReads: parent.nanReads,                        ## RFC-0016 SND-19
+       opaqueSites: parent.opaqueSites,                  ## RFC-0016 WIN-F3a
        raiseMsgTerm: parent.raiseMsgTerm)                ## RFC-0016 HRV-13e
 
 template forkPath*(parent: Path; pcExpr: seq[Z3Bool]; envExpr: Env): Path =
@@ -201,6 +202,10 @@ template forkPathMerged*(callee: Path; pcExpr: seq[Z3Bool]; envExpr: Env;
             break
       if not extends:
         merged.nanReads = caller.nanReads & callee.nanReads
+    # RFC-0016 WIN-F3a: the opaque sites of a closure body's fresh root join
+    # the caller's (a site lost here costs a hypothesis, never soundness).
+    if merged.opaqueSites.len < caller.opaqueSites.len:
+      merged.opaqueSites = caller.opaqueSites & merged.opaqueSites
     # RFC-0005 S8y: a closure body's descent starts from a fresh root, so
     # the caller's loop depths are joined back in (the deeper of the two).
     for (loop, n) in caller.loopIters:

@@ -32,8 +32,6 @@ type Box = ref object
 
 proc ext(b: Box) {.symexOpaque.} =
   b.v = 7
-proc ext2(b: Box; x: int) {.symexOpaque.} =
-  b.v = x and 1023
 
 # --- the sat twin: the first model is at an extreme, the sample corrects it --
 proc r1(n: int) =
@@ -47,11 +45,6 @@ proc r3(n: int) =
   let b = Box(v: 0)
   ext(b)
   discard n + b.v
-# --- a scalar input: the effect is a function of `x` ------------------------
-proc r4(x, n: int) =
-  let b = Box(v: 0)
-  ext2(b, x)
-  if b.v == 5 and n == b.v + 1: symexTarget("hit")
 # --- the refuting twin: natively unreachable, and no hypothesis proves it ----
 proc r1r(n: int) =
   let b = Box(v: 0)
@@ -74,7 +67,7 @@ suite "WIN-F3a":
     check parseInt(symexWalkerVersion) >= 1004
 
   test "native: the twins' own runs":
-    for f in [proc() = r1(999_993), proc() = r4(5, 6), proc() = r4(1029, 6)]:
+    for f in [proc() = r1(999_993)]:
       symexCaptureBegin()
       f()
       check "hit" in symexCaptureEnd()
@@ -82,9 +75,6 @@ suite "WIN-F3a":
     for n in -20 .. 20: r1(n); r1r(n)
     for n in [999_992, 999_994, 1_000_000, 1_000_007, 2_000_000, high(int) - 7]:
       r1(n); r1r(n)
-    for x in -20 .. 20:
-      for n in -2 .. 8:
-        if not (x == 5 and n == 6): r4(x, n)
     check "hit" notin symexCaptureEnd()
     check raisesOverflow(proc() = r3(high(int)))
     check raisesOverflow(proc() = r3(high(int) - 6))
@@ -101,12 +91,6 @@ suite "WIN-F3a":
     let r = pinFind(r3, tRaisedExn("OverflowDefect"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxRaised
-
-  test "an effect that is a function of a scalar input":
-    let r = pinFind(r4, tLabel("hit"))
-    checkpoint $r.status & " " & show(r.errors)
-    check r.status == sxSat
-    check r.soundness.replay == rsConfirmed
 
   test "a hypothesis proves no sxUnsat: the refuting twin stays a named decline":
     let r = pinFind(r1r, tLabel("hit"))

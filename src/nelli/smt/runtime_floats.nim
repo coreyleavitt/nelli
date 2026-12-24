@@ -78,6 +78,63 @@ proc toBv64ForFp(sv: SymVal): Z3BitVec[64] =
     raise newException(ValueError,  # [raise-audited: category-c: float() takes only integer operands (Nim sem), and an integer-typed expression lowers to svBV8/16/32/64 or svInt, all handled above]
       "float(): operand is not an integer — got " & $sv.kind)
 
+proc fpNumeralBits[E, S: static int](ctx: Z3Context;
+                                     a: Z3AnyAst): Option[uint64] =
+  ## RFC-0016 PRC-41b part 2. The IEEE bits of `a`, a ground FP value, or
+  ## none when it does not fold to a numeral. A NaN reads as the quiet NaN
+  ## (the theory has one NaN; every libm maps a NaN operand to a NaN).
+  let fp = wrap[Z3Fp[E, S]](ctx, a.raw)
+  case foldedBoolValue(isNaN(fp))
+  of Z3_L_TRUE:
+    return some(if E + S == 32: uint64(0x7fc0_0000'u32)
+                else: 0x7ff8_0000_0000_0000'u64)
+  of Z3_L_FALSE: discard
+  else: return none(uint64)
+  let b = simplify(toIeeeBv(fp))
+  if not isNumeralAst(ctx, b.raw): return none(uint64)
+  some(parseBiggestUInt(getNumeralString(b)))
+
+type
+  FmodDivisor = object
+    ## RFC-0016 WIN-F3b. A ground `fmod` divisor's significand split as
+    ## `my = odd * 2^tz` (`odd` odd), with `pow[k] = 2^k mod odd` for every
+    ## `k` below the order of 2 modulo `odd` (`pow.len`).
+    tz: int
+    odd: uint64
+    pow: seq[uint64]
+
+proc fmodDivisor(bits: uint64; E, S: int): Option[FmodDivisor] =
+  ## RFC-0016 WIN-F3b. The split of a ground divisor's significand, or none
+  ## when it is a NaN, an infinity or a zero (the circuit's selects decide
+  ## those), or when the order of 2 modulo its odd part is `2^E - 1` or
+  ## more. The residue path selects one of `pow.len` ground residues by a
+  ## `W`-bit comparison each, where the restoring circuit it replaces holds
+  ## `2^E - 1` steps of an `S + 2`-bit subtraction and select each; at an
+  ## order of `2^E - 1` or more the table is no smaller than that circuit,
+  ## and the circuit stands (`1e22 = 5^22 * 2^22`: the order of 2 modulo
+  ## `5^22` is `4 * 5^21`; `0.1`'s odd part has order 108, `7.0`'s 3).
+  ## The bound is the circuit's own size, so finding the order costs at most
+  ## `2^E - 1` steps of `2v mod odd` here.
+  let F = S - 1
+  let e = (bits shr F) and ((1'u64 shl E) - 1)
+  let f = bits and ((1'u64 shl F) - 1)
+  if e == (1'u64 shl E) - 1: return none(FmodDivisor)
+  let my = if e == 0: f else: f or (1'u64 shl F)
+  if my == 0: return none(FmodDivisor)
+  var d = FmodDivisor(odd: my)
+  while (d.odd and 1) == 0:
+    d.odd = d.odd shr 1
+    inc d.tz
+  let steps = (1 shl E) - 1
+  var v = 1'u64 mod d.odd
+  d.pow.add v
+  while true:
+    v = (v * 2) mod d.odd          # `odd < 2^S <= 2^53`: `2v` fits
+    if v == d.pow[0]: break
+    if d.pow.len >= steps - 1: return none(FmodDivisor)
+    d.pow.add v
+  some(d)
+
 proc fmodLoopLemmas[E, S: static int](r: Z3AnyAst; args: seq[Z3AnyAst]): seq[Z3Bool] =
   ## RFC-0016 PRC-41b. The `fmod` family's lemmas (`AbstractionLemmas`):
   ## facts about `r`, standing for `fmodBits`'s loop-path result over `x`
@@ -146,8 +203,34 @@ proc fmodBits*[E, S: static int](x, y: Z3Fp[E, S]): Z3Fp[E, S] =
   let (mx, ex) = unpack(bx)
   let (my, ey) = unpack(by)
   let d = ex - ey
+  # RFC-0016 WIN-F3b. A ground divisor whose odd part has an order of 2
+  # below `2^E - 1` (`fmodDivisor`) takes the exponent gap `d` in two
+  # ranges. With `my = odd * 2^tz`:
+  #  * `d >= tz`: `mx * 2^d = 2^tz * (mx * 2^(d - tz))`, and for every
+  #    integer `A`, `(2^tz * A) mod (2^tz * odd) = 2^tz * (A mod odd)`, so
+  #    `R = 2^tz * (((mx mod odd) * (2^(d - tz) mod odd)) mod odd)`; and
+  #    `2^k mod odd` is `pow[k mod n]`, `n` the order (`2^n = 1 mod odd`),
+  #    a ground residue selected by `k mod n` before the one multiply and
+  #    reduction. This is the same integer `R` the steps compute, so the
+  #    result is unchanged.
+  #  * `d < tz`: the steps run as below, but only the blocks for the bits
+  #    of `d` below `tz` (`d < tz` sets no higher one), so the circuit
+  #    holds `tz - 1` steps or fewer, not `2^E - 1`.
+  # Measured (eos, c, Z3 4.13.4): `x > 1e20 and x mod 7.0 == 1.0` (`7.0 =
+  # 7 * 2^50`, order 3) was `unknown` at the 60 s clock with the 2047
+  # steps; with `E` square-and-multiply steps for `2^k mod odd` in their
+  # place (no table) it was sat in 58.0 s, one 106-bit multiply and
+  # reduction a step.
+  var gd = none(FmodDivisor)
+  block:
+    let yb = fpNumeralBits[E, S](y.ctx, toAnyAst(y))
+    if yb.isSome: gd = fmodDivisor(yb.get, E, S)
+  var blocks = E
+  if gd.isSome:
+    blocks = 0
+    while blocks < E and (1 shl blocks) < gd.get.tz: inc blocks
   var r = bvurem(mx, my)
-  for i in 0 ..< E:
+  for i in 0 ..< blocks:
     var rb = r
     for k in 0 ..< (1 shl i):
       let s = concat(rb, mkBitVec[1](0'u))            # 2r, S+1 bits
@@ -157,6 +240,17 @@ proc fmodBits*[E, S: static int](x, y: Z3Fp[E, S]): Z3Fp[E, S] =
     let dbit = (lshr(d, mkBitVec[W](uint(i))) and mkBitVec[W](1'u)) ==
                mkBitVec[W](1'u)
     r = ite(dbit, rb, r)
+  if gd.isSome:
+    let g = gd.get
+    let n = g.pow.len
+    let k = bvurem(d - mkBitVec[W](int64(g.tz)), mkBitVec[W](uint64(n)))
+    var pk = mkBitVec[2 * S](g.pow[n - 1])
+    for j in countdown(n - 2, 0):
+      pk = ite(k == mkBitVec[W](uint64(j)), mkBitVec[2 * S](g.pow[j]), pk)
+    let mr = zeroExtend(bvurem(mx, mkBitVec[S](g.odd)), S)   # 2S bits
+    let rr = bvurem(mr * pk, mkBitVec[2 * S](g.odd))
+    let fast = extract(rr, S - 1, 0) shl mkBitVec[S](uint64(g.tz))
+    r = ite(bvsge(d, mkBitVec[W](int64(g.tz))), fast, r)
   let rw = zeroExtend(r, W - S)
   let fRb = toIeeeBv(toFpFromUnsigned(rw, Z3Fp[E, S]))
   let eR = zeroExtend(extract(fRb, W - 2, F), W - E)
@@ -185,22 +279,6 @@ proc noLibmLemmas(r: Z3AnyAst; args: seq[Z3AnyAst]): seq[Z3Bool] =
   ## nothing else holds of every implementation: not monotonicity, not a
   ## range, not a sign (none is correctly rounded, and the platforms differ).
   @[]
-
-proc fpNumeralBits[E, S: static int](ctx: Z3Context;
-                                     a: Z3AnyAst): Option[uint64] =
-  ## RFC-0016 PRC-41b part 2. The IEEE bits of `a`, a ground FP value, or
-  ## none when it does not fold to a numeral. A NaN reads as the quiet NaN
-  ## (the theory has one NaN; every libm maps a NaN operand to a NaN).
-  let fp = wrap[Z3Fp[E, S]](ctx, a.raw)
-  case foldedBoolValue(isNaN(fp))
-  of Z3_L_TRUE:
-    return some(if E + S == 32: uint64(0x7fc0_0000'u32)
-                else: 0x7ff8_0000_0000_0000'u64)
-  of Z3_L_FALSE: discard
-  else: return none(uint64)
-  let b = simplify(toIeeeBv(fp))
-  if not isNumeralAst(ctx, b.raw): return none(uint64)
-  some(parseBiggestUInt(getNumeralString(b)))
 
 proc libmNative[E, S: static int](ctx: Z3Context; args: seq[Z3AnyAst];
     f32: proc (v: seq[float32]): float32 {.nimcall.};

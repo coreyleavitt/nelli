@@ -6601,6 +6601,30 @@ cells = []
 pins = ["tsymex_0016_win_f2_sortinv"]
 
 [[row]]
+id = "WIN-F3b"
+table = "5.8c"
+title = "Queries Z3 4.13.4 answers `unknown` where Z3 5.1 decides them: fmod by a ground divisor (modFree), an Int value read back through a variant's byte image (iFreeN), the bare `{x:8}` float format (dfBare)"
+class = "precision (a verdict Z3 5.1 decides and the Windows Z3 4.13.4 declines)"
+state = "open"
+note = "Done (walker 1023, a placeholder; base 1005): `fmodBits` with a ground divisor `my = odd * 2^tz` computes the remainder for an exponent gap `d >= tz` as `2^tz * ((mx mod odd) * (2^(d - tz) mod odd) mod odd)`, the power a ground residue selected by `(d - tz) mod n` (`n` the order of 2 modulo `odd`), and runs the restoring steps only for the bits of `d` below `tz`; an order of `2^E - 1` or more (`1e22`) keeps the restoring circuit, whose size is the bound. modFree (`x > 1e20 and x mod 7.0 == 1.0`) was `unknown` at the 60 s clock on 4.13.4 and is sat in 2.5 s. Open: iFreeN (`tsymex_0016_prc_nestvar_i`, `r.w != s.len` through a ref's image) holds `bv2int(ite(.., int2bv(str.len s), ..))`, `unknown` (canceled at 526.6 s) on 4.13.4 standalone where the read-back form is unsat in 0.04 s; a read-back in `bvTermToZ3Int` is drafted but reached no `int2bv` leaf at decode time (the leaf sits under the image's masks). dfBare (`tsymex_0016_w41h_floatfmt`) is not started. modSign's time outside Z3 is WIN-F6's (`simplifyAbstracted`, bf3ee050 on wip/w6-f6)."
+source = "WIN-E"
+evidence = "RED: modFree `unknown` at 60 s on 4.13.4 at the base (eos, c). GREEN local c Z3 4.13.4: win_f3b_unknown (the fmod differential against native `mod`, float64 and float32, divisors of order 1 to 110 and `1e22`) rc=0; prc41_libm_sym modFree sat in 2.46 s (the suite's modSign fails its 70 s clock, WIN-F6's cost). An earlier circuit (square-and-multiply, no table) on eos: 4.13.4 c modFree sat in 58.0 s, win_f3b_unknown, prc41_libm_binary, prc_libm1 rc=0, prc41_libm rc=137 (no base run to compare); 5.1 c prc41_libm_sym and win_f3b_unknown rc=0. Mutation: `gd = none` turns modFree sxUnknown (67.3 s, 4.13.4 c)."
+cells = []
+pins = ["tsymex_0016_win_f3b_unknown"]
+
+[[row]]
+id = "WIN-F3c"
+table = "5.8c"
+title = "The string sat twins of WIN-F2's permutation pins (`pt1s`, `pt2s`: `sorted(s)` over strings, a model exists) are `sxUnknown` on Z3 5.1 as well as 4.13.4"
+class = "precision (a sat witness declined on both Z3 versions)"
+state = "open"
+note = "Not the Windows Z3 and not WIN-F2's dropped rank-of-find lemma: `sxUnknown` on 5.1 with and without it (WIN-F2's measurement). The int twins (`pi1s`, `pi2s`) are sat, so the cost is the string order over `sorted`'s permutation. The pin holds the current behaviour (never `sxUnsat`; `sxUnknown`) until a slice decides them."
+source = "WIN-E"
+evidence = "WIN-F2 (`tsymex_0016_win_f2_sortinv`, the comment on the absent string sat twins). The pin file is registered; its first run is pending (see the handoff)."
+cells = []
+pins = ["tsymex_0016_win_f3c_strtwins"]
+
+[[row]]
 id = "WIN-F5"
 table = "5.8c"
 title = "cpp on Z3 4.13.4 gives sxUnknown for every verdict (k9d_pinfind 42 failed, w36i_sorted 12): neither an image defect nor a product bug, the combination is an unadmitted build row"

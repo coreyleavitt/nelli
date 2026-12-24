@@ -2285,6 +2285,7 @@ task test, "Run the test suite":
             "tsymex_0016_k9d_let_global_reexec",
             "tsymex_0016_win_e_allocfault",
             "tsymex_0016_win_f2_sortinv",
+            "tsymex_0016_win_f3a_opaquesample",
             "tsymex_0016_hrv81b_rest",
             "tsymex_0016_hrv81c",
             "tsymex_0016_hrv81d_floatset",

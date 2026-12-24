@@ -2217,7 +2217,7 @@ proc guardLiteral*(cond: Z3Bool): GuardLiteral =
   ## RFC-0005 S8bv: read off the term, not its printed form: printing a guard
   ## over a builtin set's unrolled counter (an `ite` chain sharing each step
   ## twice) did not finish in 400 s.
-  let s = simplify(cond)
+  let s = simplifyAbstracted(cond)
   case Z3_get_bool_value(s.ctx.raw, s.raw)
   of Z3_L_TRUE: glTrue
   of Z3_L_FALSE: glFalse

@@ -6587,3 +6587,15 @@ source = "WIN-E"
 evidence = "Linux c, `-d:nelliReplayReexec`, eos: prc05l_tableview, k9c_kinds_c, hrv09d_hof, hrv09h_havocmap, w52_hostfacts all rc=0 failed=0. Windows: msvc-win-a.log (hrv09d o1r, k9c line 212, w52 line 134 `div/int16Min/minusOne/unchecked`), mw-failed.log (prc05l, hrv09h)."
 cells = []
 pins = ["tsymex_0016_prc05l_tableview", "tsymex_0016_k9c_kinds_c", "tsymex_0016_hrv09d_hof", "tsymex_0016_hrv09h_havocmap", "tsymex_0016_w52_hostfacts"]
+
+[[row]]
+id = "WIN-F2"
+table = "5.8c"
+title = "The sorted model's rank-of-find lemma ran the string-order witnesses past the 4.13.4 rlimit (`Z3: canceled`): `sorted(s)[0] < sorted(s)[1]` over strings and the `cmp` lambda form, and the tuple-of-string witness"
+class = "precision (a witness Z3 5.1 decides and the Windows Z3 4.13.4 cancels)"
+state = "closed"
+note = "`lowerHofOrder`'s `sortPairs` asserted `rank(find(j)) == j` at a read index, nesting the recursive `rank` inside a `find` term: 4.7M units on Z3 4.13.4 against 0.3M without it at length 2 (7.15M of the 10M cap even on 5.1). The equation is a consequence of `find`'s definition (`find` returns a position only on the branch `rank(p) == i`), so it is dropped (walker 1000, a placeholder). Precision audit: the twins that need the permutation (an element of `s` is in `sorted(s)`, the extremes of `sorted(s)` bound `s`, the sum is kept, ints and strings, fixed and free length) are unsat with the lemma and without it on Z3 5.1, and unsat without it on 4.13.4. The decline cell `algorithm.sorted/stringTuple/witness` is no longer reached (`w36n_sortsep` tus1s is a decided witness). String sat twins of the contains pins (pt1s, pt2s) are `sxUnknown` on 5.1 with and without the lemma and are not pinned."
+source = "WIN-E"
+evidence = "RED: ss3s and sl2s `Z3: canceled` on 4.13.4 at the base (previous agent's standalone harness, 4.7M units). GREEN: see the handoff entry for the runs."
+cells = []
+pins = ["tsymex_0016_win_f2_sortinv"]

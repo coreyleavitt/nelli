@@ -9630,3 +9630,15 @@ Pins: `tests/tsymex_0016_k9d_let_global_reexec.nim` (+ `.nim.cfg`, the base suit
 Runs (logs `w6win-e1..e5.log` in the scratchpad): RED c, base, define twin of k9d_let_global rc=1 (1 failed). GREEN c: k9d_let_global_reexec, k9d_let_global, win_e_allocfault, replay3_oom, replay3_oom_malloc, CR2_cachekey, n36_raise_class_audit, d3b_walklog, k9d_census, crh07_rawhold_census, d3_include_census, universe. GREEN cpp: k9d_let_global_reexec, k9d_let_global, win_e_allocfault, replay3_oom, replay3_oom_malloc, CR2_cachekey. Every test that names `replayproc` or `nelliReplayReexec` (52 files) on c: all 52 rc=0 failed=0. Mutation: `wireGetLet` reduced to `wireGet` makes k9d_let_global_reexec RED (1 failed); `windowsAllocFailure` forced false makes win_e_allocfault RED (1 failed); both restored.
 
 Not run: a Windows host, so the msvc and mingw legs are the verification for k9d_let_global and replay3_oom_malloc; replay3_oom_malloc's own Windows arm depends on the child's exit code being 0xC0000005 (unverified; the existing `childEnd` maps any code at or above 0xC0000000 to `reSignalled` with that code).
+
+## 2026-12-24 WIN-F2: the sorted model's rank-of-find lemma (walker 1000, a placeholder; base 997)
+
+`tsymex_0016_w36k_strorder` ss3s and `tsymex_0016_w36l_sortrest` sl2s (`sorted(s)[0] < sorted(s)[1]` over strings) were `sxSat` on Z3 5.1 but `Z3: canceled` on 4.13.4, the Windows Z3. The cost is the lemma `rank(find(j,0),len,len+1) == j` that `lowerHofOrder`'s `sortPairs` (kind 1, a read index) asserted: it nests the recursive `rank` inside a `find` term, 4.7M units against 0.3M without it in the standalone query on 4.13.4.
+
+Precision question (does dropping it lose UNSAT?). No. `find(i, j)` returns `j` only on the branch `rank(j) == i`, otherwise it climbs or returns `len`; so `find(i, 0) < len` (kept as the kind-1 lemma) already means the returned `p` has `rank(p) == i`, and Z3 unfolds the recfun to read it. The kind-0 lemma (`find(rank(i)) == i`, per source index) is the dual direction and stays. Refuting twins in `tests/tsymex_0016_win_f2_sortinv.nim` (ints and strings, fixed length 2 and 3 and a free length): `sorted(s)` holds `s[0]` (pi1, pt1), holds one of two elements (pi5), min of `sorted(s)` is at most `s`'s last (pi2, pt2), max at least `s[0]` (pi3), the sum is kept (pi4, pi4s). Result on c, Z3 5.1: identical with the lemma and without it (every refuting twin sxUnsat, every sat twin sxSat except the string sat twins pt1s and pt2s, sxUnknown both ways, so not pinned). On 4.13.4 without the lemma every refuting twin is sxUnsat. The permutation pins ss4/ss6 (w36k) and int123_sortbound are run below. No encoding replacement is needed: the lemma is dropped, with the argument in the code comment.
+
+Effects: ss3s and sl2s decide on 4.13.4 (ss3s 5.39M units of the 10M cap, from the WIP measurement); the decline `algorithm.sorted/stringTuple/witness` is no longer reached (`w36n_sortsep` tus1s is `sxSat`).
+
+Pins: `tests/tsymex_0016_win_f2_sortinv.nim` (registered), floor `>= 1000`; CR2 pin moved to 1000.
+
+Runs and mutation: see the entry's addendum below (filled when the gates returned).

@@ -11171,11 +11171,17 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
         ixs.add rj
       else:
         let fj = findAt(j, mkInt(0))
-        # WIN-F2: no `rank(find(j)) == j` here. It is `find`'s own
-        # definition once `fj < len` holds, and stated as a lemma it nests
-        # `rank` at a `find` term: measured (Z3 4.13.4, a seq of strings,
-        # `sorted(s)[0] < sorted(s)[1]`) 4.7M units against 0.3M without it
-        # at length 2, and it ran the witness past `seqQueryRLimit`
+        # WIN-F2: no `rank(find(j)) == j` here. It is a consequence of
+        # `find`'s definition, not a fact of its own: `find(i, j)` returns `j`
+        # only on the branch `rank(j) == i` and otherwise `len` (or climbs),
+        # so `find(i, 0) < len` already means the returned position `p` has
+        # `rank(p) == i`, and Z3 unfolds the recfun to read it. The lemma
+        # added no refutation (pins in `tsymex_0016_win_f2_sortinv`: an
+        # element of `s` is in `sorted(s)`, the extremes bound `s`, the sum
+        # is kept, each unsat with it and without it on Z3 5.1, and without it on 4.13.4) and
+        # it nests `rank` at a `find` term: measured (Z3 4.13.4, a seq of
+        # strings, `sorted(s)[0] < sorted(s)[1]`) 4.7M units against 0.3M
+        # without it at length 2, which ran the witness past `seqQueryRLimit`
         result.add (sortGuard and inRange).implies(fj >= mkInt(0) and
           fj < lenZ)
 

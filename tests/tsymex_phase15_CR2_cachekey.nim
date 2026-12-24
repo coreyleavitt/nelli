@@ -2102,7 +2102,9 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 994
     # RFC-0016 WIN-E (994->997): a re-executed replay child leaves a module-level `let` its own initialiser already made alone (a constant array or tuple is read-only data), so the ambient read confirms there as in a fork. Verdicts change (sxUnknown -> sxSat rsAmbient, re-exec builds).
     check parseInt(symexWalkerVersion) >= 997
-    check symexWalkerVersion == "997"
+    # RFC-0016 WIN-F2 (997->1000): the sorted model drops `rank(find(j)) == j` (a consequence of `find`'s definition), so the string-order witnesses decide on Z3 4.13.4. Verdicts change (sxUnknown -> sxSat there).
+    check parseInt(symexWalkerVersion) >= 1000
+    check symexWalkerVersion == "1000"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

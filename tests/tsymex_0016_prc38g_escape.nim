@@ -83,8 +83,8 @@ type CodeErr = object of CatchableError
 
 proc codeHelper(x: ref CatchableError): bool = x of CodeErr
 
-# Remainder (PRC-38h): the cell holds the tags and `msg` only, so a user
-# field or an address of `e` is not modelled; both stay declined by name.
+# PRC-38h: the raised object is the cell, so a user field and a cast of `e`
+# are decided (twins in tsymex_0016_prc38h_object); `addr e` is PRC-38j.
 proc userField(x: int) =
   try:
     raise (ref CodeErr)(msg: "m", code: 7)
@@ -109,7 +109,7 @@ proc addrOfE(x: int) =
 
 suite "PRC-38g an escaping as-e arm that raises e or reads e.msg":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 1012
+    check parseInt(symexWalkerVersion) >= 1017
 
   test "native":
     check "t" in nativeRun(reraiseType(1)).hits
@@ -134,17 +134,12 @@ suite "PRC-38g an escaping as-e arm that raises e or reads e.msg":
     check "t" in nativeRun(userFieldTyped(1)).hits
     check "t" in nativeRun(addrOfE(1)).hits
 
-  test "remainder PRC-38h: a user field and an address of e stay declined":
-    let a = pinFind(userFieldTyped, tLabel("t"))
-    check a.status == sxUnknown
-    check a.errors.hasKind(heUnresolvedRef)
+  test "PRC-38h: a user field and a cast of e are the native verdict; addr e declines":
+    # Declined before PRC-38h (the cell held the tags and `msg` only).
+    check pinFind(userFieldTyped, tLabel("t")).status == sxSat
+    check pinFind(userField, tLabel("t")).status == sxSat
+    # The address of `e` is PRC-38j: the walk keeps no address cell of a `ref`
+    # variable, so `addr e` declines by name whatever `e` holds.
     let b = pinFind(addrOfE, tLabel("t"))
     check b.status == sxUnknown
     check b.errors.hasKind(feUnsupportedOp)
-    # A cast of the binding to its dynamic type declines by name. It was a
-    # debug-build `weInternalWalkerFault` (the unbound local's taint had no
-    # drain), pre-existing at 0a3ca109; never a verdict to pin.
-    let c = pinFind(userField, tLabel("t"))
-    check c.status == sxUnknown
-    check c.errors.hasKind(heUnresolvedRef)
-    check not c.errors.hasKind(weInternalWalkerFault)

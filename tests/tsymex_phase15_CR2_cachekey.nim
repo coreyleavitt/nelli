@@ -2113,7 +2113,8 @@ suite "Phase 15 CR-2 — version bumps":
     # RFC-0016 PRC-38g (1006->1011): an escaping `as e` arm's raise of `e` and read of `e.msg` go through the cell.
     # RFC-0016 PRC-38h (1011->1012): a cast of a record-held `as e` declines by name.
     check parseInt(symexWalkerVersion) >= 1011
-    check symexWalkerVersion == "1012"
+    # RFC-0016 PRC-38h (1012->1017): a raise carries its object; `as e` binds it.
+    check symexWalkerVersion == "1017"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

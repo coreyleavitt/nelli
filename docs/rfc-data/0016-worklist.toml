@@ -6447,13 +6447,36 @@ pins = ["tsymex_0016_prc38g_escape", "tsymex_phase15_CR2_cachekey"]
 [[row]]
 id = "PRC-38h"
 table = "5.2m"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w6-prc38b` (walker 1017, a placeholder). The handler's `as e` is the object the raise carried. A raise of an exception type with fields of its own (`exnHasUserFields`) builds the object once at the raise site (the constructor parsed as a value: `isNew` at the dynamic type, its tags, every constructed field, zero for the rest) and carries it: `isRaise.raiseCell` is lowered on the path and held in `Path.raiseCell` (per path: copied by `forkPath`, held across a `finally`'s re-route, a re-raise `raise`/`raise e` carries the record's, consumed at the handler into `ExnRecord.cell`). The new `iekGetCurrentExnCell` reads it (nil when the raise carried none), and an escaping arm's prologue binds `e` to it, else builds the PRC-38f cell, which now declines (`heUnresolvedRef`) for a type with fields of its own: a record backs the tags and `msg` only, and a free read of a field was a false `sxSat`. `escUsesOk` accepts a field of `e` and a conversion of `e` as heap operations. Pins `tsymex_0016_prc38h_object`: `e.code` sat and refuting twins (code 7 and 0 against 8), through a callee, a cast and `let c = (ref CodeErr)(e)`, a re-raise, a `finally` between raise and handler, a per-path fork, a nested try; `tsymex_0016_prc38g_escape` `userField` and `userFieldTyped` now `sxSat`. Two residuals stay declined by name: the abstract raise's residual (PRC-38i) and `addr e` (PRC-38j)."
 home = "CR-A"
 source = "PRC-38g"
-moves = "three declines remain in an escaping `as e` arm: (1) an abstract raise's residual (a bound record) declines by name (`heUnresolvedRef`, `opqEscaped` in `tsymex_0016_prc38d_alias`); (2) a user field of `e` (`e.code` over `except CodeErr as e`) declines `heUnresolvedRef` and `addr e` declines `feUnsupportedOp`, because the cell holds the run-type tags and `msg` only and the raise carries only the type and message (pinned by `userFieldTyped` and `addrOfE` in `tsymex_0016_prc38g_escape`); (3) a cast of the binding to its dynamic type, `((ref CodeErr)(e)).code` (`userField`), declines `heUnresolvedRef` by name as of walker 1012 (it was a debug-build `claimStrayPendingTaint` fault `weInternalWalkerFault`, pre-existing at 0a3ca109: the conversion lowered the record-held binding as an unbound local). Accepting the cast as a cell use without the user fields is NOT sound: probed, the unbacked `code` read is free and gave a false `sxSat` for `code == 8`. Mechanism for (2) and (3) not built: the raise must carry the raised object's cell (a per-path carry like `Path.raiseMsgTerm`, read by a prologue term for the arm) so the handler's `e` is the raised cell itself"
+evidence = "see the handoff entry 2026-12-24 PRC-38h (built)"
+moves = "an escaping `as e` arm over a raise of a type with fields of its own reads `e.code` and casts `e` to its dynamic type over the raised object, decided exactly"
 cells = []
-pins = ["tsymex_0016_prc38d_alias", "tsymex_0016_prc38g_escape"]
+pins = ["tsymex_0016_prc38g_escape", "tsymex_0016_prc38h_object", "tsymex_phase15_CR2_cachekey"]
+
+[[row]]
+id = "PRC-38i"
+table = "5.2m"
+state = "open"
+note = "measured genuine limit, no sound model: an escaping `as e` arm over an abstract raise's residual (a bound record: an opaque call's declared or scanned type, `raiseSplit`'s fork) has no raised object to carry. Fresh havoc fields for it would be free reads, so a verdict over them is only sound if every path through them is also marked incomplete, which is a decline in effect. It stays declined by name (`heUnresolvedRef`), pinned by `opqEscaped` in `tsymex_0016_prc38d_alias`."
+home = "CR-A"
+source = "PRC-38h"
+moves = "an escaping `as e` binding over an abstract raise's residual declines by name (`heUnresolvedRef`)"
+cells = []
+pins = ["tsymex_0016_prc38d_alias"]
+
+[[row]]
+id = "PRC-38j"
+table = "5.2m"
+state = "open"
+note = "measured genuine limit of the engine, not of the raised object: `addr e` of an `except ... as e` binding declines `feUnsupportedOp` (`walkAddrCell`, RFC-0005 S8ax: the walk keeps no address cell of a `ref` variable, a type with no heap cell it keeps equal by handle). A plain `var q = r` of a `ref CodeErr` declines identically (`addrPlain` in `tsymex_0016_prc38h_object`), so no cell the raise carries can lift it. A pointer-to-ref cell is a new heap model, not this row. Pinned by `addrOfE` in `tsymex_0016_prc38g_escape` and `addrSeven`, `addrSevenIs8`, `addrPlain` in `tsymex_0016_prc38h_object`."
+home = "CR-A"
+source = "PRC-38h"
+moves = "`addr e` of an `except ... as e` binding (and of any `ref` local) declines by name (`feUnsupportedOp`)"
+cells = []
+pins = ["tsymex_0016_prc38g_escape", "tsymex_0016_prc38h_object"]
 
 [[row]]
 id = "INT-120"

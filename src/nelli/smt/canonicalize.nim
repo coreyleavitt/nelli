@@ -2795,7 +2795,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 PRC-38f (1002->1006; base = the walker at your branch point): an `except ... as e` binding the arm uses in a way the record model cannot answer (a `var` copy reassigned, `e` passed to a user routine) is materialized as a heap object: the arm opens with an `isNew` of the handler's static pointee, the run-type tag levels from the slot's record type (`iekInFlightExnOf` with `exnOfExact`, one test per allocation the parse saw, each with its recorded chain) and the record's message; a bound record or a type no allocation names declines by name. A raised `newException(T, ..)` constructor now records its allocation (`recordExnAlloc`), and an `of` over an exception reference joins `inFlightOfTargets`. Verdicts change (sxUnknown -> sxSat/sxUnsat).
 ## - RFC-0016 PRC-38g (1006->1011; base = the walker at your branch point): an escaping `as e` arm (PRC-38f) that also raises `e` or a copy, or reads `e.msg`, keeps `e` a heap object for those uses: the raise reads the cell's run-type tags and its message (`exnHeapRaise`), `e.msg` is a field read of the cell. Verdicts change (`sxUnknown` -> `sxSat`/`sxUnsat`); key bytes change for such an arm.
 ## - RFC-0016 PRC-38h (1011->1012; base = the walker at your branch point): a conversion of an `except ... as e` binding (held as a record) to another exception ref type no longer lowers the unbound local, whose undrained taint was a debug-build `claimStrayPendingTaint` fault (`weInternalWalkerFault`, present at 0a3ca109); it declines by name (`heUnresolvedRef`). Verdicts change (`weInternalWalkerFault` -> `heUnresolvedRef` decline).
-const symexWalkerVersion* = "1012"
+## - RFC-0016 PRC-38h (1012->1017; base = the walker at your branch point): a raise of an exception type with fields of its own carries the object it built (`isRaise.raiseCell`, `Path.raiseCell`: per path, forked with it, held across a `finally`, taken at the handler into `ExnRecord.cell`), and an escaping `as e` arm binds `e` to it (`iekGetCurrentExnCell`, nil when the raise carried none, then the PRC-38f prologue, which declines for a type with fields of its own). A user field of `e`, a conversion of `e` to its dynamic type and the address of `e` are ordinary heap operations on the raised object, so `e.code` is its value, not a free read. Verdicts change (`sxUnknown` -> `sxSat`/`sxUnsat`); key bytes change for such a raise and for such an arm.
+const symexWalkerVersion* = "1017"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8890,6 +8891,7 @@ proc canonicalize(e: IRExpr, env: LocalEnv): string =
     "Ex<St:" & $e.kind & ":" & e.strOp & ":[" & parts.join(",") & "]>"
   of iekGetCurrentExn:    "Ex<GCE>"      ## Phase 15 E8
   of iekGetCurrentExnMsg: "Ex<GCEM>"     ## Phase 15 E8
+  of iekGetCurrentExnCell: "Ex<GCEC>"    ## RFC-0016 PRC-38h
   of iekInFlightExnOf:                   ## RFC-0016 PRC-38b, PRC-38c
     "Ex<GCEO:" & e.exnOfTy &
       (if e.exnOfSlot.len > 0: ";as=" & lookupLocal(env, e.exnOfSlot)
@@ -9175,6 +9177,8 @@ proc canonicalize(s: IRStmt, env: LocalEnv): string =
     # RFC-0016 HRV-21b: a raise of a handler's binding names its slot.
     "St<Rs:" & s.raiseTypeId.escape & ";rr=" & $s.raiseIsReraise & ";msg=" &
       canonicalize(s.raiseMsg, env) &
+      (if s.raiseCell != nil: ";cell=" & canonicalize(s.raiseCell, env)
+       else: "") &                              # RFC-0016 PRC-38h
       (if s.raiseSlot.len > 0: ";as=" & lookupLocal(env, s.raiseSlot)
        else: "") &
       (if s.raiseCrash: ";crash" else: "") & ">"   # RFC-0016 HRV-07g

@@ -683,6 +683,8 @@ proc emitExpr*(e: IRExpr): NimNode =
             prefix(argsLit, "@"), emitIRType(e.strRetTy))
   of iekGetCurrentExn:    newCall(bindSym"mkGetCurrentExn")      ## Phase 15 E8
   of iekGetCurrentExnMsg: newCall(bindSym"mkGetCurrentExnMsg")   ## Phase 15 E8
+  of iekGetCurrentExnCell:
+    newCall(bindSym"mkGetCurrentExnCell", emitIRType(e.exnCellTy))   ## PRC-38h
   of iekInFlightExnOf:
     newCall(bindSym"mkInFlightExnOf", newLit(e.exnOfTy), newLit(e.exnOfSlot),
             newLit(e.exnOfExact))
@@ -1269,7 +1271,11 @@ proc emitStmt*(s: IRStmt): NimNode =
     else:
       let msgNode = if s.raiseMsg == nil: newNilLit()
                     else: emitExpr(s.raiseMsg)
-      newCall(bindSym"mkRaise", newLit(s.raiseTypeId), msgNode)
+      if s.raiseCell != nil:
+        newCall(bindSym"mkRaise", newLit(s.raiseTypeId), msgNode,
+                emitExpr(s.raiseCell))   # RFC-0016 PRC-38h
+      else:
+        newCall(bindSym"mkRaise", newLit(s.raiseTypeId), msgNode)
   of isTry:
     # Reconstruct the `seq[ExceptHandler]` literal, then the finally (nil-safe).
     var handlersLit = newTree(nnkBracket)
@@ -1904,7 +1910,7 @@ type
                                    ## gives a different symbol of the same
                                    ## spelling -- an overload -- its own key).
     synthCounter*: int
-    exnAllocs*: seq[tuple[id: string; chain: seq[string]]]
+    exnAllocs*: seq[tuple[id: string; chain: seq[string]; userFields: bool]]
                                    ## RFC-0016 HRV-21f. The exception types a
                                    ## constructor allocates, in parse order,
                                    ## with the run-type chain their cells
@@ -3167,6 +3173,16 @@ proc escUsesOk(n, sym: NimNode; cands: seq[NimNode]): bool =
                      nnkHiddenDeref, nnkDerefExpr} and u.len > 0:
       u = u[u.len - 1]
     if u == sym: return true
+  # PRC-38h: the cell is the raised object, so a field of it (read or
+  # written) and a conversion of it to another exception reference are
+  # ordinary heap operations. (Its address is not: PRC-38j.)
+  if n.kind == nnkDotExpr and n.len == 2:
+    var u = n[0]
+    while u.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkPar,
+                     nnkHiddenDeref, nnkDerefExpr} and u.len > 0:
+      u = u[u.len - 1]
+    if u == sym: return true
+  if n.kind == nnkConv and n.len == 2 and unwrap(n[1]) == sym: return true
   if n.kind == nnkIdentDefs and n.len >= 3 and n[0].kind == nnkSym:
     if n[0] == sym: return escUsesOk(n[2], sym, cands)
     if n[0] in cands and unwrap(n[2]) == sym: return true
@@ -3993,6 +4009,19 @@ proc exnHeaderWriteDecline(n: NimNode; ctx: ParseCtx): IRStmt =
 
 # ---- RFC-0016 HRV-21f: `raise e` reads the run-type tags the cell holds -------
 
+proc exnHasUserFields(objTy: IRType): bool =
+  ## RFC-0016 PRC-38h. The exception object type declares a field of its own
+  ## (anything beyond the base `Exception`'s: `msg`, `parent`, `name`,
+  ## `trace`, `up`). Unknown names count as user fields, the safe side:
+  ## such a type's raise carries its object, and a cell the walk builds from
+  ## the record alone cannot back them.
+  if objTy == nil or objTy.kind != itTuple: return false
+  for fnm in objTy.fieldNames:
+    if fnm notin ["msg", "parent", "name", "trace", "up"] and
+       not fnm.startsWith("@"):
+      return true
+  false
+
 proc recordExnAlloc(n: NimNode; objTy: IRType; ctx: ParseCtx) =
   ## A constructor of a `ref` to an exception object (`newException`'s
   ## `(ref T)(msg: ..)`): the type and the chain its cell's tags name, kept
@@ -4007,7 +4036,8 @@ proc recordExnAlloc(n: NimNode; objTy: IRType; ctx: ParseCtx) =
   if id.isNone: return
   for c in ctx.exnAllocs:
     if c.id == id.get: return
-  ctx.exnAllocs.add (id: id.get, chain: objTy.inheritChain)
+  ctx.exnAllocs.add (id: id.get, chain: objTy.inheritChain,
+                     userFields: exnHasUserFields(objTy))
 
 proc wholeObjectPointee(pointeeTy: IRType): bool =
   ## RFC-0005 S8ar. A `ref`/`ptr` pointee that is an object or named tuple
@@ -4396,8 +4426,8 @@ proc rhsHasInlineDefectFork(e: IRExpr): bool =
   of iekLambda:
     discard  # lambdaBody is IRStmt; don't recurse into lambdas
   of iekIntLit, iekFloatLit, iekBoolLit, iekVar, iekStrLit,
-     iekGetCurrentExn, iekGetCurrentExnMsg, iekInFlightExnOf, iekNil,
-     iekZeroValue:
+     iekGetCurrentExn, iekGetCurrentExnMsg, iekGetCurrentExnCell,
+     iekInFlightExnOf, iekNil, iekZeroValue:
     discard  # no sub-exprs
 
 # ---- RFC-0005 S8ax: an operand and a later operand's call -------------------
@@ -4478,8 +4508,8 @@ proc irKids*(e: IRExpr): seq[IRExpr] =
   of iekBitSet: e.bsArgs     # RFC-0005 S8bq (batch 6)
   of iekPtrCast: @[e.pcArg]  # RFC-0016 INT-83
   of iekLambda, iekIntLit, iekFloatLit, iekBoolLit, iekVar, iekStrLit,
-     iekGetCurrentExn, iekGetCurrentExnMsg, iekInFlightExnOf, iekNil,
-     iekZeroValue:
+     iekGetCurrentExn, iekGetCurrentExnMsg, iekGetCurrentExnCell,
+     iekInFlightExnOf, iekNil, iekZeroValue:
     @[]
 
 proc irHasCall*(e: IRExpr): bool =
@@ -5093,8 +5123,8 @@ proc exnHeapRaise(v: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt 
   let tyNode = try: v.getTypeInst except CatchableError: return nil
   let sid = typeIdOf(tyNode, ctx)
   if sid.isNone: return nil
-  var cands: seq[tuple[id: string; chain: seq[string]]]
-  cands.add (id: sid.get, chain: sc)
+  var cands: seq[tuple[id: string; chain: seq[string]; userFields: bool]]
+  cands.add (id: sid.get, chain: sc, userFields: exnHasUserFields(op))
   for c in ctx.exnAllocs:
     if c.chain.len >= sc.len and c.chain[0 ..< sc.len] == sc:
       var dup = false
@@ -5128,7 +5158,9 @@ proc exnHeapRaise(v: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt 
     for j in countdown(c.chain.len - 1, sc.len):
       ok = mkBinop(bAnd, mkBinop(bEq, mkVar(tags[j - sc.len]),
                                  mkIntLit(inheritTagCode(c.chain[j]))), ok)
-    arms.add mkBranch(ok, mkRaise(c.id, msgIR))
+    # PRC-38h: an escaping binding re-raises its own cell, fields and all.
+    arms.add mkBranch(ok, mkRaise(c.id, msgIR,
+                                  if escaped: mkVar(cell) else: nil))
   # The declines are markers, not raises of the unknown type: the walker
   # checks the feasibility of an arm that only declines (`armDeclines`), so a
   # cell some candidate names (always, when the list is complete) never
@@ -32586,8 +32618,8 @@ proc exnBindPrologue(bound: NimNode; slot: string; ctx: ParseCtx):
   let tyNode = try: bound.getTypeInst except CatchableError: return @[]
   let sid = typeIdOf(tyNode, ctx)
   if sid.isNone: return @[]
-  var cands: seq[tuple[id: string; chain: seq[string]]]
-  cands.add (id: sid.get, chain: sc)
+  var cands: seq[tuple[id: string; chain: seq[string]; userFields: bool]]
+  cands.add (id: sid.get, chain: sc, userFields: exnHasUserFields(op))
   for c in ctx.exnAllocs:
     if c.chain.len >= sc.len and c.chain[0 ..< sc.len] == sc:
       var dup = false
@@ -32595,14 +32627,29 @@ proc exnBindPrologue(bound: NimNode; slot: string; ctx: ParseCtx):
         if d.id == c.id: dup = true
       if not dup: cands.add c
   let name = bound.strVal
-  result.add mkNewT(name, o)
+  # RFC-0016 PRC-38h. The binding IS the object the raise carried when it
+  # carried one (the raise of a type with fields of its own): every field,
+  # user ones included, is then the raised object's. Else the cell is built
+  # from the record below, which backs the tags and `msg` and no other field.
+  result.add mkLet(name, o, mkGetCurrentExnCell(o))
+  var fallback: seq[IRStmt]
+  fallback.add mkNewT(name, o)
   # The message, as a callee reads it (`x.msg`): the record's, from a local.
   let mv = freshSynth(ctx, "exnBindMsg")
-  result.add mkLet(mv, op.fields[mix], mkGetCurrentExnMsg())
-  result.add mkFieldDerefWrite(mkVar(name), mkVar(mv), op.fields[mix], op,
-                               "msg")
+  fallback.add mkLet(mv, op.fields[mix], mkGetCurrentExnMsg())
+  fallback.add mkFieldDerefWrite(mkVar(name), mkVar(mv), op.fields[mix], op,
+                                 "msg")
   var arms: seq[IRBranch]
   for c in cands:
+    if c.userFields:
+      # A field the record cannot back: a read of it would be free, so a
+      # verdict over it unsound. Declined by name.
+      arms.add mkBranch(mkInFlightExnOf(c.id, slot, exact = true),
+        ctx.declineMarker(heUnresolvedRef,
+          "an escaping `as e` binding of an exception type with fields of " &
+          "its own, caught from a raise that carried no object (a record " &
+          "alone does not back them; heUnresolvedRef)", halt = true))
+      continue
     var writes: seq[IRStmt]
     for j in sc.len .. c.chain.len:
       let code = if j < c.chain.len: inheritTagCode(c.chain[j]) else: 0'i64
@@ -32610,9 +32657,11 @@ proc exnBindPrologue(bound: NimNode; slot: string; ctx: ParseCtx):
                                    tInt(64, signed = true), op, "@lvl" & $j)
     arms.add mkBranch(mkInFlightExnOf(c.id, slot, exact = true),
                       mkBlock(writes))
-  result.add mkIf(arms, ctx.declineMarker(eeUnknownExnType,
+  fallback.add mkIf(arms, ctx.declineMarker(eeUnknownExnType,
     "an escaping `as e` binding whose caught type no allocation the parse " &
     "has seen names (eeUnknownExnType)", halt = true))
+  result.add mkIf(@[mkBranch(mkBinop(bEq, mkVar(name), mkNil(o)),
+                             mkBlock(fallback))])
 
 proc parseTryParts(n: NimNode; tBody: IRStmt; ctx: ParseCtx): IRStmt =
   ## Phase 15 E1. `try: body  (except [T,…]: h)*  [finally: f]`, the body
@@ -43230,10 +43279,33 @@ proc parseStmtInner(n: NimNode,
             recordExnAlloc(oc, rt.refPointeeTy, ctx)
         # Phase 15 E4a: `typeIdOf` also records the RAISED type's chain.
         var msgIR: IRExpr = nil
-        for k in 1 ..< oc.len:
-          if oc[k].kind == nnkExprColonExpr and oc[k][0].repr == "msg":
-            msgIR = parseExpr(oc[k][1], preamble, ctx)
-        mkRaise(typeId, msgIR)
+        # RFC-0016 PRC-38h: a type with fields of its own raises the object
+        # itself (built once, here), so the handler's `as e` reads them.
+        var cellIR: IRExpr = nil
+        block:
+          let rt = classifyType(oc).ty
+          if rt != nil and rt.kind == itRef and
+             exnHasUserFields(rt.refPointeeTy):
+            let cellName = freshSynth(ctx, "exnObj")
+            preamble.add mkLet(cellName, rt, parseExpr(oc, preamble, ctx))
+            cellIR = mkVar(cellName)
+            let op = rt.refPointeeTy
+            let mix = op.fieldNames.find("msg")
+            for k in 1 ..< oc.len:
+              if oc[k].kind == nnkExprColonExpr and oc[k][0].repr == "msg":
+                if oc[k][1].kind in {nnkStrLit, nnkRStrLit, nnkTripleStrLit}:
+                  msgIR = parseExpr(oc[k][1], preamble, ctx)
+                elif op.kind == itTuple and mix >= 0:
+                  # Evaluated once: the object's own message is read back.
+                  let mv = freshSynth(ctx, "exnObjMsg")
+                  preamble.add mkFieldDeref(mv, cellIR, op.fields[mix], op,
+                                            "msg", ptrFamily = false)
+                  msgIR = mkVar(mv)
+        if cellIR == nil:
+          for k in 1 ..< oc.len:
+            if oc[k].kind == nnkExprColonExpr and oc[k][0].repr == "msg":
+              msgIR = parseExpr(oc[k][1], preamble, ctx)
+        mkRaise(typeId, msgIR, cellIR)
       else:
         # `raise <existing exception value>`: the value's static type.
         # RFC-0016 W1-a: `none` (static `Exception`) declines.

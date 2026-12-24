@@ -6667,6 +6667,16 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     # Stage 7 (CR-7) Cluster E: exception expression arms extracted into
     # `lowerExnArm` (defined above, before this proc body).
     lowerExnArm(env, e)
+  of iekGetCurrentExnCell:
+    # RFC-0016 PRC-38h. The object the in-flight raise carried (`ExnRecord.cell`,
+    # set from `Path.raiseCell` where the handler took the path), else nil: the
+    # arm's prologue then builds the cell from the record's type and message.
+    var carried = none(SymVal)
+    if currentWalkCtxPtr != nil:
+      let fr = cast[ptr WalkCtx](currentWalkCtxPtr)[].frame.inFlightExn
+      if fr.isSome: carried = fr.get.cell
+    if carried.isSome: carried.get
+    else: lower(env, mkNil(e.exnCellTy))
   of iekInFlightExnOf:
     # RFC-0016 PRC-38b. `getCurrentException() of T`: the in-flight record's
     # raised type id against `T`, by the same subtype test a handler arm runs

@@ -894,6 +894,8 @@ type
                         ## leaf (`exnOfTy`, T's exception type id): whether the
                         ## in-flight exception's raised type is T or a descendant,
                         ## read at lower time against the handler's record.
+    iekGetCurrentExnCell ## RFC-0016 PRC-38h: the heap cell the in-flight raise
+                         ## carries (its raised object), or nil when it carries none.
     iekGetCurrentExnMsg ## Phase 15 E8: `getCurrentExceptionMsg()`. No-arg magic
                         ## intrinsic; returns the in-flight exn's message string
                         ## (or "" if none), or `eeNotInHandler` out of a handler.
@@ -1242,6 +1244,10 @@ type
       ## Phase 15 E8: no-arg magic intrinsics; no payload. Resolved at lower
       ## time against `w.frame.inFlightExn`.
       discard
+    of iekGetCurrentExnCell:
+      ## RFC-0016 PRC-38h: the full `itRef` type of the cell (its nil is the
+      ## answer when the in-flight record carries none).
+      exnCellTy*: IRType
     of iekInFlightExnOf:
       ## RFC-0016 PRC-38b: the exception type id the in-flight one is tested
       ## against.
@@ -2059,6 +2065,9 @@ type
       raiseSlot*: string      ## RFC-0016 HRV-21b. Non-empty: `raise e` of a
                               ## handler's `as e`, the exception the arm
                               ## holding `ExceptHandler.bindSlot` caught.
+      raiseCell*: IRExpr      ## RFC-0016 PRC-38h. The raised object (a ref
+                              ## expression) an explicit raise carries to its
+                              ## handler; nil when the raise carries none.
       raiseCrash*: bool       ## RFC-0016 HRV-07g. A native process end that
                               ## no `except` or `finally` sees (`mkCrash`):
                               ## walked as `nilDerefFork`'s nil edge is,
@@ -3489,6 +3498,11 @@ proc mkInFlightExnOf*(typeId: string; slot = ""; exact = false): IRExpr =
   ## PRC-38c: `slot` names the handler binding `e` of `e of T`.
   IRExpr(kind: iekInFlightExnOf, exnOfTy: typeId, exnOfSlot: slot,
          exnOfExact: exact)
+
+proc mkGetCurrentExnCell*(refTy: IRType): IRExpr =
+  ## RFC-0016 PRC-38h: the raised object the in-flight raise carries (nil
+  ## when it carries none). `refTy`: the full `itRef` type it is read as.
+  IRExpr(kind: iekGetCurrentExnCell, exnCellTy: refTy)
 
 proc mkGetCurrentExnMsg*(): IRExpr =
   ## Phase 15 E8: `getCurrentExceptionMsg()` magic intrinsic node.
@@ -5622,11 +5636,11 @@ proc mkBranch*(cond: IRExpr, body: IRStmt, edgeSlot = -1): IRBranch =
 proc mkTargetLabel*(name: string): IRStmt =
   IRStmt(kind: isTargetLabel, tname: name)
 
-proc mkRaise*(typeId: string, msg: IRExpr): IRStmt =
+proc mkRaise*(typeId: string, msg: IRExpr, cell: IRExpr = nil): IRStmt =
   ## Phase 15 E1. `raise newException(T, msg)` — `typeId` is the qualified
   ## exception type, `msg` the (already-parsed) message expression (may be nil).
   IRStmt(kind: isRaise, raiseTypeId: typeId, raiseMsg: msg,
-         raiseIsReraise: false)
+         raiseIsReraise: false, raiseCell: cell)
 
 proc mkReraise*(): IRStmt =
   ## Phase 15 E1. Bare `raise` (re-raise the in-flight exception).
@@ -6206,6 +6220,7 @@ proc render*(e: IRExpr): string =
     "str." & e.strOp & "(" & parts.join(", ") & ")"
   of iekGetCurrentExn:    "getCurrentException()"
   of iekGetCurrentExnMsg: "getCurrentExceptionMsg()"
+  of iekGetCurrentExnCell: "getCurrentExnCell()"
   of iekInFlightExnOf:
     (if e.exnOfSlot.len > 0: "(@" & e.exnOfSlot & (if e.exnOfExact: " is " else: " of ") & e.exnOfTy & ")"
      else: "(getCurrentException() of " & e.exnOfTy & ")")
@@ -6339,7 +6354,8 @@ proc render*(s: IRStmt): string =
     elif s.raiseIsReraise: "raise()"
     elif s.raiseSlot.len > 0: "raise(@" & s.raiseSlot & ")"
     elif s.raiseMsg == nil: "raise(" & s.raiseTypeId & ")"
-    else: "raise(" & s.raiseTypeId & "," & render(s.raiseMsg) & ")"
+    else: "raise(" & s.raiseTypeId & "," & render(s.raiseMsg) & ")" &
+      (if s.raiseCell != nil: "@" & render(s.raiseCell) else: "")
   of isTry:
     var hs = ""
     for h in s.tryHandlers:

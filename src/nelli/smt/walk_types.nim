@@ -102,6 +102,13 @@ type
       ## type that is only a bound on the object's (`raiseSplit`'s fork of an
       ## abstract raise). Taken (and cleared) where `ExnRecord.bound` is set,
       ## re-attached by a `finally` that re-routes the raise.
+    raiseCell*: Option[SymVal]
+      ## RFC-0016 PRC-38h. The object the explicit raise this path is carrying
+      ## raised (the heap cell built at the raise site, `isRaise.raiseCell`),
+      ## so the handler's `as e` IS that object, user fields included. Per
+      ## path: set by the raise, forked with the path, held across a
+      ## `finally` that re-routes the raise, and taken (and cleared) where
+      ## `ExnRecord.cell` is set. A re-raise carries the record's.
     raiseMsgTerm*: Option[Z3String]
       ## RFC-0016 HRV-13e. The lowered message of the EXPLICIT raise this path
       ## is carrying to its handler (`raise newException(T, s)` with a message
@@ -719,6 +726,10 @@ type
                   ## an unheld (`msg.isNone`) message, one per in-flight record
     msgBound*: bool ## RFC-0016 HRV-13e: that free string is equal, on the
                     ## path, to the explicit raise's lowered message
+    cell*: Option[SymVal]
+                    ## RFC-0016 PRC-38h: the raised object the explicit raise
+                    ## carried (`Path.raiseCell`), or none: an implicit
+                    ## defect, an abstract raise, a type built without one.
     bound*: bool    ## RFC-0016 PRC-38b: `typeId` is a BOUND, not the object's
                     ## exact dynamic type (an abstract raise's fork, `raiseSplit`):
                     ## the object may be of a subtype nobody named

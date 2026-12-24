@@ -2788,7 +2788,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-85g, a bit-set part (991->992): a builtin bit-set (`svBitSet`) part of an unwritten global whose entry value is not modelled (an object field or tuple element beside a `ref`, so `globalInitValue` holds it) is `phHavoc` in `registerUnwritten`, like a scalar part: its read settles `rsAmbient`, untrusted, `feGlobalHavoc` naming the part (`gob.s`, `gv[1]`), and an infeasible target is a trusted `sxUnsat`, where it declined `feGlobalReadUnmodelled`. No type fact is added (the global's entry facts stay withheld where it reaches a heap cell). Verdicts change (`sxUnknown` -> `sxSat`/`sxUnsat`); key bytes do not.
 ## - RFC-0016 PRC-05u' (992->993): a character store `s[i] = c` at a symbolic `i` unrolls (`strSetAtValue`) whenever `s`'s length is read off its structure (`knownStrLen`: literals, `str.++`, a byte's one-character `str.from_code(ubv_to_int(c))`, `str.substr`/`str.at` at numeral offsets, `ite` arms that agree), not only when `Z3_simplify` folds it; a store into a string an earlier byte store built took `seq.mapi`, which Z3 left undecided (`swap(p[][0], p[][n])` over "ab", `beSolverUndef` at the full `seqQueryRLimit`). Verdicts change (`sxUnknown` -> `sxSat`/`sxUnsat`); query shapes change, key bytes do not.
 ## - RFC-0016 INT-137 (993->994): a variant constructor's omitted field takes its zero from the field's declared type, not from the `zeroDefault(T)` semantic analysis fills it with: that call is typed as `T`'s underlying object, so an omitted `Table`/`HashSet`/`OrderedTable`/`CountTable`/`OrderedSet` field was a tuple of the container's raw layout, and a `.len` or operation on it declined (`feUnsupportedExprKind`). It is now the empty container the model gives `initTable()`. Verdicts change (`sxUnknown` -> `sxSat`/`sxUnsat`); key bytes do not.
-const symexWalkerVersion* = "994"
+## - RFC-0016 PRC-38b (994->995; base = the walker at your branch point): `getCurrentException() of T` is decided over the handler's in-flight raised type id (`iekInFlightExnOf`, the same `isSubtypeOf` a handler arm runs), so a same-instantiation twin of a generic exception is `sxSat` and another instantiation `sxUnsat`; it declined `heUnresolvedRef`. Out of a handler it declines `eeNotInHandler`. Verdicts change (`sxUnknown` -> `sxSat`/`sxUnsat`); key bytes change only for a program with such a test.
+const symexWalkerVersion* = "995"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8883,6 +8884,7 @@ proc canonicalize(e: IRExpr, env: LocalEnv): string =
     "Ex<St:" & $e.kind & ":" & e.strOp & ":[" & parts.join(",") & "]>"
   of iekGetCurrentExn:    "Ex<GCE>"      ## Phase 15 E8
   of iekGetCurrentExnMsg: "Ex<GCEM>"     ## Phase 15 E8
+  of iekInFlightExnOf:    "Ex<GCEO:" & e.exnOfTy & ">"   ## RFC-0016 PRC-38b
   of iekLambda:                          ## Phase 15 C1 (ADR-0009 D3/D8): the
                                          ## site key + capture names + concrete
                                          ## param types content-address the

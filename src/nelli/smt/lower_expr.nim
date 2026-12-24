@@ -6667,6 +6667,27 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     # Stage 7 (CR-7) Cluster E: exception expression arms extracted into
     # `lowerExnArm` (defined above, before this proc body).
     lowerExnArm(env, e)
+  of iekInFlightExnOf:
+    # RFC-0016 PRC-38b. `getCurrentException() of T`: the in-flight record's
+    # raised type id against `T`, by the same subtype test a handler arm runs
+    # (`inFlightIsA`, `isSubtypeOf`). Out of a handler there is no record
+    # (natively nil, so false): declined as `getCurrentException()` itself is,
+    # by lowering that (`eeNotInHandler`).
+    if currentInFlightTypeId.isNone:
+      discard lowerExnArm(env, mkGetCurrentExn())
+    let raised = currentInFlightTypeId.get
+    var verdict = none(bool)
+    if currentWalkCtxPtr != nil:
+      let st = cast[ptr WalkCtx](currentWalkCtxPtr)[].statics
+      verdict = inFlightIsA(raised, e.exnOfTy, st.exnTable,
+                            st.userExnHierarchy)
+    if verdict.isSome:
+      ofBool(mkBool(verdict.get))
+    else:
+      degradeAlloc(tBool(), heUnresolvedRef,
+        "`getCurrentException() of " & e.exnOfTy & "` where the in-flight " &
+        "exception's type `" & raised & "` is unknown to the hierarchy " &
+        "(RFC-0016 PRC-38b; heUnresolvedRef)", "__exnOfDegrade")
   of iekSeqAdd:
     # RFC-0016 HRV-85g (988->989): an append observes nothing of the seq it
     # appends to (no bounds check, no branch); its parts flow back into the

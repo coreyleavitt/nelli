@@ -890,6 +890,10 @@ type
                         ## intrinsic; the walker reads `w.frame.inFlightExn` at
                         ## lower time. Returns an opaque `svUninterpRef` keyed by
                         ## the in-flight type, or `eeNotInHandler` out of a handler.
+    iekInFlightExnOf    ## RFC-0016 PRC-38b: `getCurrentException() of T`. A Bool
+                        ## leaf (`exnOfTy`, T's exception type id): whether the
+                        ## in-flight exception's raised type is T or a descendant,
+                        ## read at lower time against the handler's record.
     iekGetCurrentExnMsg ## Phase 15 E8: `getCurrentExceptionMsg()`. No-arg magic
                         ## intrinsic; returns the in-flight exn's message string
                         ## (or "" if none), or `eeNotInHandler` out of a handler.
@@ -1238,6 +1242,10 @@ type
       ## Phase 15 E8: no-arg magic intrinsics; no payload. Resolved at lower
       ## time against `w.frame.inFlightExn`.
       discard
+    of iekInFlightExnOf:
+      ## RFC-0016 PRC-38b: the exception type id the in-flight one is tested
+      ## against.
+      exnOfTy*: string
     of iekBorrowOp:
       ## Phase 15 G5: `{.borrow.}` operator on a `distinct T`.
       borrowOp*:           IRBinop   ## the BASE operator (e.g. bAdd / bLt)
@@ -3460,6 +3468,10 @@ proc mkContains*(container, key: IRExpr): IRExpr =
 proc mkGetCurrentExn*(): IRExpr =
   ## Phase 15 E8: `getCurrentException()` magic intrinsic node.
   IRExpr(kind: iekGetCurrentExn)
+
+proc mkInFlightExnOf*(typeId: string): IRExpr =
+  ## RFC-0016 PRC-38b: `getCurrentException() of T` (`typeId` = T's id).
+  IRExpr(kind: iekInFlightExnOf, exnOfTy: typeId)
 
 proc mkGetCurrentExnMsg*(): IRExpr =
   ## Phase 15 E8: `getCurrentExceptionMsg()` magic intrinsic node.
@@ -6177,6 +6189,7 @@ proc render*(e: IRExpr): string =
     "str." & e.strOp & "(" & parts.join(", ") & ")"
   of iekGetCurrentExn:    "getCurrentException()"
   of iekGetCurrentExnMsg: "getCurrentExceptionMsg()"
+  of iekInFlightExnOf:    "(getCurrentException() of " & e.exnOfTy & ")"
   of iekLambda:           ## Phase 15 C1
     var ps: seq[string]
     for p in e.lambdaParams: ps.add p.name

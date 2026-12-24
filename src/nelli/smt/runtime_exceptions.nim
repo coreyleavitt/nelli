@@ -5,10 +5,24 @@
 # before `lower`'s body. `routeRaise`, raise-walker, and try/finally arms are
 # named procs in `walk` and are NOT moved here.
 import std/options
+import std/tables
 import z3
 import ./types
 import ./symval
 import ./walk_state
+import ./exn_hierarchy
+
+proc inFlightIsA*(raised, target: string;
+                  exnTable: Table[string, seq[string]];
+                  userExnHierarchy: Table[string, string]): Option[bool] =
+  ## RFC-0016 PRC-38b. Whether the in-flight exception, raised as `raised`, is
+  ## a `target` (`getCurrentException() of target`): the test a handler arm
+  ## runs (`isSubtypeOf`). `none` when `raised` is neither `target` nor known
+  ## to the hierarchy, so its ancestry cannot be told.
+  if raised == target: some(true)
+  elif isKnownExnType(raised, exnTable, userExnHierarchy):
+    some(isSubtypeOf(raised, target, exnTable, userExnHierarchy))
+  else: none(bool)
 
 proc lowerExnArm*(env: Env, e: IRExpr): SymVal =
   ## Stage 7 (CR-7) Cluster E extraction. Called from `lower`'s case arm for

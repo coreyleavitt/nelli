@@ -683,6 +683,7 @@ proc emitExpr*(e: IRExpr): NimNode =
             prefix(argsLit, "@"), emitIRType(e.strRetTy))
   of iekGetCurrentExn:    newCall(bindSym"mkGetCurrentExn")      ## Phase 15 E8
   of iekGetCurrentExnMsg: newCall(bindSym"mkGetCurrentExnMsg")   ## Phase 15 E8
+  of iekInFlightExnOf:    newCall(bindSym"mkInFlightExnOf", newLit(e.exnOfTy))
   of iekLambda:           ## Phase 15 C1
     var paramsLit = newTree(nnkBracket)
     for p in e.lambdaParams: paramsLit.add emitParam(p)
@@ -4194,7 +4195,8 @@ proc rhsHasInlineDefectFork(e: IRExpr): bool =
   of iekLambda:
     discard  # lambdaBody is IRStmt; don't recurse into lambdas
   of iekIntLit, iekFloatLit, iekBoolLit, iekVar, iekStrLit,
-     iekGetCurrentExn, iekGetCurrentExnMsg, iekNil, iekZeroValue:
+     iekGetCurrentExn, iekGetCurrentExnMsg, iekInFlightExnOf, iekNil,
+     iekZeroValue:
     discard  # no sub-exprs
 
 # ---- RFC-0005 S8ax: an operand and a later operand's call -------------------
@@ -4275,7 +4277,8 @@ proc irKids*(e: IRExpr): seq[IRExpr] =
   of iekBitSet: e.bsArgs     # RFC-0005 S8bq (batch 6)
   of iekPtrCast: @[e.pcArg]  # RFC-0016 INT-83
   of iekLambda, iekIntLit, iekFloatLit, iekBoolLit, iekVar, iekStrLit,
-     iekGetCurrentExn, iekGetCurrentExnMsg, iekNil, iekZeroValue:
+     iekGetCurrentExn, iekGetCurrentExnMsg, iekInFlightExnOf, iekNil,
+     iekZeroValue:
     @[]
 
 proc irHasCall*(e: IRExpr): bool =
@@ -22617,6 +22620,27 @@ proc parseOfTest(n: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
   ## of `T` agrees on `T`'s levels). A `T` off `x`'s chain is false. Before
   ## S8bn `of` was unsupported.
   let operand = n[1]
+  # RFC-0016 PRC-38b. `getCurrentException() of T`: a test of the in-flight
+  # exception's raised type id against `T`'s (`iekInFlightExnOf`), the id and
+  # ancestry the handlers use. A `T` with no id declines as before.
+  block inFlight:
+    var core = operand
+    while core.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkPar,
+                        nnkHiddenDeref} and core.len > 0:
+      core = core[core.len - 1]
+    if core.kind in {nnkCall, nnkCommand} and core.len == 1 and
+       core[0].kind == nnkSym and
+       isBuiltinNamed(core[0], ["getCurrentException"]):
+      var id = typeIdOf(n[2], ctx)
+      if id.isNone:
+        var tn0 = n[2].getTypeInst
+        if tn0.kind == nnkBracketExpr and tn0.len == 2 and
+           tn0[0].kind == nnkSym and
+           macros.strVal(tn0[0]).normalize == "typedesc":
+          tn0 = tn0[1]
+        id = typeIdOf(tn0, ctx)
+      if id.isSome:
+        return mkInFlightExnOf(id.get)
   let o = classifyType(operand).ty
   # The type operand's own type is `typeDesc[T]`: classify `T`.
   var tn = n[2].getTypeInst

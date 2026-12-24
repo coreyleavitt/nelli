@@ -194,6 +194,7 @@ proc tryEvalInterval*(e: IRExpr, ranges: RangeMap): Option[Interval] =
      iekSeqSplice,                            ## RFC-0005 S8bu: a seq, not int.
      iekSeqConcat,                            ## RFC-0016 INT-80: a seq, not int.
      iekGetCurrentExn, iekGetCurrentExnMsg,   ## Phase 15 E8: no integer interval.
+     iekInFlightExnOf,                        ## RFC-0016 PRC-38b: a Bool.
      iekBorrowOp,                             ## Phase 15 G5: distinct borrow —
                                               ## no integer-interval shape.
      iekLambda, iekClosureCall,               ## Phase 15 C1: a closure value /
@@ -380,7 +381,7 @@ proc collectVarRefsImpl(e: IRExpr, into: var HashSet[string];
     for a in e.mathArgs: collectVarRefsImpl(a, into, closure)
   of StrOpKinds:
     for a in e.strArgs: collectVarRefsImpl(a, into, closure)
-  of iekGetCurrentExn, iekGetCurrentExnMsg:
+  of iekGetCurrentExn, iekGetCurrentExnMsg, iekInFlightExnOf:
     discard  ## Phase 15 E8: no-arg intrinsics reference no variables.
   of iekBorrowOp:   ## Phase 15 G5: recurse into both borrow operands.
     collectVarRefsImpl(e.borrowLhs, into, closure); collectVarRefsImpl(e.borrowRhs, into, closure)

@@ -6375,11 +6375,23 @@ pins = ["tsymex_0016_int118_heapown", "tsymex_0016_prc05u_strstep", "tsymex_phas
 [[row]]
 id = "PRC-38b"
 table = "5.2m"
+state = "closed"
+note = "closed on `wip/w6-prc38b` (walker 995, a placeholder). Design: `parseOfTest` recognises an `of` whose operand is `getCurrentException()` and emits a Bool leaf `iekInFlightExnOf` carrying the target's exception type id (`typeIdOf`, the id and ancestry the handlers use, so `G[int]` is the full instantiation). `lower` decides it against the in-flight record the handler body mirrors (`currentInFlightTypeId`): the raised id equals the target's, or `isSubtypeOf(raised, target)` over the static table and the user hierarchy, the test a handler arm runs. No new mechanism: the in-flight record, the type ids and `isSubtypeOf` are PRC-38's. Same instantiation: `sxSat`; another instantiation, an ancestor-instantiation test of a base (`of GG[int]` where `G[int]` was raised), `ValueError` against a `G[string]`: `sxUnsat`; the base `B`, `CatchableError` and a descendant instantiation tested against its base instantiation: `sxSat`. Outside a handler (native: nil, `of` false) it declines `eeNotInHandler` exactly as `getCurrentException()` does (pinned by name, a decline not an exact false); a raised type the hierarchy does not know declines `heUnresolvedRef`. `e of T` over an `except ... as e` binding is not modelled: it declines `heUnresolvedRef` (and `feGlobalReadUnmodelled`) and is filed as PRC-38c."
+home = "CR-A"
+source = "PRC-38 (split 2026-12-11)"
+evidence = "see the handoff entry 2026-12-23 PRC-38b"
+moves = "`getCurrentException() of G[int]` (an `of` test of the in-flight exception against a type) declines `heUnresolvedRef` where the in-flight exception's type is the raised instantiation's: model the test over the handler stack's raised type id, so the same-instantiation twin is `sxSat` and the other `sxUnsat` (native: `tsymex_0016_prc38_genexc`, 'of on getCurrentException')"
+cells = []
+pins = ["tsymex_0016_prc38_genexc", "tsymex_phase15_CR2_cachekey"]
+
+[[row]]
+id = "PRC-38c"
+table = "5.2m"
 state = "open"
 note = ""
 home = "CR-A"
-source = "PRC-38 (split 2026-12-11)"
-moves = "`getCurrentException() of G[int]` (an `of` test of the in-flight exception against a type) declines `heUnresolvedRef` where the in-flight exception's type is the raised instantiation's: model the test over the handler stack's raised type id, so the same-instantiation twin is `sxSat` and the other `sxUnsat` (native: `tsymex_0016_prc38_genexc`, 'of on getCurrentException')"
+source = "PRC-38b"
+moves = "`e of G[int]` over an `except CatchableError as e` binding declines `heUnresolvedRef` (with `feGlobalReadUnmodelled`, measured on c, `tsymex_0016_prc38_genexc`): the bound exception is a ref the walk does not tie to the handler's raised type id. Tie the binding to the in-flight record so the same-instantiation twin is `sxSat` and the other `sxUnsat`, as PRC-38b does for `getCurrentException() of T`"
 cells = []
 pins = ["tsymex_0016_prc38_genexc"]
 

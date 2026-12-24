@@ -983,6 +983,8 @@ proc probeProto*(env: Env, e: IRExpr): Option[SymVal] =
     # surrounding `getCurrentExceptionMsg() == s` lowers the other operand as a
     # string and dispatches through cmpString.
     some(SymVal(kind: svString, str: mkString("")))
+  of iekInFlightExnOf:
+    none(SymVal)   # RFC-0016 PRC-38b: a Bool leaf, never a comparison operand
   of iekGetCurrentExn:
     # Phase 15 E8: `getCurrentException()` → opaque svUninterpRef; never compared
     # via a literal proto. No useful prototype.

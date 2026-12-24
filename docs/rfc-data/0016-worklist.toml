@@ -6618,14 +6618,14 @@ table = "5.8c"
 title = "tsymex_0016_crh09_harvest CRH-10 (four x = x * x + k steps) does not end inside its 40 s child cap on Z3 4.13.4"
 class = "liveness (a nonlinear bit-vector walk) on the supported Z3 4.13.4"
 state = "closed"
-note = "Root cause (2026-12-24, probed with symexStepStats and Z3_eval_smtlib2_string on both pinned Z3s): the overflow side of one `x = x * x + k` step, with `k * k` known not to overflow, is `unknown` at `bvIntFormRLimit` (1M) in the integer form's exact form on Z3 4.13.4 AND 5.1: nonlinear arithmetic does not derive the root bound |k| <= 3037000499 from k*k <= 2^63-1. On 5.1 the wrapped form happened to be refuted in 5,872 units; on 4.13.4 neither form decided, so the bit-vector query spent the whole 250M queryRLimit (about 85 s) and ended canceled. Fix: `bvIntForm` states, once per squared operand and width (`squareLemmas`), `0 <= x*x` and `x*x <= hi(w) => |x| <= isqrt(hi(w))`, theorems of the integers; the exact form is then decided on both versions (about 0.1 s in a standalone probe on each). The four-step chain still fails on 4.13.4: WIN-F1d."
+note = "Root cause (2026-12-24, probed with symexStepStats and Z3_eval_smtlib2_string on both pinned Z3s): the overflow side of one `x = x * x + k` step, with `k * k` known not to overflow, is `unknown` at `bvIntFormRLimit` (1M) in the integer form's exact form on Z3 4.13.4 AND 5.1: nonlinear arithmetic does not derive the root bound |k| <= 3037000499 from k*k <= 2^63-1. On 5.1 the wrapped form happened to be refuted in 5,872 units; on 4.13.4 neither form decided, so the bit-vector query spent the whole 250M queryRLimit (about 85 s) and ended canceled. Fix: `bvIntForm` states, once per squared operand and width (`squareLemmas`), `0 <= x*x` and `x*x <= hi(w) => |x| <= isqrt(hi(w))`, theorems of the integers; the exact form is then decided on both versions (about 0.1 s in a standalone probe on each). The four-step chain still fails on 4.13.4: WIN-F1e."
 source = "WIN-F1"
-evidence = "Before (c, 4.13.4, probe of the one-step shape): 85.0 s, beSolverUndef, steps plain 181k, bvIntForm unknown 1M, bvIntForm unknown 1M, plain unknown 250M. After (c, 4.13.4): the same shape ends with the worst query at 181,346 units and no error (`tsymex_0016_winf1c_square_overflow`, the one-step cost pin, the refuting twins). On 5.1 the same pin passes. crh09_harvest on 5.1 stays rc=0; on 4.13.4 it still fails the two CRH-10 tests (the four-step chain), tracked by WIN-F1d. Mutation: see the handoff."
+evidence = "Before (c, 4.13.4, probe of the one-step shape): 85.0 s, beSolverUndef, steps plain 181k, bvIntForm unknown 1M, bvIntForm unknown 1M, plain unknown 250M. After (c, 4.13.4): the same shape ends with the worst query at 181,346 units and no error (`tsymex_0016_winf1c_square_overflow`, the one-step cost pin, the refuting twins). On 5.1 the same pin passes. crh09_harvest on 5.1 stays rc=0; on 4.13.4 it still fails the two CRH-10 tests (the four-step chain), tracked by WIN-F1e. Mutation: see the handoff."
 cells = []
 pins = ["tsymex_0016_winf1c_square_overflow"]
 
 [[row]]
-id = "WIN-F1d"
+id = "WIN-F1e"
 table = "5.8c"
 title = "tsymex_0016_crh09_harvest CRH-10 (two or more x = x * x + k steps) still ends canceled at the 250M queryRLimit on Z3 4.13.4"
 class = "liveness (a nonlinear bit-vector walk) on the supported Z3 4.13.4"

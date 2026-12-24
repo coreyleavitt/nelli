@@ -2565,6 +2565,13 @@ type
                                      ## parse time via `getImpl` ancestor walks
                                      ## up to a known stdlib base. Empty when
                                      ## the SUT uses only stdlib exn types.
+    inFlightOfTargets*: seq[string]
+                                     ## RFC-0016 PRC-38b: the exception type
+                                     ## ids the program tests the in-flight
+                                     ## exception against (`getCurrentException()
+                                     ## of T`), in parse order. `raiseSplit`
+                                     ## splits an abstract raise on each, as it
+                                     ## does on each `try` arm's type.
     parseErrors*: seq[SymexErrorInfo]
                                      ## Phase 15 G1c. Errors discovered during
                                      ## parse-time monomorphization (currently

@@ -712,7 +712,9 @@ proc raiseSplit*(w: WalkCtx; typeId: string): tuple[types: seq[string],
   ## call may raise, known only by its declared or scanned type) is split
   ## into: `typeId` itself, every strict subtype of it that a `try` arm
   ## around the current point names (in this frame or a caller's), and the
-  ## search's own `tRaisedExn` filter when it is one. The object raised may
+  ## search's own `tRaisedExn` filter when it is one, and every type a
+  ## `getCurrentException() of T` names (`inFlightOfTargets`, RFC-0016
+  ## PRC-38b; each fork's record is a bound: `Path.raiseBound`). The object raised may
   ## be of any subtype; only those named somewhere can be told apart, and
   ## each is raised on its own fork. `unknown`: arm types the hierarchy does
   ## not know, which may be subtypes too.
@@ -735,6 +737,9 @@ proc raiseSplit*(w: WalkCtx; typeId: string): tuple[types: seq[string],
   for f in w.frameStack: scan(f.handlerStack)
   if w.target.kind == stkRaisedExn and w.target.typeFilter.len > 0:
     consider(w.target.typeFilter)
+  # RFC-0016 PRC-38b: a `getCurrentException() of T` tells a subtype `T` from
+  # `typeId` as an arm naming it does.
+  for ht in w.statics.inFlightOfTargets: consider(ht)
 
 proc concretelyInfeasible*(ctx: Z3Context, concreteEq: seq[Z3Bool],
                            conds: seq[Z3Bool], settings: SymexSettings): bool
@@ -1006,6 +1011,7 @@ proc opaqueRaiseForks*(w: var WalkCtx; paths: seq[Path];
       for st in split.types:
         if w.shouldStop: return
         var rp = forkPathTainted(p, p.pc, p.env, dRet)
+        rp.raiseBound = true   # RFC-0016 PRC-38b: `st` bounds the object's type
         if split.unknown.len > 0:
           rp = forkPathTainted(rp, rp.pc, rp.env, w.degrade(
             feOpaqueCallUnmodelled,

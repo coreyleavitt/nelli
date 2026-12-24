@@ -1894,6 +1894,10 @@ type
                                    ## with the run-type chain their cells
                                    ## carry (`recordExnAlloc`): the types a
                                    ## `raise e` of an unnamed value may name.
+    inFlightOfTargets*: seq[string]
+                                   ## RFC-0016 PRC-38b. The type ids a
+                                   ## `getCurrentException() of T` tests
+                                   ## against, in parse order (`SymexProgram`).
     userExnHierarchy*: Table[string, string]
                                    ## Phase 15 E4a. child -> direct-parent
                                    ## links for USER-defined exception types,
@@ -22640,6 +22644,8 @@ proc parseOfTest(n: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
           tn0 = tn0[1]
         id = typeIdOf(tn0, ctx)
       if id.isSome:
+        if id.get notin ctx.inFlightOfTargets:
+          ctx.inFlightOfTargets.add id.get
         return mkInFlightExnOf(id.get)
   let o = classifyType(operand).ty
   # The type operand's own type is `typeDesc[T]`: classify `T`.
@@ -45186,6 +45192,7 @@ type
                               ## through `isCall` bodies. Mirrors the
                               ## emit-time AST in `procsNimNode`.
     userExnHierarchyNimNode*: NimNode
+    inFlightOfTargets*: seq[string]   ## RFC-0016 PRC-38b: `ParseCtx`'s.
                               ## Phase 15 E4a. Emit-time AST yielding a
                               ## `Table[string, string]` of captured
                               ## child -> parent user-exn links.
@@ -45875,6 +45882,7 @@ proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =
   result.fieldImage = coField notin buildSemantics.checks or
                       ctx.fieldsUncheckedSomewhere   ## RFC-0016 int6-f
   result.userExnHierarchyNimNode = emitStrStrTable(ctx.userExnHierarchy)
+  result.inFlightOfTargets = ctx.inFlightOfTargets
   result.pointeeShapesNimNode = emitPointeeShapes(params)   ## HRV-114ab9a
   # RFC-0005 S8as: after every routine is parsed, so every global the walk
   # can reach has been named.

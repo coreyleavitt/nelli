@@ -6679,15 +6679,20 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     var verdict = none(bool)
     if currentWalkCtxPtr != nil:
       let st = cast[ptr WalkCtx](currentWalkCtxPtr)[].statics
-      verdict = inFlightIsA(raised, e.exnOfTy, st.exnTable,
+      let rec = cast[ptr WalkCtx](currentWalkCtxPtr)[].frame.inFlightExn
+      verdict = inFlightIsA(raised, e.exnOfTy,
+                            rec.isSome and rec.get.bound,
+                            st.inFlightOfTargets, st.exnTable,
                             st.userExnHierarchy)
     if verdict.isSome:
       ofBool(mkBool(verdict.get))
     else:
       degradeAlloc(tBool(), heUnresolvedRef,
         "`getCurrentException() of " & e.exnOfTy & "` where the in-flight " &
-        "exception's type `" & raised & "` is unknown to the hierarchy " &
-        "(RFC-0016 PRC-38b; heUnresolvedRef)", "__exnOfDegrade")
+        "exception's type `" & raised & "` is unknown to the hierarchy, or " &
+        "is only a bound on the raised object's type and the test names a " &
+        "subtype the raise was not split on (RFC-0016 PRC-38b; " &
+        "heUnresolvedRef)", "__exnOfDegrade")
   of iekSeqAdd:
     # RFC-0016 HRV-85g (988->989): an append observes nothing of the seq it
     # appends to (no bounds check, no branch); its parts flow back into the

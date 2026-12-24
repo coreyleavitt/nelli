@@ -97,6 +97,11 @@ type
     ## element written by name): the array's term before and after it.
 
   Path* = ref object
+    raiseBound*: bool
+      ## RFC-0016 PRC-38b. The raise this path is carrying to its handler has a
+      ## type that is only a bound on the object's (`raiseSplit`'s fork of an
+      ## abstract raise). Taken (and cleared) where `ExnRecord.bound` is set,
+      ## re-attached by a `finally` that re-routes the raise.
     raiseMsgTerm*: Option[Z3String]
       ## RFC-0016 HRV-13e. The lowered message of the EXPLICIT raise this path
       ## is carrying to its handler (`raise newException(T, s)` with a message
@@ -714,6 +719,9 @@ type
                   ## an unheld (`msg.isNone`) message, one per in-flight record
     msgBound*: bool ## RFC-0016 HRV-13e: that free string is equal, on the
                     ## path, to the explicit raise's lowered message
+    bound*: bool    ## RFC-0016 PRC-38b: `typeId` is a BOUND, not the object's
+                    ## exact dynamic type (an abstract raise's fork, `raiseSplit`):
+                    ## the object may be of a subtype nobody named
 
   WalkerStatics* = object ## Phase 15 Z4: per-walker state, immutable after parse;
                          ## E1 fills exnTable/userExnHierarchy (empty until E4a),
@@ -725,6 +733,8 @@ type
     userExnHierarchy*: Table[string, string]
                         ## Phase 15 E1: user-exn `child -> parent` map.
                         ## Populated E4a (`getImpl` walk); empty until then.
+    inFlightOfTargets*: seq[string]
+                        ## RFC-0016 PRC-38b: `SymexProgram.inFlightOfTargets`.
     sutRetTy*: IRType
     globals*: Table[string, IRGlobal]
                         ## RFC-0005 S8as: the program's module-level variables

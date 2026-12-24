@@ -162,6 +162,7 @@ proc entryParse*(fn: NimNode; apiName: string; settings: SymexSettings;
                        newLit(carriedNames))
   let rtExpr = p.retTyNimNode
   let uxhExpr = p.userExnHierarchyNimNode
+  let oftExpr = newLit(p.inFlightOfTargets)   ## RFC-0016 PRC-38b
   let peExpr = p.parseErrorsNimNode
   let avExpr = p.annotationViolationsNimNode
   let ik = implKey(fn)
@@ -203,6 +204,7 @@ proc entryParse*(fn: NimNode; apiName: string; settings: SymexSettings;
       proc `build`(): SymexProgram {.nimcall, noinline.} =
         SymexProgram(params: `paramsExpr`, body: `bodyExpr`, procs: `procsExpr`,
                      retTy: `rtExpr`, userExnHierarchy: `uxhExpr`,
+                     inFlightOfTargets: `oftExpr`,
                      parseErrors: `peExpr`, annotationViolations: `avExpr`,
                      implDigest: `digest`, implOpen: `open`,
                      fieldImage: `fieldImage`, pointeeShapes: `shapesExpr`)

@@ -5134,6 +5134,7 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
     var raiseMsg = none(string)   # RFC-0016 HRV-12: per path, below
     var held = false              # RFC-0016 HRV-21b: a handler binding's value
     var raiseBoundId = 0          # RFC-0016 HRV-13e: the re-raised record's bound message id
+    var raiseExnBound = false     # RFC-0016 PRC-38b: the re-raised record's type is a bound
     if stmt.raiseSlot.len > 0:
       var found = false
       for i in countdown(w.frame.boundExns.high, 0):
@@ -5142,6 +5143,7 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
           raiseMsg = w.frame.boundExns[i].exn.msg
           if w.frame.boundExns[i].exn.msgBound:
             raiseBoundId = w.frame.boundExns[i].exn.msgId
+          raiseExnBound = w.frame.boundExns[i].exn.bound
           found = true
           break
       if not found:
@@ -5160,6 +5162,7 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         raiseTypeId = exn.typeId
         raiseMsg = exn.msg
         if exn.msgBound: raiseBoundId = exn.msgId
+        raiseExnBound = exn.bound
       elif w.frame.handlerStack.len == 0:
         # Bare `raise` at top level with nothing to re-raise → classified
         # error. Round-6 N37: was a raw `raise (ref
@@ -5211,9 +5214,11 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
       # equal to the original on every descendant of the handler's path.
       var rps = @[p]
       if (stmt.raiseIsReraise or held):
-        if raiseBoundId > 0:
+        if raiseBoundId > 0 or raiseExnBound:
           let c = forkPath(p, p.pc, p.env)
-          c.raiseMsgTerm = some(mkStringVar("__exnMsg#" & $raiseBoundId))
+          if raiseBoundId > 0:
+            c.raiseMsgTerm = some(mkStringVar("__exnMsg#" & $raiseBoundId))
+          c.raiseBound = raiseExnBound   # RFC-0016 PRC-38b
           rps = @[c]
       elif pathMsg.isNone and stmt.raiseMsg != nil:
         rps = @[]
@@ -5344,9 +5349,14 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
           rcPath = forkPath(rcPath, rcPath.pc &
             @[mkStringVar("__exnMsg#" & $rcMsgId) == rcTerm.get], rcPath.env)
         rcPath.raiseMsgTerm = none(Z3String)
+        let rcBound = rcPath.raiseBound   # RFC-0016 PRC-38b
+        if rcBound:
+          rcPath = forkPath(rcPath, rcPath.pc, rcPath.env)
+          rcPath.raiseBound = false
         w.frame.inFlightExn = some(ExnRecord(typeId: rc.typeId, msg: rc.msg,
                                                   msgId: rcMsgId,
-                                                  msgBound: rcTerm.isSome and rc.msg.isNone))
+                                                  msgBound: rcTerm.isSome and rc.msg.isNone,
+                                                  bound: rcBound))
         setInFlightThreadvars(w.frame.inFlightExn)   ## Phase 15 E8
         # RFC-0005 S8l: a `return` here declines; S8m: so does a jump that
         # leaves this finally.
@@ -5359,6 +5369,7 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
           if w.shouldStop: return exact(survivors)
           # Finally fell through on this sub-path → re-propagate the ORIGINAL.
           fp.raiseMsgTerm = rcTerm
+          fp.raiseBound = rcBound
           survivors.add routeRaise(fp, rc.typeId, rc.msg, w)
       exact(survivors)
   of isDeref, isNew, isDerefWrite:
@@ -7570,9 +7581,15 @@ proc routeRaise(p: Path, typeId: string, msg: Option[string],
             (if msg.isNone: @[mkStringVar("__exnMsg#" & $hMsgId) == hTerm.get]
              else: newSeq[Z3Bool]()), rp.env)
           rp.raiseMsgTerm = none(Z3String)
+        # RFC-0016 PRC-38b: whether the type is a bound, consumed as the term is.
+        let hBound = rp.raiseBound
+        if hBound:
+          rp = forkPath(rp, rp.pc, rp.env)
+          rp.raiseBound = false
         w.frame.inFlightExn = some(ExnRecord(typeId: typeId, msg: msg,
                                                   msgId: hMsgId,
-                                                  msgBound: hTerm.isSome and msg.isNone))
+                                                  msgBound: hTerm.isSome and msg.isNone,
+                                                  bound: hBound))
         setInFlightThreadvars(w.frame.inFlightExn)   ## Phase 15 E8: mirror into
                                                      ## the lower-time threadvars
                                                      ## so getCurrent* see this exn
@@ -12349,6 +12366,7 @@ proc verifyTailDefinedKinds(prog: SymexProgram; settings: SymexSettings;
     concreteEq: pins,
     statics: WalkerStatics(exnTable: exnTypeTable,
                            userExnHierarchy: prog.userExnHierarchy,
+                           inFlightOfTargets: prog.inFlightOfTargets,
                            sutRetTy: prog.retTy,
                            globals: globalsTable(prog.globals)),
   )
@@ -12819,7 +12837,8 @@ proc runSymexImpl(prog: SymexProgram,
     activeCalls: initHashSet[string](),
     initialEnv: env,
     statics: WalkerStatics(exnTable: exnTypeTable,   ## Phase 15 E4
-                           userExnHierarchy: prog.userExnHierarchy,  ## E4a
+                           userExnHierarchy: prog.userExnHierarchy,
+                           inFlightOfTargets: prog.inFlightOfTargets,  ## E4a
                            sutRetTy: prog.retTy,  ## RFC-0005 S8p
                            globals: globalsTable(prog.globals)),  ## S8as
   )
@@ -16357,6 +16376,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     concreteEq: concreteEq,
     statics: WalkerStatics(exnTable: exnTypeTable,
                            userExnHierarchy: prog.userExnHierarchy,
+                           inFlightOfTargets: prog.inFlightOfTargets,
                            sutRetTy: prog.retTy,
                            globals: globalsTable(prog.globals)),  ## S8as
   )

@@ -22,6 +22,7 @@ import nelli/smt/lower_expr
 import nelli/smt/z3check
 import z3
 import z3/ffi
+import z3/regex
 
 const chain = 60000
 
@@ -30,6 +31,37 @@ proc sumGuard(want: int): Z3Bool =
   var x = mkInt(ctx, 0)
   for i in 0 ..< chain: x = x + mkInt(ctx, 1)
   x == mkInt(ctx, want)
+
+## A guard lighter than `guardSimplifyWeight` is simplified with NO timeout,
+## so a 1 ms bound cannot cut it. The first simplify of a process is slow
+## (about 300 ms of Z3 setup on this host), so a 1 ms bound reliably cuts it:
+## this suite is first in the file and its first test is the process's first
+## simplify. Before the change that call returned the guard unfolded and the
+## verdict read open.
+suite "WIN-F1d: a guard under the size gate cannot be cut":
+  test "a small free guard folds at a 1 ms bound (first simplify of the process)":
+    let ctx = newContext()
+    let y = mkIntVar(ctx, "y")
+    check foldedBoolValue(y + mkInt(ctx, 1) > y, 1'u) == Z3_L_TRUE
+  test "a small free guard has the same verdict at every bound":
+    for t in [1'u, 2'u, 5'u, 100'u, simplifyTimeoutMs]:
+      let ctx = newContext()
+      let y = mkIntVar(ctx, "y")
+      check guardLiteral(y + mkInt(ctx, 1) > y, t) == glTrue
+      check guardLiteral(y + mkInt(ctx, 1) <= y, t) == glFalse
+      check guardLiteral(y > mkInt(ctx, 5), t) == glOpen
+  test "the weight counts string literal bytes, not just nodes":
+    let ctx = newContext()
+    let big = mkString(ctx, "ab".repeat(50000))
+    let g = big == mkString(ctx, "x")
+    check guardShape(g).weight >= 100000
+    check guardShape(g, guardSimplifyWeight).big
+    # a regex literal's payload is its str.to_re string
+    let r = mkRegex(mkString(ctx, "a".repeat(5000)))
+    let m = mkString(ctx, "a").matches(r)
+    check guardShape(m, guardSimplifyWeight).big
+    check not guardShape(mkString(ctx, "a") == mkString(ctx, "b"),
+                         guardSimplifyWeight).big
 
 suite "WIN-F1d: the folded guard is the same at every simplify bound":
   test "walker version floor":

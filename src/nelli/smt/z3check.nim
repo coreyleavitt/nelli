@@ -293,22 +293,31 @@ proc probeContext*(): Z3Context =
   result = newContext()
   setCurrentContext(prev)
 
-type GuardShape = object
-  plain: bool    ## only applications and numerals: no bound variable, lambda
+type GuardShape* = object
+  plain*: bool    ## only applications and numerals: no bound variable, lambda
                  ## or quantifier anywhere in the term
-  ground: bool   ## plain, and no uninterpreted constant or function
-  nodes: int     ## distinct subterms
+  ground*: bool   ## plain, and no uninterpreted constant or function
+  weight*: int    ## distinct subterms, plus the bytes of each distinct string
+                 ## literal (a regex literal's payload is its `str.to_re`
+                 ## string, counted the same way)
+  big*: bool      ## the walk stopped at the cap: `plain`/`ground`/`weight`
+                 ## are then only what it had seen
 
-const freeGuardAskNodes = 1024
-  ## RFC-0016 WIN-F1d. A free guard the simplifier returned unchanged is
-  ## asked of the solver only from this many distinct subterms: the
-  ## simplifier cuts at a wall-clock bound only a term of this size can
-  ## reach, and a smaller one that comes back unchanged is irreducible, which
-  ## the path's own queries decide. It selects which guards cost two solver
-  ## checks; it does not bound what the solver decides.
+const guardSimplifyWeight* = 4096
+  ## RFC-0016 WIN-F1d. A guard lighter than this is simplified with NO
+  ## timeout, so the simplifier cannot be cut and its verdict is the same on
+  ## every host; a heavier one is simplified under `simplifyTimeoutMs` and, if
+  ## that returned it unchanged, decided by the solver under an rlimit. The
+  ## figure is a PERFORMANCE knob, not a correctness one: either side of it
+  ## the verdict is the one the default (uncut) simplifier gives. It bounds
+  ## how long an unbounded simplify may run: every guard measured below it
+  ## (1,200+ calls on Z3 4.13.4 and 5.1) simplified in under 100 ms, and the
+  ## one over a second is a 100000-byte literal, which the byte count puts far
+  ## above it.
 
-proc guardShape(root: Z3Bool): GuardShape =
-  ## RFC-0016 WIN-F1d. What kind of term `root` is (see `GuardShape`).
+proc guardShape*(root: Z3Bool; cap = high(int)): GuardShape =
+  ## RFC-0016 WIN-F1d. What kind of term `root` is (see `GuardShape`), and
+  ## how heavy; stops at `cap`.
   let ctx = root.ctx
   let probe = mkIntVar(ctx, "__f1d_ground_probe")
   let uninterp = ord(Z3_get_decl_kind(ctx.raw,
@@ -321,8 +330,11 @@ proc guardShape(root: Z3Bool): GuardShape =
     let id = astId(ctx, t)
     if id in seen: continue
     seen.incl id
+    result.weight += 1
     case Z3_get_ast_kind(ctx.raw, t)
     of Z3_APP_AST:
+      if Z3_is_string(ctx.raw, t):
+        result.weight += int(Z3_get_string_length(ctx.raw, t))
       let app = Z3_to_app(ctx.raw, t)
       if ord(Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw, app))) ==
          uninterp: result.ground = false
@@ -330,8 +342,10 @@ proc guardShape(root: Z3Bool): GuardShape =
         stack.add Z3_get_app_arg(ctx.raw, app, cuint(i))
     of Z3_NUMERAL_AST: discard
     else:
-      return GuardShape(plain: false, ground: false, nodes: seen.len)
-  result.nodes = seen.len
+      return GuardShape(plain: false, ground: false, weight: result.weight)
+    if result.weight >= cap:
+      result.big = true
+      return
 
 proc decideGuardBySolver(cond: Z3Bool; rlimit: uint; ground: bool): Z3_lbool =
   ## RFC-0016 WIN-F1d. A guard by solver checks under `rlimit`: `not
@@ -374,19 +388,27 @@ proc foldedBoolValue*(b: Z3Bool; timeoutMs: uint = simplifyTimeoutMs;
   ##
   ## RFC-0016 WIN-F1d. A simplifier cut at its wall-clock bound returns its
   ## input (named by nothing), which would make this verdict depend on the
-  ## host's speed. A GROUND `b` that came back as it went in is decided by
-  ## solver checks under an rlimit (units, the same on every host): `not b`
-  ## unsat is true, `b` unsat is false (valid or unsatisfiable over every
-  ## value of its free constants, so sound on any path). A FREE `b` is asked
-  ## the same way once it has `freeGuardAskNodes` subterms: a cut simplify
-  ## would otherwise leave a guard open that the default folds. A `b` with a
-  ## bound variable or a quantifier is not asked.
+  ## host's speed. So the bound is only applied where it cannot matter:
+  ## - a plain guard lighter than `guardSimplifyWeight` is simplified with NO
+  ##   timeout (`timeoutMs` is not consulted), so it cannot be cut;
+  ## - a heavier one is simplified under `timeoutMs`; one that came back as it
+  ##   went in (`astId` equal: a cut simplify returns its input, nothing else
+  ##   does) and is ground, or free and plain, is decided by solver checks
+  ##   under an rlimit (units, the same on every host): `not b` unsat is true,
+  ##   `b` unsat is false (valid or unsatisfiable over every value of its free
+  ##   constants, so sound on any path);
+  ## - a guard with a bound variable, lambda or quantifier is not asked and
+  ##   keeps the bound: a cut one is open (the path-sensitive default).
+  ## `guardSimplifyWeight` only moves cost between those routes.
+  let small = guardShape(b, guardSimplifyWeight)
+  if not small.big and small.plain:
+    return Z3_get_bool_value(b.ctx.raw, simplifyBounded(b, high(uint32).uint).raw)
   let s = simplifyBounded(b, timeoutMs)
   let v = Z3_get_bool_value(s.ctx.raw, s.raw)
   if v != Z3_L_UNDEF: return v
   if astId(b.ctx, s.raw) == astId(b.ctx, b.raw):
     let sh = guardShape(b)
-    if sh.ground or (sh.plain and sh.nodes >= freeGuardAskNodes):
+    if sh.plain:
       return decideGuardBySolver(b, rlimit, sh.ground)
   v
 

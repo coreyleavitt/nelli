@@ -381,6 +381,10 @@ proc fieldwiseEq(a, b: IRExpr): bool =
     a.strOp == b.strOp and fieldwiseEqExprSeq(a.strArgs, b.strArgs) and
       fieldwiseEq(a.strRetTy, b.strRetTy)
   of iekGetCurrentExn, iekGetCurrentExnMsg: true
+  of iekGetCurrentExnCell: fieldwiseEq(a.exnCellTy, b.exnCellTy)
+  of iekInFlightExnOf:
+    a.exnOfTy == b.exnOfTy and a.exnOfSlot == b.exnOfSlot and
+      a.exnOfExact == b.exnOfExact
   of iekBorrowOp:
     a.borrowOp == b.borrowOp and fieldwiseEq(a.borrowLhs, b.borrowLhs) and
       fieldwiseEq(a.borrowRhs, b.borrowRhs) and
@@ -763,6 +767,8 @@ proc sStrOpUnsupportedWithRetTy(): IRExpr =
           retTy = tInt(64, true))
 proc sGetCurrentExn(): IRExpr = mkGetCurrentExn()
 proc sGetCurrentExnMsg(): IRExpr = mkGetCurrentExnMsg()
+proc sGetCurrentExnCell(): IRExpr = mkGetCurrentExnCell(tRef(tInt(23, false)))
+proc sInFlightExnOf(): IRExpr = mkInFlightExnOf("ErrT", "e", true)
 proc sLambda(): IRExpr =
   mkLambda(99999'i64, 7,
     @[IRParam(name: "p1", ty: tInt(16, false), rangeLo: -5, rangeHi: 99,
@@ -905,6 +911,16 @@ suite "R6 emit round-trip -- IRExpr kinds":
     check fieldwiseEq(sGetCurrentExn(), roundtripExpr(sGetCurrentExn()))
   test "iekGetCurrentExnMsg":
     check fieldwiseEq(sGetCurrentExnMsg(), roundtripExpr(sGetCurrentExnMsg()))
+  test "iekGetCurrentExnCell (RFC-0016 PRC-38h, the cell's ref type)":
+    let reconstructed = roundtripExpr(sGetCurrentExnCell())
+    check fieldwiseEq(sGetCurrentExnCell(), reconstructed)
+    check reconstructed.exnCellTy.kind == itRef
+  test "iekInFlightExnOf (RFC-0016 PRC-38b/38c, type id, slot, exact)":
+    let reconstructed = roundtripExpr(sInFlightExnOf())
+    check fieldwiseEq(sInFlightExnOf(), reconstructed)
+    check reconstructed.exnOfTy == "ErrT"
+    check reconstructed.exnOfSlot == "e"
+    check reconstructed.exnOfExact
   test "iekLambda (params via emitParam idiom, body, captures, retTy)":
     check fieldwiseEq(sLambda(), roundtripExpr(sLambda()))
   test "iekClosureCall":
@@ -974,6 +990,8 @@ suite "R6 emit round-trip -- IRExpr kinds":
         discard  ## "StrOpKinds shared arm" (2 tests: plain + strOp payload)
       of iekGetCurrentExn: discard               ## "iekGetCurrentExn"
       of iekGetCurrentExnMsg: discard            ## "iekGetCurrentExnMsg"
+      of iekGetCurrentExnCell: discard           ## "iekGetCurrentExnCell"
+      of iekInFlightExnOf: discard               ## "iekInFlightExnOf"
       of iekLambda: discard                      ## "iekLambda"
       of iekClosureCall: discard                 ## "iekClosureCall"
       of iekSeqLit: discard                      ## "iekSeqLit"

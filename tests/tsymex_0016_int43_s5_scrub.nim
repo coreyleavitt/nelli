@@ -33,7 +33,7 @@ proc sutDeepThenWritten() =
 
 suite "INT-43 slice 5: the replay child scrubs its own frames":
   test "version floor":
-    check parseInt(symexWalkerVersion) >= 281
+    check parseInt(symexWalkerVersion) >= 1034
 
   test "an unwritten read after a deep call is confirmed, never trusted":
     let r = pinFind(sutDeepThenRead, tLabel("z"))

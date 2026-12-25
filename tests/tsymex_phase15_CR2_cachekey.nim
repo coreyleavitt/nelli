@@ -2108,7 +2108,8 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 1005
     # RFC-0016 WIN-F3b (1005->1023): fmod by a ground divisor takes the residue path above the divisor's trailing zeros. The same results, a different circuit.
     check parseInt(symexWalkerVersion) >= 1023
-    check symexWalkerVersion == "1023"
+    # RFC-0016 WIN-F3b (1023->1026): the byte image drops the identity of a whole cell and an int2bv leaf reads back as its Int term. The same values, a different query.
+    check symexWalkerVersion == "1026"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

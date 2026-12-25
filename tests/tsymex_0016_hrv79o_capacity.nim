@@ -88,6 +88,33 @@ proc p1d(a: int) =
   let g = proc (): int = (var t = s; discard t.pop; s = t; 5)
   s[3] = g()
   if s.len == 3 and s[2] == 5: symexTarget("hit")
+proc d7s(a: int) =      # shrink to 1 then regrow to 2 inside the buffer: capacity 4
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = s; t.setLen(1); t.setLen(2); s = t; 5)
+  s[3] = g()
+  if s.len == 2 and s[1] == 0: symexTarget("hit")
+proc d7sd(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = s; t.setLen(1); t.setLen(2); s = t; 5)
+  s[3] = g()
+  if s.len == 2 and s[1] == 2: symexTarget("hit")
+proc uu(a: int) =       # the spare store shows through a setLenUninit regrow
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = s; t.delete(0); s = t; 5)
+  s[3] = g()
+  s.setLenUninit(4)
+  if s[3] == 5: symexTarget("hit")
+proc uud(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = s; t.delete(0); s = t; 5)
+  s[3] = g()
+  s.setLenUninit(4)
+  if s[3] == 0: symexTarget("hit")
+
 let capKey = cellKey(faGeneric, "hrv79o")
 
 suite "HRV-79o S1: the capacity of a seq":
@@ -119,3 +146,13 @@ suite "HRV-79o S2: setLen, pop and setLenUninit carry the capacity":
   test "pop keeps the capacity":
     check pinFind(p1, tLabel("hit")).status == sxSat
     check pinFind(p1d, tLabel("hit")).status == sxUnsat
+
+suite "HRV-79o S2b: a spare store through a setLen regrow and a setLenUninit":
+  test "a shrink then a regrow inside the buffer: the store at 3 is spare":
+    check pinFind(d7s, tLabel("hit")).status == sxSat
+    check pinFind(d7sd, tLabel("hit")).status == sxUnsat
+    check symexFind(d7s, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
+  test "a setLenUninit regrow shows the spare store":
+    check pinFind(uu, tLabel("hit")).status == sxSat
+    check pinFind(uud, tLabel("hit")).status == sxUnsat

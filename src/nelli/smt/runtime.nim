@@ -2528,7 +2528,10 @@ proc walkSetLenArm(stmt: IRStmt, paths: seq[Path],
         var envIn = env2
         envIn[stmt.slRetName] = mkSeqSV(newLen, seqArrs(baseSV),
           baseSV.seqElemTy).withSeqCapOf(baseSV)
-        survivors.add forkPath(p, p.pc & @[inCap], envIn)
+        let inFolded = foldedBoolValue(inCap)
+        if inFolded != Z3_L_FALSE:
+          survivors.add forkPath(p, p.pc & @[inCap], envIn)
+        if inFolded == Z3_L_TRUE: continue   # the capacity holds it: no realloc side
         let dOut = w.degrade(feUnsupportedOp,
           locPrefix & "`setLenUninit` growing a seq past its buffer capacity " &
           "reallocates and leaves the new slots uninitialised -- path " &
@@ -4774,7 +4777,11 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         lowerInExpr(p, stmt.lvalue, w, letProto)
       for cp in drainScalarRaiseForks(pb, w):   ## R16-3: parseInt + div/mod-by-zero raise forks
         var newEnv = cp.env
-        newEnv[stmt.lname] = (if stmt.lvalue.kind == iekVar and lv.kind == svSeq:
+        # RFC-0016 HRV-79o: the read `setLen` makes of its receiver
+        # (`parseSetLen`'s `setLenOld`) is the receiver's own buffer, not a
+        # `=dup`: its capacity is the receiver's, whatever its length.
+        newEnv[stmt.lname] = (if stmt.lvalue.kind == iekVar and lv.kind == svSeq and
+                                 not stmt.lname.startsWith("__sym_setLenOld_"):
                                 seqCapNamed(lv, none(SymVal), false)
                               else: lv)
         out2.add forkPath(cp, cp.pc, newEnv)

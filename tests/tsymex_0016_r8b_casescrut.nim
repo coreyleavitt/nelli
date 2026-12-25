@@ -104,6 +104,9 @@ proc rK2(v: int): int =
   result += n
 nsut(sK2, rK2, 202)
 
+type Holder = object
+  f: proc(): int {.closure.}
+
 proc rK3(v: int): int =
   var n = v
   let h = Holder(f: proc(): int =

@@ -9701,3 +9701,21 @@ Mutations (each in a detached worktree of 32f38c5b, run under re-exec on its nar
 - `fileDeclaresHook` returns true: prc_nestvar_c rc=1 (`a nested axis through a ref, fieldChecks off`), wini4_ptrwire rc=1 (5 failed, "of a type whose module declares a hook"). RED.
 
 Traps: the three decline texts for a `ptr` aliasing something are distinct ("into memory another value...", "at the address of a `ref` cell", "at the address of a `ptr`'s cell") and `wini4_alias` accepts the first two families by substring; a future re-pointing must keep the same-offset arithmetic exact or keep declining.
+
+## 2026-12-25 -- WIN-I5: a re-executed replay child re-points a by-value ptr global at its own copy of the object it overlaps (walker 1019 -> 1021)
+
+Design: `replaywire` writes a `ptr` whose pointee lies wholly inside a handed variable (`WireWriter.globals`, registered by `wireHold`) or a ref cell the wire carries (`WireWriter.known`, filled by a scouting pass) as `-2, kind, index, offset` instead of a by-value cell. The child records it in `WireReader.fixes` and `wireResolve` (run after every global is read; `wireNoteGlobal` registers the child's globals first) points it at base + offset in its own copy, so aliasing holds both ways. A ptr written ahead of its ref cell carries a patched 8-byte id (`patches`, `patchCell`); `wireFinish` declines if that cell is never written. `replay_emit` runs the write sequence once into a lenient scout writer (errors ignored), then the real one with `known` copied over. Still declined by name: a pointee straddling a span ("across the edge"), a pointee inside a string or seq buffer, a ptr inside a seq element (its place moves), unchecked arrays and handles. Walker 1019 -> 1021 (CR2 exact pin and floor pin in wini4_alias).
+
+Tests: `wini4_alias` cases a to d now confirm and refute as native; (e) second field of a ref global's cell (5 procs, both name orders); (f) straddle pin (re-exec declines "across the edge", fork agrees with native). `wini4_ptrwire`'s "pointer into another variable" case was the decline this row removes: now confirmed plus a refuting twin (`intoGlobalNe`); its header comment reworded.
+
+RED (base 971c2701 + the new alias test, c, re-exec): rc=1, cases a to e replay "not marshallable ... (a copy would drop the aliasing)". GREEN: wini4_alias rc=0 (c, re-exec).
+
+Mutations (detached worktree of 971c2701 plus the change, c, re-exec; worktree removed): A, the resolver ignores the offset: wini4_alias rc=1 (8 "nativeReaches", 6 "not nativeReaches" failures). B, the resolver points at a fresh alloc0 cell: rc=1 (same counts). Both RED.
+
+Results (Z3 5.1.0, eos; family = cr1_sharedenv, hrv86_knowngaps, int15_ctrlc, int30_wire, k10at_target, k2f3_scan, k6c_round, prc02_reexec, w3z_r10_nestedreplay, wini4_alias, wini4_hooktext, wini4_ptrwire, prc15e_letnew, prc15f_paramglobal, k9d_let_global, prc_nestvar_c):
+- c re-exec: ptrwire and alias rc=0 (i5z-rxc); cpp re-exec: ptrwire and alias rc=0 (i5z-rxp); c fork: both rc=0 (i5z-fkc); cpp fork, the full 16-test family: all rc=0 (i5z-fkp). Earlier family batches on c (re-exec and fork) were rc=0 except ptrwire rc=1, which asserted the old decline text and is the intended change.
+- The earlier cpp ptrwire rc=0 (er-i5-rxp) is not a backend divergence: that batch was snapshotted at 04:01:59, after the ptrwire test edit (04:01:09), so it ran the new text; the c batches (01:25, 01:48) ran the old one. Re-run on the same final tree, c and cpp agree (confirmed).
+- crosswin: `dt-crosswin.sh c tests/tsymex_0016_wini4_alias.nim` rc=0.
+- c audits: n36_raise_class_audit, d3b_walklog, k9d_census, crh07_rawhold_census, d3_include_census, CR2_cachekey rc=0. allowlist_ceilings rc=1 (`skipsites.txt: 96 entries are below the ceiling 98`) and k9c_census rc=1 (`tsymex_0016_winh3_setjmp.nim:57`): both identical at base 971c2701 (i5z-base), so not caused by this row; fixed on the rfc-0016-stack branch and expected to resolve at integration. No allowlist or ceiling was touched.
+
+Traps: the scouting pass must stay lenient and its ref-cell set must match what the real pass writes (an unwritten cell declines via `wireFinish`); offsets are validated against sizes; a ptr aliases only when the other object is in the footprint (the straddle pin names `gSo` in its procs).

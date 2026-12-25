@@ -3,9 +3,11 @@
 ## by value: the pointee crosses like a `ref`'s, with identity (two pointers to
 ## one cell are one cell in the child), and the child allocates a cell of its
 ## own that holds the value. The decline is kept, by name, only for a pointee
-## that is not data a copy can stand for: an untyped pointer (a handle), an
-## unchecked array (a buffer of no known length), and memory another variable
-## the replay is handed also holds (a copy would drop the aliasing).
+## that is not data a copy can stand for: an untyped pointer (a handle) and an
+## unchecked array (a buffer of no known length). A pointee that lies inside
+## another variable the replay is handed (WIN-I5) is no longer declined: the
+## child re-points it at its own copy of that variable, at the same offset (see
+## tsymex_0016_wini4_alias, which also pins the pointee that straddles the edge).
 ##
 ## Every confirmation is the one a forked child gives (it is the host's own
 ## process); the declines are named only where the child is re-executed.

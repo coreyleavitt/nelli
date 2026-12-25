@@ -25,8 +25,8 @@ when haveCpp:
   proc putm(b: Box) {.importcpp: "(*(long long*)#) = 7", nodecl, symexOpaque.}
 
 when haveDyn:
-  proc zeroOut(b: Box; n: csize_t)
-    {.importc: "bzero", dynlib: "libc.so.6", symexOpaque.}
+  proc copyCell(src, dst: Box; n: csize_t)
+    {.importc: "bcopy", dynlib: "libc.so.6", symexOpaque.}
   proc setByte(b: Box; c: cint; n: csize_t): pointer
     {.importc: "memset", dynlib: "libc.so.6", symexOpaque, discardable.}
   proc resF(n: int) =
@@ -45,13 +45,13 @@ template hitProcs(nm, nmr, call: untyped) =
     let b {.inject.} = Box(v: 5)
     call
     if n >= 0 and n <= 1_000_000 and b.v >= 0 and b.v <= 1_000_000 and
-       b.v != 7 and b.v != 0 and b.v + n == 1_000_000: symexTarget("hit")
+       b.v != 7 and b.v + n == 1_000_000: symexTarget("hit")
 
 when haveCpp:
   hitProcs(cppF, cppFr, put(b))
   hitProcs(cppM, cppMr, putm(b))
 when haveDyn:
-  proc dynSet(b: Box) = zeroOut(b, 8)
+  proc dynSet(b: Box) = copyCell(Box(v: 7), b, 8)
   hitProcs(dynF, dynFr, dynSet(b))
 
 proc hinted(r: SymexResult; k: SymexErrorKind): bool =
@@ -85,8 +85,8 @@ suite "WIN-F3f":
   when haveDyn:
     test "dynlib: a hit the foreign effect allows is a confirmed sat":
       let b = Box(v: 5)
-      zeroOut(b, 8)
-      check b.v == 0
+      copyCell(Box(v: 7), b, 8)
+      check b.v == 7
       let r = pinFind(dynF, tLabel("hit"))
       checkpoint $r.status & " " & show(r.errors)
       check r.status == sxSat

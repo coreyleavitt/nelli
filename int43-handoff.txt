@@ -5,3 +5,11 @@ Local c: ctxleak green. eos 5.1 c: s8by, ctxleak, CR2_cachekey, s8ckr_threadstat
 eos 4.13.4 c: ctxleak rc=0; s8by 219 now passes; 290 still FAILS: w.units 5,992,405 vs pin 786,490 (unchanged from before the fix, so not leak-caused). Not re-pinned. Needs its own row.
 No walker change, no version bump. s8by header ("threads release their contexts") is now true; left unchanged.
 Not run: cpp, universe, d3_include_census.
+
+INT-43 slice 2a/2b (explicit pipeline), branch wip/w7-int43
+2a a5715c02 (RED, base querySolver): tests/tsymex_0016_int43_memregime.nim, c local, Z3 5.1: SAT twin 72,126 units -> 876,300 with 8x3000-const ballast; static pin and >=1032 floor failed. UNSAT twin (3,995,989 prime): equal units at base (no regime flip), so it is a guard not a RED witness.
+2b 759efff2 (GREEN): src/nelli/smt/pipeline.nim, querySolver -> newSolverFromTactic(nelliDefaultPipeline); theoryFreeSimple + threadvar deleted; walker 994->1032; CR2 pin; census.
+Local c green: memregime, CR2, d3_include_census, ctxleak, s8r_theoryfree.
+eos c: 5.1 (i43p-51) memregime, CR2 rc=0; s8by rc=1: only line 289 w.units 3,057,125 vs pin 3,062,336 (line 219 exact). 4.13.4 (i43p-413) memregime, CR2 rc=0; s8by only line 290 w.units 5,875,054 vs pin 786,490 (was 5,992,405 at base). Not re-pinned (slice 2c).
+Doc corrections: (1) tactic is reduce-bv-size, not bv-size-reduction. (2) lia2card.max_range/max_ite_nesting and smt preprocess=false are rejected by Z3_tactic_using_params as unknown parameters (descrs: lia2card has compile_equality only): omitted, so lia2card runs with its own defaults on both Z3s (differs from 5.1's default arm). (3) bv-divrem-bounds IS registered on 5.1 (omitted by decision). (4) string_solver unprefixed works on 5.1 via the tactic param (pinned); 4.13.4 pinned on eos. (5) census needed BOTH a slvAllowed line ("./pipeline") and a noWalkerSites row; both are import/leaf registrations, no exemption of a finding. (6) eosrun413.sh takes <wt> <label> c <names> (backend arg required).
+Mutation: see commit/report (detached scratch worktree, querySolver -> newSolver).

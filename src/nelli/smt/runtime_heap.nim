@@ -788,6 +788,45 @@ proc multiImageStore(ctx: Z3Context; p: Path; ty: IRType; refAst: Z3AnyAst;
       for i in cells.len div 2 ..< cells.len: img[i] = mkBitVec[64](-1'i64)
     imageStore(ctx, p, cells, refAst, img)
 
+proc badByteKey(ty: IRType; xi: int): string =
+  ## RFC-0016 W-71h. The heap holding axis `xi`'s `badByte` (a bool nested
+  ## discriminator whose raw byte is no bool): the flag is not a field of the
+  ## cell, so it rides a heap of its own, as the active member does.
+  refPointeeTypeId(ty) & "__@bad." & ty.mvAxes[xi].discName
+
+proc multiBadStore(ctx: Z3Context; p: Path; ty: IRType; refAst: Z3AnyAst;
+                   v: SymVal) =
+  ## The value's `badByte` flags go to the cell. An axis that holds none and
+  ## whose heap does not exist writes nothing (the flag is false there); one
+  ## whose heap exists is overwritten (a write of a bool resets it).
+  let boolTy = IRType(kind: itBool)
+  let refSort = allocRefSort(ctx, ty)
+  for xi in 0 ..< ty.mvAxes.len:
+    if xi >= v.mvAxes.len or ty.mvAxes[xi].parentTags.len == 0: continue
+    let key = badByteKey(ty, xi)
+    let b = v.mvAxes[xi].badByte
+    if b.isNone and not p.heaps.hasKey(key): continue
+    let cell = heapCellArrays(ctx, p, key, refSort, boolTy)
+    for c in heapCellStore(ctx, cell, refAst,
+                           SymVal(kind: svBool, bo: (if b.isSome: b.get
+                                                     else: mkBool(false))),
+                           boolTy):
+      heapPut(p, c.key, c.arr, hwStore)
+
+proc multiBadLoad(ctx: Z3Context; p: Path; ty: IRType; refAst: Z3AnyAst;
+                  v: var SymVal) =
+  ## `multiBadStore`'s inverse: an axis whose flag heap exists on `p` carries
+  ## the cell's flag; every other has none.
+  let boolTy = IRType(kind: itBool)
+  let refSort = allocRefSort(ctx, ty)
+  for xi in 0 ..< ty.mvAxes.len:
+    if xi >= v.mvAxes.len or ty.mvAxes[xi].parentTags.len == 0: continue
+    let key = badByteKey(ty, xi)
+    if not p.heaps.hasKey(key): continue
+    let cell = heapCellArrays(ctx, p, key, refSort, boolTy)
+    let sv = heapCellSelect(ctx, cell, refAst, boolTy)
+    if sv.kind == svBool: v.mvAxes[xi].badByte = some(sv.bo)
+
 proc multiVariantCellValue(ctx: Z3Context; p: Path; ty: IRType;
                            refAst: Z3AnyAst): SymVal =
   ## RFC-0005 S8cb (item 3). The multi-axis case object held at `refAst` on
@@ -839,6 +878,7 @@ proc multiVariantCellValue(ctx: Z3Context; p: Path; ty: IRType;
                            imageSelect(ctx, cells, refAst))
     if img.isSome: result.mvImage = img.get
   multiActiveLoad(ctx, p, ty, refAst, result)   # RFC-0016 PRC-53f
+  multiBadLoad(ctx, p, ty, refAst, result)      # RFC-0016 W-71h
 
 proc multiVariantCellStore(ctx: Z3Context; p: Path; ty: IRType;
                            refAst: Z3AnyAst; v: SymVal) =
@@ -878,6 +918,7 @@ proc multiVariantCellStore(ctx: Z3Context; p: Path; ty: IRType;
   # RFC-0016 PRC-53f (cpp): the member last written of each axis, which
   # PRC-53d declined here (`divergedActive`).
   multiActiveStore(ctx, p, ty, refAst, v)
+  multiBadStore(ctx, p, ty, refAst, v)          # RFC-0016 W-71h
 
 proc objectCellValue(ctx: Z3Context; p: Path; ty: IRType;
                      refAst: Z3AnyAst): SymVal =
@@ -4145,15 +4186,25 @@ proc multiRefImageRead(ptrExpr: IRExpr; mv: IRType; axIx: int; field: string;
         inCond = if g.isSome: g.get and tagSel else: tagSel
       let outCond = not inCond
       if guardLiteral(outCond) == glFalse:
-        inArm.add cp
+        var allIn = cp
+        if isDisc and val.mvAxes[axIx].badByte.isSome:
+          # RFC-0016 W-71h: a bool discriminator whose byte an out-of-arm
+          # write left no bool is undefined to read, in its branch as well.
+          let bb = val.mvAxes[axIx].badByte.get
+          decideUndefined(allIn, UbKind(ubIndeterminateRead), bb,
+            "a read of a `bool` discriminator whose byte is neither 0 nor 1", w)
+          allIn = forkPath(allIn, allIn.pc & @[not bb], allIn.env)
+        inArm.add allIn
         continue
       var exactVal: Option[SymVal]
       var inR = mkBool(true)
+      var badRead: Option[Z3Bool]   # W-71h: a bool disc whose byte is no bool
       if isDisc:
         let dd = discFromImage(lay.get, mv, axIx, val.mvImage)
         if dd.isSome:
           exactVal = some(dd.get.d)
           inR = dd.get.inR
+          badRead = dd.get.bad
       else:
         let tp = vl.multiAccessPlace(lay.get, axIx, tags, field)
         if tp.isSome:
@@ -4166,6 +4217,12 @@ proc multiRefImageRead(ptrExpr: IRExpr; mv: IRType; axIx: int; field: string;
         var envX = cp.env
         envX[retName] = exactVal.get
         var ex = forkPath(cp, cp.pc & @[outCond, inR], envX)
+        if badRead.isSome:
+          # RFC-0016 W-71h: a load of a bool whose byte is neither 0 nor 1
+          # is undefined (`ubIndeterminateRead`); the rest reads `byte == 1`.
+          decideUndefined(ex, UbKind(ubIndeterminateRead), badRead.get,
+            "a read of a `bool` discriminator whose byte is neither 0 nor 1", w)
+          ex = forkPath(ex, ex.pc & @[not badRead.get], ex.env)
         let part = unwrittenIn(exactVal.get, simplified = true)
         # W-71f slice E: a mask the simplifier leaves unfolded (a nested
         # discriminator under a ka-chain) is no observation when the value is
@@ -4189,7 +4246,13 @@ proc multiRefImageRead(ptrExpr: IRExpr; mv: IRType; axIx: int; field: string;
       # the in-branch side: a path the solver refutes goes no further (the
       # view arm's own out-of-branch decline on it would be recorded all the
       # same)
-      let inPath = forkPath(cp, cp.pc & @[inCond], cp.env)
+      var inPath = forkPath(cp, cp.pc & @[inCond], cp.env)
+      if isDisc and val.mvAxes[axIx].badByte.isSome and
+         not pathInfeasible(ctx, inPath, w.settings):
+        let bb = val.mvAxes[axIx].badByte.get
+        decideUndefined(inPath, UbKind(ubIndeterminateRead), bb,
+          "a read of a `bool` discriminator whose byte is neither 0 nor 1", w)
+        inPath = forkPath(inPath, inPath.pc & @[not bb], inPath.env)
       if not pathInfeasible(ctx, inPath, w.settings): inArm.add inPath
 
 proc multiRefImageWrite(stmt: IRStmt; mv: IRType; axIx: int;
@@ -4443,6 +4506,7 @@ proc multiRefDiscWrite(stmt: IRStmt; mv: IRType; axIx: int;
           let boxed = new(SymVal)
           boxed[] = newDisc
           nv.mvAxes[axIx].disc = boxed
+          nv.mvAxes[axIx].badByte = none(Z3Bool)   # W-71h: a written value
           nv.mvImage = mm.get.image
           multiVariantCellStore(ctx, child, mv, refAst, nv)
           # W-71f item 7: a field read from bytes no write reached carries its

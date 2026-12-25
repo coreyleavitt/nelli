@@ -3364,6 +3364,7 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
     var declinedSide: seq[Path]
     var exactCond: Option[Z3Bool]   # the out-of-arm side the bytes answer
     var exactVal: SymVal
+    var exactBad: Option[Z3Bool]   # W-71h: the out-of-arm read's bool byte is no bool
     var cppWrite = false
     var activeOk: Option[Z3Bool]   # int6-f: a checked read's active member
     if fieldsUnchecked():
@@ -3427,6 +3428,7 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
                                      recv.mvImage)
               if dd.isSome:
                 exactCond = some(outOfArmCond and dd.get.inR)
+                exactBad = dd.get.bad
                 exactVal = dd.get.d
                 declinedCond = outOfArmCond and not dd.get.inR
           elif nestedDisc.isNone:
@@ -3525,11 +3527,29 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
       var inArm = forkPath(pM, pM.pc & @[inArmCond] &
                              (if activeOk.isSome: @[activeOk.get] else: @[]),
                            newEnv)
+      var badIx = -1
+      if recv.kind == svMultiVariant and not stmt.vfWrite:
+        for xi, ax in recv.mvAxes:
+          if ax.discName == stmt.vfFieldName and ax.parentTags.len > 0 and
+             ax.badByte.isSome:
+            badIx = xi
+            break
+      if badIx >= 0:
+        # RFC-0016 W-71h: a read of a bool discriminator whose byte (an
+        # out-of-arm write left it) is neither 0 nor 1 is undefined.
+        let bb = recv.mvAxes[badIx].badByte.get
+        decideUndefined(inArm, UbKind(ubIndeterminateRead), bb,
+          "a read of a `bool` discriminator whose byte is neither 0 nor 1", w)
+        inArm = forkPath(inArm, inArm.pc & @[not bb], inArm.env)
       survivors.add (if stmt.vfWrite: inArm else: observed(inArm, bound, w))
     if exactCond.isSome:
       var envX = pM.env
       envX[stmt.vfRetName] = exactVal
       var exact = forkPath(pM, pM.pc & @[exactCond.get], envX)
+      if exactBad.isSome:
+        decideUndefined(exact, UbKind(ubIndeterminateRead), exactBad.get,
+          "a read of a `bool` discriminator whose byte is neither 0 nor 1", w)
+        exact = forkPath(exact, exact.pc & @[not exactBad.get], exact.env)
       survivors.add (if stmt.vfWrite: exact else: observed(exact, exactVal, w))
   exact(survivors)
 

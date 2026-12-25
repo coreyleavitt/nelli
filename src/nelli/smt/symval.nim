@@ -511,6 +511,13 @@ type
       ## the member of this axis's union last written, which an unchecked
       ## discriminator write leaves where it was. nil: the discriminator's own
       ## arm (a construction, a free parameter, a default, a cell load).
+    badByte*:       Option[Z3Bool]
+      ## RFC-0016 W-71h (c, `--fieldChecks:off`). A bool nested discriminator
+      ## read out of the byte image: the condition that its raw byte is
+      ## neither 0 nor 1. The value is exact (`byte == 1`); a READ of it where
+      ## the byte is one of those is `ubIndeterminateRead` (a C `bool`), the
+      ## store that left it a plain store. none: every byte is a value of the
+      ## discriminator (an enum, a constructed or written bool).
     parentTags*:    seq[int]
       ## RFC-0016 PRC-NESTVAR. `VariantAxis.parentAxis`/`parentTags` of the
       ## axis this value's axis was built from: the axis is readable only
@@ -970,6 +977,11 @@ proc sameSymVal*(a, b: SymVal): bool =
       if a.mvAxes[xi].disc == nil or b.mvAxes[xi].disc == nil or
          not sameSymVal(a.mvAxes[xi].disc[], b.mvAxes[xi].disc[]) or
          a.mvAxes[xi].armFields.len != b.mvAxes[xi].armFields.len:
+        return false
+      # RFC-0016 W-71h: so is the bool byte's badness
+      if a.mvAxes[xi].badByte.isSome != b.mvAxes[xi].badByte.isSome or
+         (a.mvAxes[xi].badByte.isSome and
+          not same(a.mvAxes[xi].badByte.get, b.mvAxes[xi].badByte.get)):
         return false
       # RFC-0016 PRC-53d: the active member is part of the value
       if (a.mvAxes[xi].active == nil) != (b.mvAxes[xi].active == nil) or

@@ -4262,7 +4262,11 @@ proc iteSV*(cond: Z3Bool, t, e: SymVal): SymVal =
         armFields: iteArms(cond, ta.armFields, ea.armFields),
         armFieldNames: ta.armFieldNames, parentAxis: ta.parentAxis,
         active: iteActive(cond, ta.active, ta.disc, ea.active, ea.disc),
-        parentTags: ta.parentTags)
+        parentTags: ta.parentTags,
+        # RFC-0016 W-71h: the flag of whichever side the merge selects
+        badByte: (if ta.badByte.isNone and ea.badByte.isNone: none(Z3Bool)
+                  else: some(ite(cond, ta.badByte.get(mkBool(false)),
+                                 ea.badByte.get(mkBool(false))))))
     SymVal(kind: svMultiVariant, mvObjectName: t.mvObjectName, mvAxes: axes,
            mvPlainFields: plain, mvPlainFieldNames: t.mvPlainFieldNames,
            mvImage: iteImage(cond, t.mvImage, e.mvImage))

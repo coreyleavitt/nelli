@@ -492,8 +492,7 @@ suite "PRC-NESTVAR-i: an out-of-arm write over an active nested discriminator":
     want(wZbadN, sxUnsat)
     want(rZbad, sxSat)
     want(rZbadN, sxUnsat)
-    when not defined(cpp):
-      pinDecline(bBad, objCell, feUnsupportedOp, needle = "C `bool`")
+    want(bBad, sxSat)   # W-71h: the store is exact; a read of it is UB (nestvar_j)
   test "through a ref":
     want(rZ, sxSat)
     want(rZn, sxUnsat)

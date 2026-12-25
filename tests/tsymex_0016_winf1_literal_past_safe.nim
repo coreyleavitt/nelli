@@ -87,7 +87,7 @@ proc judged(name: string): string =
 
 suite "RFC-0016 WIN-F1: a literal subject past the safe length":
   test "the walker is at or past the WIN-F1 version":
-    check parseInt(symexWalkerVersion) >= 1007
+    check parseInt(symexWalkerVersion) >= 1008
 
   test "match on a 100000-byte literal ends, declining by name (the hit side)":
     let o = judged("hit")

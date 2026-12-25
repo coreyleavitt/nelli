@@ -1,0 +1,72 @@
+## RFC-0016 WIN-F1d -- an unanchored regex search over a concrete subject is
+## one pass over it, not an attempt per start position.
+##
+## `concreteEntry` re-runs the attempt at every start the first-byte filter
+## admits: `find(re"(a|b)*c")` over `"ab" * n` fails at every start and cost
+## 0.05 s at 1000 bytes, 141 s at 3000. `linearEntry` reads the same call off
+## the search language the Z3 encoding is verified against, run once with the
+## marks placed at every offset. It must agree with `concreteEntry` wherever
+## both read the call, and read a 100000-byte subject at once.
+import std/[unittest, strutils, times]
+import nelli/symex
+import nelli/smt/canonicalize
+import nelli/smt/pcre_syntax
+import nelli/smt/pcre_select
+import nelli/smt/regex_parser
+
+const entries = ["contains", "find", "findBoundsFirst", "findBoundsFirstCap",
+                 "findBoundsLast"]
+const patterns = ["(a|b)*c", "a+b", "b*", "^a", "a$", "(?m)^b", "a|bc",
+                  "(?:ab)*$", "c?", "[ab]{2}c", "\\Aab", "x*y"]
+const subjects = ["", "a", "ab", "abc", "bab", "ababab", "abab\n", "cc",
+                  "b\nab", "aabbc", "xxy", "ccab"]
+
+proc spec(entry, pat: string): (RegexSpec, PcreParse) =
+  let sp = RegexSpec(entry: entry, flag: "re", pattern: pat)
+  (sp, walkerSpec(sp))
+
+suite "RFC-0016 WIN-F1d: linearEntry reads a search in one pass":
+  test "the walker is at or past the WIN-F1d version":
+    check parseInt(symexWalkerVersion) >= 1008
+
+  test "linearEntry agrees with concreteEntry wherever both read the call":
+    var compared = 0
+    for e in entries:
+      for p in patterns:
+        let (sp, pr) = spec(e, p)
+        for s in subjects:
+          for st in 0 .. s.len:
+            let l = linearEntry(sp, pr, s, st)
+            if not l.ok: continue
+            let c = concreteEntry(sp, pr, s, st)
+            if not c.ok: continue
+            inc compared
+            checkpoint e & " " & p & " " & s.escape & " @" & $st
+            check (l.b, l.i) == (c.b, c.i)
+    check compared > 500
+
+  test "RED/GREEN: a 100000-byte search that fails at every start is exact":
+    let s = "ab".repeat(50000)
+    let (sp, pr) = spec("find", "(a|b)*c")
+    let t0 = epochTime()
+    let l = linearEntry(sp, pr, s, 0)
+    let dt = epochTime() - t0
+    checkpoint "secs=" & $dt
+    check l.ok
+    check l.i == -1
+    check dt < 30.0
+
+  test "a 100000-byte hit is exact too":
+    let s = "ab".repeat(49999) & "abc"
+    let (sp, pr) = spec("find", "(a|b)*c")
+    let l = linearEntry(sp, pr, s, 0)
+    check l.ok
+    check l.i == 0
+    let (sp2, pr2) = spec("findBoundsLast", "bc")
+    let l2 = linearEntry(sp2, pr2, s, 0)
+    check l2.ok
+    check l2.i == s.len - 1
+
+  test "an anchored entry is not read here":
+    let (sp, pr) = spec("match", "a")
+    check not linearEntry(sp, pr, "a", 0).ok

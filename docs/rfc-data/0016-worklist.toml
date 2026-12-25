@@ -6623,3 +6623,15 @@ source = "WIN-F1"
 evidence = "WIN-F1b slice, eos z3-4.13.4-parity c at load ~15 (not an unloaded slot): crh09_harvest rc=1 failed=2 again with every simplify bounded; a probe of `nonlin1sat` alone: 89.6 s, the OverflowDefect-path query canceled at queryRLimit 250M. Before: eos z3-4.13.4-parity, c, label f1-g413c: crh09_harvest rc=1 failed=2 (lines 205-206, 211, 216); the same two tests pass on Z3 5.1."
 cells = []
 pins = ["tsymex_0016_crh09_harvest"]
+
+[[row]]
+id = "WIN-F1d"
+table = "5.8c"
+title = "the unsourced pastSafeAttempts cut: an unanchored search over a long literal is read in one pass at its exact value; the wall-clock simplify bound is measured, not replaced"
+class = "liveness (a quadratic concrete search) and determinism (a wall-clock bound)"
+state = "open"
+note = "Part 1 landed: `linearEntry` (regex_parser.nim) runs the search language the Z3 encoding is verified against (`searchLangV` skFirst/skSpan, kept on `SelLang` as its minimized table) once over the subject with the marks placed at every offset (`searchRun`, pcre_select.nim), O(n * states); `literalPastSafe` reads contains, find and findBounds* exactly at any length and `pastSafeAttempts` is gone. A non-linear call (endsWith, replace, a counted limit, a language past its size cap) is run only where it makes ONE attempt, else unrun and declined by name. Part 2 open: `simplifyBounded` keeps its 10 s wall-clock timeout. A `max_steps = 1000` bound was built and measured on the 83-test grep set: it fires on realistic terms (crh09 nested split 16 times and sxUnknown, s8cf_point_b item 10 once, f2hot_skiplimit once), so it clips legitimate folds, and a step is not a time bound (2 ms per step on the 100000-byte membership). Candidate left: never hand the simplifier a term holding a string literal past a sourced length (a term scan in `simplifyBounded`), with the timeout as a named backstop; the backstop's elapsed check needs std/monotimes in symval.nim, which the d3 include census forbids without an allowlist entry."
+source = "WIN-F1b"
+evidence = "RED: linearEntry absent, the 100000-byte find is the old quadratic engine (never ends). GREEN c (local, 5.1): tests/tsymex_0016_winf1d_linear_search.nim differential vs concreteEntry (5 entries x 12 patterns x 12 subjects x starts) and the 100000-byte miss and hit exact. Step-bound measurement on c 4.13.4 and 5.1 as above (label f1d-c51, f1d-413)."
+cells = []
+pins = ["tsymex_0016_winf1d_linear_search"]

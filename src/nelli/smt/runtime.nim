@@ -2025,10 +2025,17 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
           survivors.add forkPathTainted(vp0, vp0.pc & @[inLoCond, inHiCond],
                                         vp0.env, d)
           continue
-        # RFC-0016 HRV-79j: after a whole reassignment the store lands in
-        # the new buffer only at an index inside it; an index past its
-        # length writes outside it (native memory outside the seq), which
-        # is not modelled.
+        # RFC-0016 HRV-79j/79o: after a whole reassignment the store lands in
+        # the new buffer only at an index inside it. Probed (c and cpp, debug,
+        # release and ASan, the proc-local shape of the pins, indices 0, 2, 3):
+        # the backends agree, an index inside the new length stores into the
+        # NEW buffer, and the one past it wrote into spare capacity of the
+        # replacement (unread, a regrow zeroes it). That capacity is a fact
+        # of how the replacement was built (a copy assigned into a name keeps
+        # the name's buffer, a sunk copy brings its own, and a module-level
+        # copy of a shortened seq probed as a heap overflow), which the model
+        # does not track; so an index past the new length is a write outside
+        # the container, undefined (`ubArrayOutOfBounds`), halted.
         var extraPc: seq[Z3Bool]
         let inNew = toZ3Int(idxSV) < recvNow.seqLen   # [placeholder-audited]
         var fitsEveryExit = replacedLens.len > 0
@@ -2036,14 +2043,11 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
           if foldedBoolValue(toZ3Int(idxSV) < l) != Z3_L_TRUE:
             fitsEveryExit = false
         if replaced and not fitsEveryExit:
-          let dPast = w.degrade(ceCaptureByRefUnmodelled,
-            "an element store `" & displayName(stmt.iaRecvName) & "[i] = v` " &
-            "whose value applies a closure that replaced the captured seq " &
-            "with a shorter one, at an index past the new length: natively " &
-            "the store lands outside the new buffer, so the result is not " &
-            "modelled (ceCaptureByRefUnmodelled)")
-          survivors.add forkPathTainted(vp0,
-            vp0.pc & @[inLoCond, inHiCond, not inNew], vp0.env, dPast)
+          decideUndefined(forkPath(vp0, vp0.pc & @[inLoCond, inHiCond], vp0.env),
+            ubArrayOutOfBounds, not inNew,
+            (if stmt.iaLoc.len > 0: stmt.iaLoc & ": " else: "") &
+            "an element store `" & displayName(stmt.iaRecvName) &
+            "[i] = v` past the length of the seq a closure assigned to it", w)
           extraPc.add inNew
         if not isBackedSeqElemTy(recvSV.seqElemTy):
           # RFC-0016 K9c follow-up: no array to store into (`storeSeqElem`

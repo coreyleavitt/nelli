@@ -15,10 +15,11 @@
 ##
 ## Since the HRV-79l slice proper (walker 696) that shape is exact (`delete`
 ## then the closure's own store is the shifted buffer stored into), so the
-## declined run here is a copy shifted and assigned back (`c1`, the same
-## `cmReplaced` path: it still declines `past the new length`, HRV-79n).
+## halted run here is a copy shifted and assigned back (`c1`, the same
+## `cmReplaced` path, which sets `replacedLens`): since HRV-79o its store at the
+## new length is undefined (`ubArrayOutOfBounds`), a halt rather than a decline.
 ##
-## Every assertion is about a VERDICT: each run returns, and a decline names
+## Every assertion is about a VERDICT: each run returns, and a halt names
 ## its kind (`k9c_census`).
 import std/[unittest, strutils]
 import nelli
@@ -37,7 +38,7 @@ proc m9d(a: int) =
   let g = proc (): int = (s.delete(0); s[0] = 9; 5)
   s[3] = g()
   if s.len == 3 and s[0] == 2: symexTarget("hit")
-proc c1(a: int) =       # a copy shifted, then assigned back (declined)
+proc c1(a: int) =       # a copy shifted, then assigned back (halted as undefined)
   if a > 100 or a < -100: return
   var s = @[a, 2, 3, 4]
   let g = proc (): int = (var t = s; t.delete(0); s = t; 5)
@@ -58,24 +59,23 @@ proc m9s(a: int) =      # its reachable twin
 
 let crashKey = cellKey(faGeneric, "hrv79l")
 
-const gone = "past the new length"
 
 suite "HRV-79l: a run after a declined element store returns a verdict":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 679
-  test "the declined query declines by name":
-    pinDecline(c1, crashKey, ceCaptureByRefUnmodelled, needle = gone)
+  test "the halted query halts by kind":
+    pinDecline(c1, crashKey, ubArrayOutOfBounds)
   test "the m9 shape returns after it (exact since HRV-79l)":
     check pinFind(m9, tLabel("hit")).status == sxSat
     check pinFind(m9d, tLabel("hit")).status == sxUnsat
-  test "the declined query again, three times, each followed by m9":
+  test "the halted query again, three times, each followed by m9":
     for i in 0 ..< 3:
-      pinDecline(c1, crashKey, ceCaptureByRefUnmodelled, needle = gone)
+      pinDecline(c1, crashKey, ubArrayOutOfBounds)
       check pinFind(m9, tLabel("hit")).status == sxSat
   test "the plain delete shape (exact, it records a shift), then this one":
     # HRV-79k's `shiftRecs` holds SymVals of the run that recorded them, the
     # same class as `replacedLens`: reset at run start with the others.
     check pinFind(m9x, tLabel("hit")).status == sxUnsat
-    pinDecline(c1, crashKey, ceCaptureByRefUnmodelled, needle = gone)
+    pinDecline(c1, crashKey, ubArrayOutOfBounds)
     check pinFind(m9s, tLabel("hit")).status == sxSat
     check pinFind(m9x, tLabel("hit")).status == sxUnsat

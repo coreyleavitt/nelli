@@ -13,7 +13,8 @@
 ##   - `g` grows `s` past its capacity: c keeps the store, cpp loses it, so
 ##     growth stays declined (`ceCaptureByRefUnmodelled`).
 ## A reassignment to a shorter seq, stored at an index past its length,
-## writes outside the new buffer: declined by name too.
+## writes outside the new buffer: undefined since HRV-79o (`ubArrayOutOfBounds`,
+## a halt; c and cpp agree, and the capacity of the replacement is not tracked).
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -224,12 +225,18 @@ proc d4(a: int, n: int) =   # setLen to a symbolic length
   let g = proc (): int = (s.setLen(n); 5)
   s[0] = g()
   if s[0] == 5: symexTarget("hit")
-proc d5(a: int) =       # a shrink of a string seq (not probed)
+proc d5(a: int) =       # a shrink of a string seq (exact since HRV-79o)
   if a > 100 or a < -100: return
   var s = @["x", "y", "z"]
   let g = proc (): int = (s.setLen(1); 5)
   s[2] = $g()
   if s.len == 1: symexTarget("hit")
+proc d5d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @["x", "y", "z"]
+  let g = proc (): int = (s.setLen(1); 5)
+  s[2] = $g()
+  if s.len == 2: symexTarget("hit")
 proc d6(a: int) =       # a push (add) beside the store
   if a > 100 or a < -100: return
   var s = @[a, 0]
@@ -296,10 +303,21 @@ suite "HRV-79j: a closure that replaces the seq beside an element store":
     sat(j8); unsat(j8d)
   test "a shorter seq, a symbolic index":
     sat(j9)
-    # indices 2 and 3 decline (past the new length), so the run cannot
-    # refute: sxUnknown is the sound answer, not sxUnsat.
-    pinDecline(j9d, declKey, ceCaptureByRefUnmodelled,
-               needle = "past the new length")
+    # indices 2 and 3 are undefined (past the new length), so the run cannot
+    # refute: an untrusted halt is the sound answer, not a trusted sxUnsat.
+    pinDecline(j9d, declKey, ubArrayOutOfBounds)
+
+suite "HRV-79o: a store past the new length of a replaced seq is undefined":
+  test "the inside-length twins reach no undefined access":
+    check symexFind(j8, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
+    check symexFind(j11, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
+  test "the past-length stores do reach it":
+    # k9d-witness: the target is tUndefined; the out-of-capacity write is pinned by pinDecline in this file
+    let r3 = symexFind(d3, tUndefined({UbKind(ubArrayOutOfBounds)}))
+    check r3.status == sxSat
+    check not r3.trusted
 
 suite "HRV-79j: declined by name":
   test "growth past capacity":
@@ -308,21 +326,18 @@ suite "HRV-79j: declined by name":
   test "a reassignment to a longer seq":
     pinDecline(d2, declKey, ceCaptureByRefUnmodelled,
                needle = "changed the length of the captured seq")
-  test "a reassignment to a shorter seq, stored past it":
-    pinDecline(d3, declKey, ceCaptureByRefUnmodelled,
-               needle = "past the new length")
+  test "a reassignment to a shorter seq, stored past it (undefined, HRV-79o)":
+    pinDecline(d3, declKey, ubArrayOutOfBounds)
   test "setLen to a symbolic length":
     pinDecline(d4, declKey, ceCaptureByRefUnmodelled,
                needle = "changed the length of the captured seq")
-  test "a shrunk string seq":
-    pinDecline(d5, declKey, ceCaptureByRefUnmodelled,
-               needle = "changed the length of the captured seq")
-  test "a copy shrunk then assigned back, stored past its length":
-    pinDecline(d7, declKey, ceCaptureByRefUnmodelled,
-               needle = "past the new length")
-  test "a shrink then a copy assigned back, stored past its length":
-    pinDecline(d8, declKey, ceCaptureByRefUnmodelled,
-               needle = "past the new length")
+  test "a shrunk string seq is exact since HRV-79o":
+    check pinFind(d5, tLabel("hit")).status == sxSat
+    check pinFind(d5d, tLabel("hit")).status == sxUnsat
+  test "a copy shrunk then assigned back, stored past its length (undefined, HRV-79o)":
+    pinDecline(d7, declKey, ubArrayOutOfBounds)
+  test "a shrink then a copy assigned back, stored past its length (undefined, HRV-79o)":
+    pinDecline(d8, declKey, ubArrayOutOfBounds)
   test "a copy shrunk then assigned back, stored inside it":
     sat(j11); unsat(j11d)
   test "an add":

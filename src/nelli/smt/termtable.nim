@@ -21,6 +21,7 @@
 
 import std/tables
 import z3
+import ../thread_state
 
 type
   TermNode* = object
@@ -76,6 +77,7 @@ proc resetTermTables*() =
   termTables = @[]
 
 proc termTableFor*(ctx: Z3Context): TermTable =
+  armThreadStateRelease()  ## RFC-0016 INT-43: the table keeps terms of `ctx`; release it at thread exit, whichever entry ran
   for tt in termTables:
     if tt.ctx.raw == ctx.raw: return tt
   if termTables.len >= maxTermTables:
@@ -209,7 +211,6 @@ proc rootsShape*(tt: TermTable; roots: openArray[Z3Bool]):
 # a thread that exits keeps no term table (and so no Z3 term reference)
 # alive. A threadvar added to this module is named here, or
 # tsymex_0016_s8ckr_threadstate_audit fails.
-import ../thread_state
 
 proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
   releaseToDefault(

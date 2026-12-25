@@ -20,6 +20,7 @@ import std/options
 import z3
 import ./types
 import ./abstraction
+import ../thread_state
 
 # ---- SymVal -----------------------------------------------------------------
 
@@ -805,6 +806,7 @@ proc keepRaw*[T](a: T): RawZ3Ast =
   ## `.raw` of its temporary has no owner once the proc returns, and Z3 frees
   ## the node at the next release or call that makes an AST.
   if a.raw.isNil: return a.raw
+  armThreadStateRelease()  ## RFC-0016 INT-43: a thread that kept a term releases it at exit, whichever entry ran
   rawKeep.add wrap[Z3AnyAst](a.ctx, a.raw)
   rawKeep[^1].raw
 
@@ -991,7 +993,6 @@ proc sameSymVal*(a, b: SymVal): bool =
 # default on `releaseSymexThreadState` (src/nelli/thread_state.nim), so
 # a thread that exits leaks none of it. A threadvar added to this module
 # is named here, or tsymex_0016_s8ckr_threadstate_audit fails.
-import ../thread_state
 
 proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
   releaseToDefault(loweringDegradeErrors, pending, rawKeep)

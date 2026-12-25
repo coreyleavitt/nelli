@@ -467,3 +467,26 @@ Operator decisions (final):
   `setLenUninit`). Both are exact by construction in the array model. ASan
   fills the fresh slots past it with its malloc pattern, which is
   indeterminate, not a value to model.
+
+## 10. S2 close-out: lazy parameter capacity (`scFree`) is not built (2026-12-25)
+
+Evidence. Nim refuses to capture a `var` parameter in a closure ("cannot be
+captured as it would violate memory safety"), so a capturing closure reaches a
+parameter's buffer only through a local copy (`var s = p`). That copy's
+capacity is a function of the copy (`=dup`: exactly `len(p)`) or of a sink, and
+the agreement rule in `seqCapNamed` already declines the disagreeing readings;
+no path reads a free capacity term. The one reachable shape, a by-value
+parameter copied into a local and regrown in the closure (`pq` in the capacity
+suite), declines for a different cause: the entry length is symbolic, so `2 <=
+p.len` does not fold under the path in the write-back record. That is a length
+precision gap, not a capacity one, and a free cap would not close it. In-place
+shrinks of a captured name need no capacity at all (the store index is below
+the entry length, which is at most the capacity). So `scFree` and the
+per-walk table would be dormant substrate; they are not built. `pq` is pinned
+as a named decline.
+
+S2 root causes fixed in this slice: `parseSetLen`'s synthetic `setLenOld` read
+was taken for a `=dup` (copy capacity `len`, sink capacity the buffer's), which
+disagree after a shrink and dropped the capacity; and `setLenUninit` forked a
+tainted reallocation side even when the capacity folded the growth inside the
+buffer, which made the refuting twin `sxUnknown`.

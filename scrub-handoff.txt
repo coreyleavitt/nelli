@@ -1,0 +1,17 @@
+INT-43 slice 5 (wip/w7-scrub): the replay child scrubs the stack under the routine.
+Cause (corrected from the findings): the walk runs on a 16 MB makecontext stack and the
+forked child's frames land on THAT stack, not the test's, so the test's host scrub()
+never reached them. Local RED: a SUT that makes a deep call before a {.noinit.} read
+(sutDeepThenRead) refutes on c (feReplayRefuted) with no scrub(); the walk's earlier
+deep frames are the dirt. Also: scrubbing before body() is not enough, armReplayPanic
+and the witness splat dirty the stack after it, and loop counters left in the scrub
+frames sit in the first slot a one-local routine uses (w1d3 failed on eos until reset).
+Fix: nativestack.nim scrubReplayStack (scrubStackBelow 256 KB capped by stack left, then
+scrubStackTail), spliced into replay_emit.nim afterBind, the last step before the call.
+Size is a model constant (S8ca: walker level = tens of KB), not the routine's frame, which
+is unknowable at the child. No symexWalkerVersion bump: replay harness only; but a cached
+verdict recorded as sxUnknown before this stays cached until the cache key moves.
+Tests: tests/tsymex_0016_int43_s5_scrub.nim (registered in nelli.nimble); host scrub()
+dropped from fieldoff (both pins) and w1d3_undefined. Other scrub() users left alone.
+Mutation (removing scrubReplayStack from afterBind) not re-run after the final code;
+the pre-fix RED on the same SUT is the evidence.

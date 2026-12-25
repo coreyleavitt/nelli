@@ -110,7 +110,11 @@ const replayScrubBytes = 256 * 1024
 
 proc scrubChunks(n: int) {.noinline.} =
   var a {.volatile.}: array[replayScrubChunk, int]
-  for i in 0 ..< a.len: a[i] = 0
+  var i {.volatile.} = 0
+  while i < a.len:
+    a[i] = 0
+    inc i
+  i = 0
   if n > 1: scrubChunks(n - 1)
 
 proc scrubStackBelow*() {.noinline.} =
@@ -137,8 +141,15 @@ proc scrubStackTail() {.noinline.} =
   ## the routine's frame lands. This frame holds nothing but zeros, so
   ## called right after it the region reads zero from the caller's frame
   ## down.
+  ## The loop counter is a volatile local reset to zero at the end: a
+  ## counter left at its final value would sit in the topmost slot, which is
+  ## the first one a routine's own frame lands on.
   var a {.volatile.}: array[replayScrubChunk div 2, int]
-  for i in 0 ..< a.len: a[i] = 0
+  var i {.volatile.} = 0
+  while i < a.len:
+    a[i] = 0
+    inc i
+  i = 0
 
 template scrubReplayStack*() =
   ## RFC-0016 INT-43 slice 5. Two calls, in the caller's own frame, so that

@@ -164,6 +164,12 @@ proc x1(a: int) =       # a copy shifted, then assigned back
   let g = proc (): int = (var t = s; t.delete(0); s = t; 5)
   s[3] = g()
   if s.len == 3: symexTarget("hit")
+proc x1d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = s; t.delete(0); s = t; 5)
+  s[3] = g()
+  if s.len == 4: symexTarget("hit")
 proc x2(a: int) =       # a shift, then a copy of the result assigned back
   if a > 100 or a < -100: return
   var s = @[a, 2, 3, 4]
@@ -261,23 +267,22 @@ suite "HRV-79k/79o: a copy shifted and assigned back":
     check pinFind(x1id, tLabel("hit")).status == sxUnsat
     check pinFind(x2i, tLabel("hit")).status == sxSat
     check pinFind(x2id, tLabel("hit")).status == sxUnsat
-  test "a store at the new length is undefined (ubArrayOutOfBounds)":
-    pinDecline(x1, declKey, ubArrayOutOfBounds)
-    pinDecline(x2, declKey, ubArrayOutOfBounds)
+  test "a store at the new length is a store into spare capacity (HRV-79o S1)":
+    # x1: `var t = s` and `s = t` agree on capacity 4 (probed: eqcopy then
+    # eqsink; ASan clean at index 3): defined, exact.
+    check pinFind(x1, tLabel("hit")).status == sxSat
+    check pinFind(x1d, tLabel("hit")).status == sxUnsat
+  test "a cursor copied back: the capacity depends on move analysis (declined)":
+    pinDecline(x2, declKey, ceCaptureByRefUnmodelled,
+               needle = "depends on move analysis")
   test "the inside-length twins reach no undefined access":
     check symexFind(x1i, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
           sxUnsat
     check symexFind(x2i, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
           sxUnsat
-  test "the new-length stores do reach it":
-    # k9d-witness: the target is tUndefined; the out-of-capacity write is pinned by pinDecline above
-    let r1 = symexFind(x1, tUndefined({UbKind(ubArrayOutOfBounds)}))
-    check r1.status == sxSat
-    check not r1.trusted
-    # k9d-witness: the target is tUndefined; the out-of-capacity write is pinned by pinDecline above
-    let r2 = symexFind(x2, tUndefined({UbKind(ubArrayOutOfBounds)}))
-    check r2.status == sxSat
-    check not r2.trusted
+  test "the new-length store of x1 is inside its capacity: no undefined access":
+    check symexFind(x1, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
 
 suite "HRV-79k: declined by name":
   test "a shifted string seq is exact since HRV-79o":

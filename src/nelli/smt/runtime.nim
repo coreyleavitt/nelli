@@ -1754,6 +1754,29 @@ proc seqInPlaceOver(after, before: SymVal): bool =
     if not isStoreChainOver(ctx0, aa[i], ba[i]): return false
   true
 
+proc seqCapNamed(src: SymVal; dst: Option[SymVal]; isAssign: bool): SymVal =
+  ## RFC-0016 HRV-79o. `src`, a seq read BY NAME, bound to a name: a `var t =
+  ## src` (`=dup` exactly `len(src)`, or a cursor alias sharing `src`'s
+  ## buffer) or an assignment `dst = src` (`=copy`: `dst` keeps its payload
+  ## when it fits, else grows; or a sink: `src`'s buffer). Which one the
+  ## compiler chose is its move analysis, not the source text; the capacity
+  ## is believed only where both readings agree (probed: x1, d7 copy then
+  ## sink; x2, d8 a cursor then a copy, nimcache in design section 9).
+  ## Otherwise it is unknown and the first reader declines by name.
+  result = src
+  if src.kind != svSeq: return
+  var unknown = src
+  unknown.seqCap = SeqCap()
+  if not seqCapacityKnown(src): return unknown
+  let sink = src.seqCap.term
+  var copy: Z3Int
+  if isAssign:
+    if dst.isNone or not seqCapacityKnown(dst.get): return unknown
+    copy = seqCapGrow(dst.get.seqCap.term, src.seqLen)   # [placeholder-audited]
+  else:
+    copy = src.seqLen   # [placeholder-audited]
+  result = (if foldedBoolValue(copy == sink) == Z3_L_TRUE: src else: unknown)
+
 proc classifyCapture(before, after: SymVal; mark: int;
                      hi: int = high(int);
                      sh: int = high(int)): CaptureMode =
@@ -2037,18 +2060,33 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
         # does not track; so an index past the new length is a write outside
         # the container, undefined (`ubArrayOutOfBounds`), halted.
         var extraPc: seq[Z3Bool]
-        let inNew = toZ3Int(idxSV) < recvNow.seqLen   # [placeholder-audited]
         var fitsEveryExit = replacedLens.len > 0
         for l in replacedLens:
           if foldedBoolValue(toZ3Int(idxSV) < l) != Z3_L_TRUE:
             fitsEveryExit = false
         if replaced and not fitsEveryExit:
+          # RFC-0016 HRV-79o: past the new length the store is defined while
+          # it stays inside the buffer's capacity (spare capacity: the
+          # element array is written at `idx`, `len` unchanged; a `setLen`
+          # regrow zeroes it, a `setLenUninit` regrow shows it) and a heap
+          # overflow beyond. An unknown capacity declines by name.
+          if not seqCapacityKnown(recvNow):
+            let d = w.degrade(ceCaptureByRefUnmodelled,
+              "an element store `" & displayName(stmt.iaRecvName) & "[i] = v` " &
+              "past the length of the seq a closure assigned to it: the " &
+              "capacity of the replacement depends on move analysis (a copy " &
+              "keeps the buffer, a sink brings its own), so the store is " &
+              "not modelled (ceCaptureByRefUnmodelled)")
+            survivors.add forkPathTainted(vp0,
+              vp0.pc & @[inLoCond, inHiCond], vp0.env, d)
+            continue
+          let inCap = toZ3Int(idxSV) < recvNow.seqCap.term
           decideUndefined(forkPath(vp0, vp0.pc & @[inLoCond, inHiCond], vp0.env),
-            ubArrayOutOfBounds, not inNew,
+            ubArrayOutOfBounds, not inCap,
             (if stmt.iaLoc.len > 0: stmt.iaLoc & ": " else: "") &
             "an element store `" & displayName(stmt.iaRecvName) &
-            "[i] = v` past the length of the seq a closure assigned to it", w)
-          extraPc.add inNew
+            "[i] = v` past the capacity of the seq a closure assigned to it", w)
+          extraPc.add inCap
         if not isBackedSeqElemTy(recvSV.seqElemTy):
           # RFC-0016 K9c follow-up: no array to store into (`storeSeqElem`
           # raised). The value is lowered first, so its raises are kept; on
@@ -2090,7 +2128,7 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
         # `.seqLen` read below is reached only on the non-placeholder path.
         var newEnv = vp.env
         newEnv[stmt.iaRecvName] = mkSeqSV(recvNow.seqLen, storedOpt.get, # [placeholder-audited]
-          recvSV.seqElemTy)
+          recvSV.seqElemTy).withSeqCapOf(recvNow)
         block:   ## RFC-0016 SND-STRLIT-C, D
           let own = seqOwnStore(recvNow, toZ3Int(idxSV), valSV)
           newEnv[stmt.iaRecvName].seqStrOwned = own.seqStrOwned
@@ -4708,7 +4746,9 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         lowerInExpr(p, stmt.lvalue, w, letProto)
       for cp in drainScalarRaiseForks(pb, w):   ## R16-3: parseInt + div/mod-by-zero raise forks
         var newEnv = cp.env
-        newEnv[stmt.lname] = lv
+        newEnv[stmt.lname] = (if stmt.lvalue.kind == iekVar and lv.kind == svSeq:
+                                seqCapNamed(lv, none(SymVal), false)
+                              else: lv)
         out2.add forkPath(cp, cp.pc, newEnv)
     exact(out2)
   of isAssign:
@@ -4730,7 +4770,10 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         ## A range target's `RangeDefect` is its RHS conversion's
         ## (`lowerConvIntRange`), drained above with the other raises.
         var newEnv = cp0.env
-        newEnv[stmt.aname] = av
+        newEnv[stmt.aname] = (if stmt.avalue.kind == iekVar and av.kind == svSeq:
+          seqCapNamed(av, (if cp0.env.hasKey(stmt.aname): some(cp0.env[stmt.aname])
+                           else: none(SymVal)), true)
+          else: av)
         out2.add forkPath(cp0, cp0.pc, newEnv)
         # RFC-0016 HRV-79j: under an element store's value, the write-back of
         # a `setLen` shrink to a CAPTURED name is that buffer shrunk; any
@@ -8958,6 +9001,19 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
         if defined.isSome:
           wv = defined.get
           lenOnly = true
+      # RFC-0016 HRV-79o: the write-back is a fresh symbol bound to the
+      # exits' values, which carries no capacity of its own; the buffer it
+      # stands for is the exits' buffer, so its capacity is theirs when
+      # every exit knows one and they agree.
+      if wv.kind == svSeq and exits.len > 0:
+        var capAll = true
+        var capT: Z3Int
+        for i, (_, ev) in exits:
+          if not seqCapacityKnown(ev): capAll = false; break
+          if i == 0: capT = ev.seqCap.term
+          elif foldedBoolValue(ev.seqCap.term == capT) != Z3_L_TRUE:
+            capAll = false; break
+        if capAll: wv = withSeqCap(wv, capT)
       # RFC-0016 HRV-79i/79j: under an element store's value, a write-back
       # whose every exit left the seq as the entry value in place (elements
       # stored, no longer: `wv` has its length) or as a seq no longer than

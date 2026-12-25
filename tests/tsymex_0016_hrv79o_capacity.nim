@@ -1,0 +1,79 @@
+## RFC-0016 HRV-79o S1: a seq carries the capacity of its buffer.
+##
+## Native (Nim 2.2.10, c and cpp, debug, release and ASan, nimcache read):
+## `s[i] = g()` where `g` replaces the captured seq stores into the buffer
+## `s` holds after the call. An index at or past the new length is defined
+## while it stays below that buffer's capacity (the slot is spare: unread, a
+## `setLen` regrow zeroes it) and a heap overflow beyond it. A literal
+## assigned to a name is a sink of a fresh, exact buffer (`newSeqPayload(n)`,
+## `eqsink`), a slice and `newSeq` likewise; a copy shifted and assigned back
+## (`eqcopy` then `eqsink`) keeps the copy's capacity.
+import std/[unittest, strutils]
+import nelli
+import nelli/symex
+import ./s8cu_helpers
+
+proc x1(a: int) =       # a copy shifted, then assigned back: capacity 4, len 3
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = s; t.delete(0); s = t; 5)
+  s[3] = g()
+  if s.len == 3 and s[0] == 2 and s[2] == 4: symexTarget("hit")
+proc x1d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = s; t.delete(0); s = t; 5)
+  s[3] = g()
+  if s.len == 3 and s[2] == 5: symexTarget("hit")
+proc x1r(a: int) =      # the spare store is erased by a setLen regrow (probed)
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = s; t.delete(0); s = t; 5)
+  s[3] = g()
+  s.setLen(4)
+  if s[3] == 0 and s[0] == 2: symexTarget("hit")
+proc x1rd(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = s; t.delete(0); s = t; 5)
+  s[3] = g()
+  s.setLen(4)
+  if s[3] == 5: symexTarget("hit")
+proc u1(a: int) =       # a slice is a fresh exact buffer: index 3 is past it
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (s = s[1..^1]; 5)
+  s[3] = g()
+  if s.len == 3: symexTarget("hit")
+proc u2(a: int) =       # newSeq is exact
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (s = newSeq[int](1); 5)
+  s[2] = g()
+  if s.len == 1: symexTarget("hit")
+proc x2(a: int) =       # a cursor copied back: capacity depends on move analysis
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (s.delete(0); var t = s; s = t; 5)
+  s[3] = g()
+  if s.len == 3: symexTarget("hit")
+
+let capKey = cellKey(faGeneric, "hrv79o")
+
+suite "HRV-79o S1: the capacity of a seq":
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 1029
+  test "a copy shifted and assigned back: the store at the new length is spare":
+    check pinFind(x1, tLabel("hit")).status == sxSat
+    check pinFind(x1d, tLabel("hit")).status == sxUnsat
+    check symexFind(x1, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
+  test "a setLen regrow zeroes the spare store":
+    check pinFind(x1r, tLabel("hit")).status == sxSat
+    check pinFind(x1rd, tLabel("hit")).status == sxUnsat
+  test "a slice and newSeq are exact buffers: a store past them is undefined":
+    pinDecline(u1, capKey, ubArrayOutOfBounds)
+    pinDecline(u2, capKey, ubArrayOutOfBounds)
+  test "a cursor copied back declines by name":
+    pinDecline(x2, capKey, ceCaptureByRefUnmodelled,
+               needle = "depends on move analysis")

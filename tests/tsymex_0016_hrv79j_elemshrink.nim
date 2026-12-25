@@ -334,10 +334,12 @@ suite "HRV-79j: declined by name":
   test "a shrunk string seq is exact since HRV-79o":
     check pinFind(d5, tLabel("hit")).status == sxSat
     check pinFind(d5d, tLabel("hit")).status == sxUnsat
-  test "a copy shrunk then assigned back, stored past its length (undefined, HRV-79o)":
-    pinDecline(d7, declKey, ubArrayOutOfBounds)
-  test "a shrink then a copy assigned back, stored past its length (undefined, HRV-79o)":
-    pinDecline(d8, declKey, ubArrayOutOfBounds)
+  test "a copy shrunk then assigned back, stored past its length (S1: setLen does not carry the capacity yet)":
+    pinDecline(d7, declKey, ceCaptureByRefUnmodelled,
+               needle = "depends on move analysis")
+  test "a shrink then a copy assigned back, stored past its length (cursor or copy)":
+    pinDecline(d8, declKey, ceCaptureByRefUnmodelled,
+               needle = "depends on move analysis")
   test "a copy shrunk then assigned back, stored inside it":
     sat(j11); unsat(j11d)
   test "an add":

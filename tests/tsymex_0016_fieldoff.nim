@@ -692,7 +692,6 @@ when not defined(cpp):
     for i in 0 ..< a.len: a[i] = 0
 
   template indeterminate(fn: untyped) =
-    scrub()
     let r = pinFind(fn, tLabel("hit"))
     checkpoint $r.status & " " & $r.soundness & " " & show(r.errors)
     check r.status == sxSat
@@ -706,7 +705,6 @@ when not defined(cpp):
     ## (the model's value for the byte is not the stack's) it stays sxUnknown
     ## with the havoc decline, as a `{.noinit.}` read does. Never trusted,
     ## never an exact verdict.
-    scrub()
     let r = pinFind(fn, tLabel("hit"))
     checkpoint $r.status & " " & $r.soundness & " " & show(r.errors)
     check not r.trusted

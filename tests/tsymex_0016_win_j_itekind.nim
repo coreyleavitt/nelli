@@ -6,11 +6,28 @@
 ## "untouched": a length or a deletion on ONE branch of a merge was not seen,
 ## and the decline of a `ptr` that may dangle was skipped.
 ##
-## SOUNDNESS: the branch resizes the seq (`add` then `del`: the length
-## term is unchanged, the elements may have moved) or deletes then
-## re-inserts a key (the entries may shift). A pointer of unknown origin
-## taken before may then dangle, natively; the engine answered an exact
-## `sxSat` / `sxUnsat` for a write through it.
+## REACHABILITY. A plain `if c:` forks the walk into two paths that are never
+## merged, so the `ite` the two walks read is NOT built by it (the pins on
+## `sutLenMerge*` / `sutTabMerge` below are plain behaviour pins: they stay
+## green under the decl-kind mutation, `z3OpIteKind = 0x7fff`). The merge is
+## built where a short-circuit chain joins its operand's survivors with the
+## skip path (`mergeJoinPaths`, walk_expr.nim: `checkedIte(cond, armHeap,
+## skipHeap)` per heap key): `if c and resize(h)` leaves `ite(c, store(len,
+## o, computed), len)` as the length heap, which `lenUntouched` reads
+## (runtime_heap.nim, the `ptr` of unknown origin into a seq held in a heap
+## cell). Those `sutJoin*` pins are the ones the mutation turns red.
+##
+## WHAT CHANGES (len): the operand resizes the seq (`add` then `del`: the
+## length term is unchanged, the elements move). The pointer taken before
+## dangles, natively. With the name match the walk read the merge as untouched
+## and modelled the write as landing in `xs[0]`; the verdict was an UNTRUSTED
+## `sxSat` (the decline is still recorded on the resizing path), `sutJoinSat`'s
+## target unreachable natively, `sutJoinUnsat`'s reachable. Now both are
+## `sxUnknown`. No trusted wrong verdict was observed on either build: this is
+## a verdict-status / precision change, not a measured soundness leak. The
+## table walk (`tabNoDeletion`) is reached the same way (`sutTabJoin`), but no
+## native move of an entry was found for the keys tried: a conservative-decline
+## pin, not a demonstrated wrong verdict.
 ##
 ## Every expectation below is Nim's (the "nim" test runs the same code).
 
@@ -121,6 +138,59 @@ proc sutTabKeepDead(t: var Table[string, int]; p: ptr int; c: bool) =
   p[] = 5
   if t["a"] == 5 and t["b"] == 5: symexTarget("tkd")
 
+proc resizeOp(h: HJ): bool =
+  h.xs.add 1
+  h.xs.del(h.xs.high)
+  true
+
+proc bumpOp(h: HJ): bool =
+  h.xs[0] = 1
+  true
+
+proc sutJoinSat(h: HJ; p: ptr int; c: bool) =
+  ## The operand of the short-circuit resizes: natively the write through
+  ## `p` is lost, so `xs[0]` (0 on entry) stays 0 and the target is
+  ## unreachable. Was an untrusted `sxSat`.
+  if h == nil or p == nil or h.xs.len < 1 or h.xs[0] != 0: return
+  if c and resizeOp(h): discard
+  p[] = 6
+  if c and h.xs[0] == 6: symexTarget("js")
+
+proc sutJoinUnsat(h: HJ; p: ptr int; c: bool) =
+  ## Natively reached (`c`, `xs[0] == 0` on entry, the write lost). Was an
+  ## untrusted `sxSat`.
+  if h == nil or p == nil or h.xs.len != 1 or h.xs[0] != 0: return
+  if c and resizeOp(h): discard
+  p[] = 6
+  if c and h.xs[0] == 0: symexTarget("ju")
+
+proc sutJoinKeep(h: HJ; p: ptr int; c: bool) =
+  ## The operand stores an element only: the join is a merge of stores of
+  ## read-back lengths, the pointer is exact.
+  if h == nil or p == nil or h.xs.len < 1 or h.xs[0] != 0: return
+  if c and bumpOp(h): discard
+  p[] = 6
+  if h.xs[0] == 6: symexTarget("jk")
+
+proc sutJoinKeepDead(h: HJ; p: ptr int; c: bool) =
+  if h == nil or p == nil or h.xs.len < 2: return
+  if c and bumpOp(h): discard
+  h.xs[0] = 0
+  h.xs[1] = 0
+  p[] = 9
+  if h.xs[0] == 9 and h.xs[1] == 9: symexTarget("jkd")
+
+proc delPutOp(t: var Table[string, int]): bool =
+  t.del("b")
+  t["b"] = 1
+  true
+
+proc sutTabJoin(t: var Table[string, int]; p: ptr int; c: bool) =
+  if p == nil or not t.hasKey("a") or not t.hasKey("b"): return
+  if c and delPutOp(t): discard
+  p[] = 5
+  if c and t["a"] == 5: symexTarget("tj")
+
 suite "PRC-60: a merge read by decl kind, not by the name \"ite\"":
   test "nim":
     let h = HJ(xs: @[0])
@@ -138,6 +208,17 @@ suite "PRC-60: a merge read by decl kind, not by the name \"ite\"":
     p2[] = 6
     check p2 != addr h2.xs[0]
     check h2.xs[0] == 0
+
+  test "nim: the resizing operand loses the write through the pointer":
+    let h = HJ(xs: @[0])
+    sutJoinSat(h, addr h.xs[0], true)
+    check h.xs[0] == 0
+    let g = HJ(xs: @[0])
+    sutJoinUnsat(g, addr g.xs[0], true)
+    check g.xs[0] == 0
+    let k = HJ(xs: @[0])
+    sutJoinKeep(k, addr k.xs[0], true)
+    check k.xs[0] == 6
 
   test "a target reachable on the untouched branch stays a trusted sxSat":
     ## The witness has `c` false (the pointer intact). The resizing branch
@@ -169,6 +250,27 @@ suite "PRC-60: a merge read by decl kind, not by the name \"ite\"":
   test "a table entry stored on one branch of a merge stays exact":
     discard clean(sutTabKeep, "tk", sxSat)
     discard clean(sutTabKeepDead, "tkd", sxUnsat)
+
+  test "a resizing short-circuit operand declines, not an untrusted sxSat of an unreachable target":
+    pinDecline(sutJoinSat, declKey, feUnsupportedOp, tLabel("js"), "may dangle")
+    ## With the name match (`z3OpIteKind` unreadable) the verdict is an
+    ## untrusted `sxSat`, the merge read as untouched; the fix is `sxUnknown`.
+    let rjs = pinFind(sutJoinSat, tLabel("js"), SymexSettings())
+    check rjs.status == sxUnknown
+
+  test "a resizing short-circuit operand declines, not an untrusted sxSat":
+    pinDecline(sutJoinUnsat, declKey, feUnsupportedOp, tLabel("ju"), "may dangle")
+    ## With the name match (`z3OpIteKind` unreadable) the verdict is an
+    ## untrusted `sxSat`, the merge read as untouched; the fix is `sxUnknown`.
+    let rju = pinFind(sutJoinUnsat, tLabel("ju"), SymexSettings())
+    check rju.status == sxUnknown
+
+  test "a short-circuit operand that stores an element stays exact":
+    discard clean(sutJoinKeep, "jk", sxSat)
+    discard clean(sutJoinKeepDead, "jkd", sxUnsat)
+
+  test "a short-circuit operand that deleted and put back a key declines":
+    pinDecline(sutTabJoin, declKey, feUnsupportedOp, tLabel("tj"), "may dangle")
 
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 1024

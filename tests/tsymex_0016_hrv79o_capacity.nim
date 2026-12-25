@@ -197,6 +197,10 @@ suite "HRV-79o S2c: a parameter's capacity":
     pinDecline(pq, capKey, ceCaptureByRefUnmodelled,
                needle = "changed the length of the captured seq or replaced it")
 
+# Native truth: scratchpad w7p/s3/pr.nim (run.sh, out.log), c and cpp, ASan,
+# Nim 2.2.10 orc, proc-local shape. a3 idx 3: len=3 cap=4 s[0]=0 s[2]=7, no
+# ASan error (the store lands in the spare slot, unread); a4 idx 3: len=4 cap=4
+# s[2]=4 s[3]=5, no ASan error. Index 4 raises IndexDefect on both (entry check).
 suite "HRV-79o S3: growth by add":
   test "an add inside the doubled buffer leaves a spare slot":
     check pinFind(a3, tLabel("hit")).status == sxSat

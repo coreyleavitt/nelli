@@ -272,6 +272,9 @@ record the preamble-hoisted call does not leave (agent 2), out of scope.
 
 ## 6. Pins that must change back
 
+(Superseded in part by section 9: S0 probed d3 and j9d as true UB, so only
+x1, x2, c1, d7, d8 change back.)
+
 fa2f10bf converted these to `ubArrayOutOfBounds`. Under section 2 the
 native capacity at each is (entry literal cap = len; all proc-local):
 
@@ -386,3 +389,81 @@ by `setLen`, overwritten by `add`), so dropping it is faithful; but a
 `setLenUninit`/`newSeqUninit` regrow would expose it (indeterminate read,
 `ubIndeterminateRead` already exists). Recommend: drop, and pin a
 `setLenUninit` regrow as a named decline if the walker lowers it at all.
+
+## 9. S0 results and operator decisions (2026-12-25)
+
+Probe sources and logs: `scratchpad/w7p/s0/` (`q2.nim` the pinned proc-local
+shapes, `p2.nim` agent 1's module-level shape, `q3.nim` named nested procs,
+`cxx/t.cpp` the GCC order experiment, `run.sh`, `out_q2.log`, `out_p2.log`,
+`out_q3.log`, nimcaches `nc_*` kept). Every pin shape was built on c and cpp,
+debug, release and ASan (`-d:useMalloc`), seed `a = 1`, each admitted index,
+then a regrow by `setLen(5)` and by `setLenUninit(5)`, printing `len`,
+`capacity` and the seq. Native cpp equals native c at every pinned shape in
+every configuration (no divergence at all; ASan fires at the same shapes on
+both).
+
+| Pin | Native shape (c nimcache) | cap at the store | idx | Native result | Verdict |
+|---|---|---|---|---|---|
+| x1 (= c1) | `eqcopy(&t, s)`, `delete`, `eqsink(&s, t)` | 4 (len 3) | 0, 2 | stored, visible | in-length, exact |
+| | | | 3 | ASan clean; `setLen` regrow reads 0; `setLenUninit` regrow reads the stored 5 | spare: defined |
+| x2 | `delete(&s)`, `t` a cursor, `eqcopy(&s, t)` | 4 (len 3) | 3 | same as x1 | spare: defined |
+| d7 | `eqcopy(&t, s)`, `setLen(&t,1)`, `eqsink(&s, t)` | 3 (len 1) | 1, 2 | ASan clean; zero after `setLen`, stored value after `setLenUninit` | spare: defined |
+| d8 | `setLen(&s,1)`, `t` a cursor, `eqcopy(&s, t)` | 3 (len 1) | 1, 2 | same as d7 | spare: defined |
+| d3 | `newSeqPayload(1)` fresh, `eqsink(&s, T1_)` | 1 | 1, 2 | ASan heap-buffer-overflow WRITE (both backends) | TRUE UB |
+| j9d | `newSeqPayload(2)` fresh, `eqsink` | 2 | 2, 3 | ASan heap-buffer-overflow WRITE (both backends) | TRUE UB; idx 0, 1 in-length |
+| u1 `s = s[1..^1]` | fresh slice, `eqsink` | 3 | 3 | heap-buffer-overflow WRITE | TRUE UB |
+| u2 `s = newSeq[int](1)` | fresh, `eqsink` | 1 | 1, 2, 3 | heap-buffer-overflow WRITE | TRUE UB |
+
+Corrections to sections 2, 4 and 6:
+
+- `s = @[7]` and `s = @[7, 8]` in the closure body are NOT copies. The
+  constant sequence literal is built as `newSeqPayload(n)` and handed to
+  `eqsink` (generated c: `T1_.p = newSeqPayload(1, ...); T1_.p->data[0] = 7;
+  eqsink(&s, T1_)`; the same in cpp). The `isDangerousSeq` copy claim does
+  not apply at an assignment from a literal in this position. Capacity after
+  is exactly `n`, and a store at or past `n` is a heap overflow. fa2f10bf's
+  `ubArrayOutOfBounds` halts at d3 and j9d were therefore RIGHT; they stay.
+- Only x1, x2, c1, d7, d8 are false halts today (capacity above the length
+  through `eqcopy`/`setLen` keeping the payload).
+- Ownership of the "copy or sink" decision: x2 and d8 read `t` as a cursor
+  (`var t = s` emits no copy) and copy it back with `eqcopy(&s, t)`; x1 and
+  d7 copy at the `var` and sink at the assignment. This is the F1 decision
+  the walker must mirror (slice S4).
+
+F2 (settled): cpp is exact at every closure shape. Agent 1's module-level
+use-after-free is reproduced (p2.nim on cpp, ASan heap-use-after-free WRITE
+for A, B, D, E, F, G, H at every index; c is clean). The generated cpp at
+the module-level shape is `s.p->data[i] = g();` with `g` a plain function
+(the module variable is a global, nothing is captured, the call is direct);
+at the closure shape it is `(*env).s0.p->data[ix] = g.ClE_0 ? g.ClP_0(g.ClE_0)
+: ((T)(g.ClP_0))();` (a conditional over a closure call; a nested NAMED proc
+compiles to the same closure form, q3.nim: c and cpp agree). The difference
+is g++'s (16.1, `-std=gnu++17`) evaluation order, shown by assembly
+(`cxx/t.cpp`): for `gs.p->data[i] = g_direct()` the load of `gs.p` precedes
+the call at -O0 and -O2; with the conditional closure call on the right the
+call is evaluated first and `s0.p` is loaded after it. So the use-after-free
+needs a bare direct call on the right of the store, which a by-reference
+capture of a local never is (a capturing proc is always a closure). The
+walker's capture records only arise from closures, so cpp equals c there
+and `ubFreedSeqBuffer` is not needed. Scope note for S3: a module-level
+global written by a plain called proc is a different mechanism, not a
+capture, and is not modelled by this row.
+
+Operator decisions (final):
+
+- F1: use the agreement rule now; S4 (mirror the compiler's cursor and sink
+  decisions: a local never mutated after `var t = s` is a cursor; the last
+  use of a non-cursor local on the right of `=` is a sink) is a scheduled
+  slice of this row, done after S3, making x2 and d8 exact.
+- F2: settled above; cpp exact.
+- F3: no heap-cell capacity leaf unless a pin in this row needs one. No
+  dormant substrate.
+- F4 (overrides the recommendation of section 8): the spare-capacity store is
+  NOT dropped. It is written into the seq's element array at `idx`, beyond
+  `len`, without changing `len`. A `setLen` regrow writes zeros over
+  [old, new) (probed: reads 0). `setLenUninit` (present in 2.2.10, `system`,
+  `{.magic: "SetLengthSeqUninit".}`) leaves the stored value visible
+  (probed: x1 idx 3 and d7/d8 idx 1, 2 read the stored 5 after
+  `setLenUninit`). Both are exact by construction in the array model. ASan
+  fills the fresh slots past it with its malloc pattern, which is
+  indeterminate, not a value to model.

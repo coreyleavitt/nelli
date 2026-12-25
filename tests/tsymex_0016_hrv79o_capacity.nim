@@ -156,3 +156,53 @@ suite "HRV-79o S2b: a spare store through a setLen regrow and a setLenUninit":
   test "a setLenUninit regrow shows the spare store":
     check pinFind(uu, tLabel("hit")).status == sxSat
     check pinFind(uud, tLabel("hit")).status == sxUnsat
+
+proc a3(a: int) =       # newSeq(2) then add: resize(2) = 4, so index 3 is spare
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = newSeq[int](2); t.add 7; s = t; 5)
+  s[3] = g()
+  if s.len == 3 and s[2] == 7 and s[0] == 0: symexTarget("hit")
+proc a3d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = newSeq[int](2); t.add 7; s = t; 5)
+  s[3] = g()
+  if s.len == 3 and s[2] == 8: symexTarget("hit")
+proc a4(a: int) =       # a copy shifted, then an add back to the old length: the store lands on it
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = s; t.delete(0); t.add 9; s = t; 5)
+  s[3] = g()
+  if s.len == 4 and s[3] == 5 and s[2] == 4: symexTarget("hit")
+proc a4d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = s; t.delete(0); t.add 9; s = t; 5)
+  s[3] = g()
+  if s.len == 4 and s[3] == 9: symexTarget("hit")
+
+proc pq(p: seq[int]) =   # a by-value param copied into a local, regrown in the closure
+  if p.len < 4: return
+  var s = p
+  let g = proc (): int = (s.setLen(1); s.setLen(2); 5)
+  s[3] = g()
+  if s.len == 2 and s[1] == 0: symexTarget("hit")
+suite "HRV-79o S2c: a parameter's capacity":
+  test "a by-value param copied into a local declines by name":
+    # A `var` param cannot be captured (Nim: memory safety), so a closure
+    # reaches a param's buffer only through a local copy. The decline is
+    # the symbolic entry length (`2 <= p.len` is not folded under the path)
+    # and the copy's unknown capacity, never a free capacity read.
+    pinDecline(pq, capKey, ceCaptureByRefUnmodelled,
+               needle = "changed the length of the captured seq or replaced it")
+
+suite "HRV-79o S3: growth by add":
+  test "an add inside the doubled buffer leaves a spare slot":
+    check pinFind(a3, tLabel("hit")).status == sxSat
+    check pinFind(a3d, tLabel("hit")).status == sxUnsat
+    check symexFind(a3, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
+  test "the store overwrites the slot an add refilled":
+    check pinFind(a4, tLabel("hit")).status == sxSat
+    check pinFind(a4d, tLabel("hit")).status == sxUnsat

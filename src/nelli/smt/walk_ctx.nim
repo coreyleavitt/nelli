@@ -671,68 +671,6 @@ proc shouldStop*(w: WalkCtx): bool {.inline.} =
     if r.status == sxRaised and w.target.kind != stkLabel: return true
   false
 
-const defaultConcreteBranchRLimit* = 20_000_000'u
-  ## R7: the genuine, non-zero default `concreteBranchOutcome` falls back to
-  ## when the caller's `settings.budget.queryRLimit` is `0` (i.e. expressed
-  ## no preference — the codebase-wide "0 = unbounded" convention every
-  ## other `ResourceBudget` field also uses, so this substitution happens
-  ## only at that one sentinel value, never silently overriding a caller who
-  ## explicitly asked for a smaller — or larger — budget).
-  ##
-  ## `trySolve` is allowed to default to unbounded (`0`) because it runs
-  ## inside a user-invoked symex query: the user chose to run a solver and
-  ## can set a budget if they want one. `concreteBranchOutcome` has no such
-  ## user in the loop — it runs on the FUZZ LOOP's hot path, synchronously,
-  ## on the main thread, on every if-decision of every concolic collection,
-  ## with no watchdog. A hang there wedges the whole campaign silently
-  ## (the dt-bounded.sh header documents a real 24+ minute mixed-theory
-  ## hang from exactly this class of unbounded query). That asymmetry is
-  ## why this site needs a real default where `trySolve` doesn't.
-  ##
-  ## rlimit (a deterministic Z3 logical-step count), not G2's wall-clock
-  ## `timeout`: this call sits in the general-walk layer `trySolve`
-  ## occupies, not G2's bounded-relaxation-attempt loop, and — unlike a G2
-  ## flip-solve, whose only output is a throwaway candidate Track E
-  ## re-verifies concretely regardless — this call's outcome directly
-  ## shapes which arm `walkIfFollowConcrete` follows, i.e. the search
-  ## trajectory itself. A wall-clock timeout is reproducible in the
-  ## SAT/UNSAT case (Z3 always finds those given enough time) but the
-  ## TIMING of a timeout is machine/load-dependent, so the same seed could
-  ## resolve a branch on a fast/idle machine and degrade to `ambiguousBranches`
-  ## on a slow/loaded one — different collected constraints, different
-  ## corpus growth, from the identical campaign. `rlimit` counts logical
-  ## steps, not wall-clock time, so it reproduces identically across
-  ## machines for a fixed Z3 build (the same property `trySolve` already
-  ## relies on — see `docs/symex/RFC-unsat-caching.md`'s "Wall-clock
-  ## timeouts aren't [deterministic]... Z3 exposes rlimit"). A fuzzer whose
-  ## intermediate search steps depend on machine speed is a much bigger
-  ## reproducibility problem than a throwaway flip-solve candidate is, so
-  ## rlimit is the right instrument here even though G2 chose timeout for
-  ## its own (differently-shaped) problem.
-  ##
-  ## Value: `20_000_000` is not an arbitrary round number — it's the one
-  ## rlimit magnitude this codebase has already validated empirically.
-  ## `tests/tsymex_r4_strip.nim` bisected a real adversarial query (nested
-  ## `strip` idempotence decomposition) that ran UNBOUNDED for measured
-  ## 3+ hours, and confirmed `queryRLimit: 20_000_000` bounds it to a fast,
-  ## deterministic `sxUnknown`. `concreteBranchOutcome`'s own queries are
-  ## far simpler by construction (a fully concrete-pinned comparison, no
-  ## free variables) and should resolve in a tiny fraction of that budget
-  ## under normal conditions — so this ceiling gives enormous headroom
-  ## against a false/premature `none(bool)` degrade on ordinary campaigns,
-  ## while still being a genuine, finite, deterministic backstop against
-  ## the exact class of mixed-theory divergence dt-bounded.sh exists to
-  ## catch. Reusing this proven value (vs. inventing an untested one) means
-  ## its termination behavior is already known-good on this Z3 build,
-  ## rather than a fresh guess this fix would be the first to rely on.
-  ##
-  ## RFC-0005 S1c: the same asymmetry now holds INSIDE `trySolve`'s own
-  ## layer. A tainted target-hit path (`solveTargetHit`) was never solved
-  ## before S1c, and its pc can carry a degraded lowering's mixed-theory
-  ## residue (N36's `iekStrInOptionRegion` shape spun Z3 unbounded) -- the
-  ## user never chose to run THAT query, so `taintedSolveRLimit` falls back
-  ## to this same ceiling. Declared here, ahead of `solveTargetHit`, for
-  ## that reason (Nim declaration order).
 
 func taintedSolveRLimit*(settings: SymexSettings): uint =
   ## RFC-0005 S1c. The Z3 `rlimit` a TAINTED target-hit path is solved under

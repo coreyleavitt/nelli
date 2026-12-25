@@ -2206,7 +2206,8 @@ proc retBindCallEq*(retSym, retVal: SymVal): Z3Bool =
 # ---------------------------------------------------------------------------
 
 
-proc guardLiteral*(cond: Z3Bool): GuardLiteral =
+proc guardLiteral*(cond: Z3Bool; timeoutMs: uint = simplifyTimeoutMs;
+                   rlimit: uint = defaultConcreteBranchRLimit): GuardLiteral =
   ## RFC-0005 S8bl. `cond` simplified to a literal, decided without the
   ## solver as `loopArmInfeasible` decides a loop guard. With a ground scan
   ## (a pinned input, a callee's ground result) most `if` guards fold, and
@@ -2217,8 +2218,7 @@ proc guardLiteral*(cond: Z3Bool): GuardLiteral =
   ## RFC-0005 S8bv: read off the term, not its printed form: printing a guard
   ## over a builtin set's unrolled counter (an `ite` chain sharing each step
   ## twice) did not finish in 400 s.
-  let s = simplifyBounded(cond)
-  case Z3_get_bool_value(s.ctx.raw, s.raw)
+  case foldedBoolValue(cond, timeoutMs, rlimit)
   of Z3_L_TRUE: glTrue
   of Z3_L_FALSE: glFalse
   else: glOpen

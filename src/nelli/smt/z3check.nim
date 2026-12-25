@@ -12,6 +12,8 @@
 ## ride along: every consumer is a term-level walk.
 ##
 ## Imports: `z3`, `./types`, `./symval` only.
+import std/sets
+import std/strutils
 import z3
 import ./types
 import ./symval
@@ -291,15 +293,81 @@ proc probeContext*(): Z3Context =
   result = newContext()
   setCurrentContext(prev)
 
-proc foldedBoolValue*(b: Z3Bool): Z3_lbool =
+proc isGroundBool(root: Z3Bool): bool =
+  ## RFC-0016 WIN-F1d. `root` mentions no uninterpreted constant, function
+  ## or bound variable: a ground term, which the solver decides by itself.
+  let ctx = root.ctx
+  let probe = mkIntVar(ctx, "__f1d_ground_probe")
+  let uninterp = ord(Z3_get_decl_kind(ctx.raw,
+    Z3_get_app_decl(ctx.raw, Z3_to_app(ctx.raw, probe.raw))))
+  var seen: HashSet[int]
+  var stack = @[root.raw]
+  while stack.len > 0:
+    let t = stack.pop()
+    let id = astId(ctx, t)
+    if id in seen: continue
+    seen.incl id
+    case Z3_get_ast_kind(ctx.raw, t)
+    of Z3_APP_AST:
+      let app = Z3_to_app(ctx.raw, t)
+      if ord(Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw, app))) ==
+         uninterp: return false
+      for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
+        stack.add Z3_get_app_arg(ctx.raw, app, cuint(i))
+    of Z3_NUMERAL_AST: discard
+    else: return false
+  true
+
+proc decideGroundGuard(cond: Z3Bool; rlimit: uint): Z3_lbool =
+  ## RFC-0016 WIN-F1d. A ground guard by solver checks under `rlimit`: `not
+  ## cond` unsat is true, `cond` unsat is false, else open. A check the
+  ## resource limit ended is `beSolverUndef` (the kind that names an
+  ## exhausted `queryRLimit`), queued as a lowering degrade, and the guard
+  ## is open.
+  let ctx = cond.ctx
+  var exhausted = false
+  proc unsatUnder(f: Z3Bool): bool =
+    let sv = newSolver(ctx)
+    let p = newParams(ctx)
+    p.set("rlimit", rlimit)
+    p.set("random_seed", 0'u)
+    sv.setParams(p)
+    sv.add f
+    let r = sv.check()
+    if r == zsUnknown:
+      let why = sv.reasonUnknown()
+      if "resource" in why or "canceled" in why: exhausted = true
+    r == zsUnsat
+  if unsatUnder(not cond): return Z3_L_TRUE
+  if unsatUnder(cond): return Z3_L_FALSE
+  if exhausted:
+    queueDegrade(beSolverUndef,
+      "a ground guard the simplifier left as it was is undecided within " &
+      "the solver's resource limit (" & $rlimit & " units, the default " &
+      "`concreteBranchRLimit` of the walker's scratch checks) (beSolverUndef)")
+  Z3_L_UNDEF
+
+proc foldedBoolValue*(b: Z3Bool; timeoutMs: uint = simplifyTimeoutMs;
+                      rlimit: uint = defaultConcreteBranchRLimit): Z3_lbool =
   ## RFC-0016 CRH-09 (HRV-50). `b` simplified, read off the term as a Z3
   ## literal: `Z3_L_TRUE` / `Z3_L_FALSE`, else `Z3_L_UNDEF`. The one reader of a
   ## simplified guard: comparing `$simplify(b)` to `"true"` printed the whole
   ## simplified term whenever it was not a literal, and a term sharing its
   ## subterms (the nested `split` overflow, a folded index chain) prints in
   ## time exponential in its depth (RFC-0005 S8bv: 400 s on one guard).
-  let s = simplifyBounded(b)
-  Z3_get_bool_value(s.ctx.raw, s.raw)
+  ##
+  ## RFC-0016 WIN-F1d. A simplifier cut at its wall-clock bound returns its
+  ## input (named by nothing), which would make this verdict depend on the
+  ## host's speed. A GROUND `b` that came back as it went in is decided by
+  ## solver checks under an rlimit (units, the same on every host): `not b`
+  ## unsat is true, `b` unsat is false. A free `b` is not asked: none of the
+  ## measured ones took 10 ms, and the path's own queries decide it.
+  let s = simplifyBounded(b, timeoutMs)
+  let v = Z3_get_bool_value(s.ctx.raw, s.raw)
+  if v != Z3_L_UNDEF: return v
+  if astId(b.ctx, s.raw) == astId(b.ctx, b.raw) and isGroundBool(b):
+    return decideGroundGuard(b, rlimit)
+  v
 
 proc foldedIsZero*(i: Z3Int): bool =
   ## RFC-0016 CRH-09 (HRV-50). `i` simplifies to the numeral 0, read off the

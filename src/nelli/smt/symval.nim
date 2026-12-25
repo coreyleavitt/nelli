@@ -1011,11 +1011,15 @@ const simplifyTimeoutMs* = 10_000'u
   ## terms fold in microseconds, and a term past it is one the simplifier is
   ## not going to finish (the 4.13.4 case above ran for over ten minutes).
 
-proc simplifyBounded*[T: Z3Term](a: T): T =
-  ## `simplify(a)` under `simplifyTimeoutMs`: `a`, as far as the simplifier
-  ## had rewritten it, when the bound is reached.
+proc simplifyBounded*[T: Z3Term](a: T;
+                                 timeoutMs: uint = simplifyTimeoutMs): T =
+  ## `simplify(a)` under `timeoutMs` (`simplifyTimeoutMs` unless a pin
+  ## lowers it): `a` itself when the bound is reached (RFC-0016 WIN-F1d: the
+  ## cancelled simplifier returns its input, named by nothing). A caller that
+  ## DECIDES on the result (`guardLiteral`) does not take that as "open";
+  ## see `guardLiteral`.
   let p = newParams(a.ctx)
-  p.set("timeout", simplifyTimeoutMs)
+  p.set("timeout", timeoutMs)
   simplify(a, p)
 
 

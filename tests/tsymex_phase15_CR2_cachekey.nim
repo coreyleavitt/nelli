@@ -2106,7 +2106,8 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 1001
     # RFC-0016 WIN-F1b (1001->1007): a many-attempt search over a literal past the safe length is a bare fresh constant under its limit site, not run and not a `str.in_re`.
     # RFC-0016 WIN-F1d (1007->1008): an unanchored search over a literal past the safe length is read in one pass (`linearEntry`); `simplifyBounded` unchanged.
-    check symexWalkerVersion == "1008"
+    # RFC-0016 WIN-F1d (1008->1027): a ground guard the simplifier returned unchanged is decided by solver checks under an rlimit, not read as open; no key bytes change.
+    check symexWalkerVersion == "1027"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

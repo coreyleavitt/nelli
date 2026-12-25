@@ -2082,6 +2082,7 @@ task test, "Run the test suite":
             # RFC-0016 WIN-F1: a regex call on a literal subject past the safe length ends on Z3 4.13.4 (the simplifier ran 600 s on its str.in_re).
             "tsymex_0016_winf1_literal_past_safe",
             "tsymex_0016_winf1d_linear_search",
+            "tsymex_0016_winf1d_simplify_bound",
             # RFC-0016 CRH-11: a call in the index of an assignment target is evaluated once, in order (a[abs(x) mod 4] = v, a[f(x)][g(x)] = v, inc / += through one).
             "tsymex_0016_crh11_indexcall",
             # RFC-0016 W1-b: local pragmas outside the allowlist decline (W-02).

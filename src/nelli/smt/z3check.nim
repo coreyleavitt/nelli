@@ -295,7 +295,8 @@ proc probeContext*(): Z3Context =
 
 type GuardShape* = object
   plain*: bool    ## only applications and numerals: no bound variable, lambda
-                 ## or quantifier anywhere in the term
+                 ## or quantifier anywhere in the term (a term that is not is
+                 ## still weighed in full)
   ground*: bool   ## plain, and no uninterpreted constant or function
   weight*: int    ## distinct subterms, plus the bytes of each distinct string
                  ## literal (a regex literal's payload is its `str.to_re`
@@ -341,8 +342,15 @@ proc guardShape*(root: Z3Bool; cap = high(int)): GuardShape =
       for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
         stack.add Z3_get_app_arg(ctx.raw, app, cuint(i))
     of Z3_NUMERAL_AST: discard
+    of Z3_QUANTIFIER_AST:
+      # a quantifier or lambda: weighed through its body, not given up on
+      result.plain = false
+      result.ground = false
+      stack.add Z3_get_quantifier_body(ctx.raw, t)
     else:
-      return GuardShape(plain: false, ground: false, weight: result.weight)
+      # a bound variable (or any other node): a leaf of no weight beyond its own
+      result.plain = false
+      result.ground = false
     if result.weight >= cap:
       result.big = true
       return
@@ -389,27 +397,27 @@ proc foldedBoolValue*(b: Z3Bool; timeoutMs: uint = simplifyTimeoutMs;
   ## RFC-0016 WIN-F1d. A simplifier cut at its wall-clock bound returns its
   ## input (named by nothing), which would make this verdict depend on the
   ## host's speed. So the bound is only applied where it cannot matter:
-  ## - a plain guard lighter than `guardSimplifyWeight` is simplified with NO
+  ## - a guard lighter than `guardSimplifyWeight` is simplified with NO
   ##   timeout (`timeoutMs` is not consulted), so it cannot be cut;
   ## - a heavier one is simplified under `timeoutMs`; one that came back as it
   ##   went in (`astId` equal: a cut simplify returns its input, nothing else
-  ##   does) and is ground, or free and plain, is decided by solver checks
+  ##   does) is decided by solver checks
   ##   under an rlimit (units, the same on every host): `not b` unsat is true,
   ##   `b` unsat is false (valid or unsatisfiable over every value of its free
   ##   constants, so sound on any path);
-  ## - a guard with a bound variable, lambda or quantifier is not asked and
-  ##   keeps the bound: a cut one is open (the path-sensitive default).
+  ## - a guard with a bound variable, lambda or quantifier is weighed through
+  ##   its body and routed the same way (a solver check takes a quantified
+  ##   assert and the rlimit ends it, so a cut one is `beSolverUndef`, never a
+  ##   host-dependent open).
   ## `guardSimplifyWeight` only moves cost between those routes.
   let small = guardShape(b, guardSimplifyWeight)
-  if not small.big and small.plain:
+  if not small.big:
     return Z3_get_bool_value(b.ctx.raw, simplifyBounded(b, high(uint32).uint).raw)
   let s = simplifyBounded(b, timeoutMs)
   let v = Z3_get_bool_value(s.ctx.raw, s.raw)
   if v != Z3_L_UNDEF: return v
   if astId(b.ctx, s.raw) == astId(b.ctx, b.raw):
-    let sh = guardShape(b)
-    if sh.plain:
-      return decideGuardBySolver(b, rlimit, sh.ground)
+    return decideGuardBySolver(b, rlimit, guardShape(b).ground)
   v
 
 proc foldedIsZero*(i: Z3Int): bool =

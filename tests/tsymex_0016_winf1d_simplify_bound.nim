@@ -118,3 +118,54 @@ suite "WIN-F1d: a free guard is the same at every simplify bound":
       let ctx = newContext()
       check guardLiteral(freeSumGuard(ctx, chain), t) == glTrue
       check guardLiteral(freeSumGuard(ctx, chain + 1), t) == glFalse
+
+proc forallFree(ctx: Z3Context; want: int): Z3Bool =
+  ## `forall y. y + (chain ones) == y + want`: a QUANTIFIED guard, heavy
+  ## enough that the 1 ms bound cuts its simplify. Valid iff `want == chain`.
+  let y = mkIntVar(ctx, "yq")
+  var x = y
+  for i in 0 ..< chain: x = x + mkInt(ctx, 1)
+  forall(y, x == y + mkInt(ctx, want))
+
+suite "WIN-F1d: a quantified guard is the same at every simplify bound":
+  test "a quantified guard is weighed through its body":
+    let ctx = newContext()
+    let q = forallFree(ctx, chain)
+    let sh = guardShape(q)
+    check not sh.plain
+    check sh.weight > chain
+    check guardShape(q, guardSimplifyWeight).big
+
+  test "a small quantified guard has the same verdict at every bound (the simplifier's: a forall it cannot fold is open)":
+    for t in [1'u, 2'u, 5'u, 100'u, simplifyTimeoutMs]:
+      let ctx = newContext()
+      let y = mkIntVar(ctx, "yq")
+      check guardLiteral(forall(y, y + mkInt(ctx, 1) > y), t) == glTrue
+      check guardLiteral(forall(y, y + mkInt(ctx, 1) <= y), t) == glFalse
+      check guardLiteral(forall(y, y > mkInt(ctx, 5)), t) == glOpen
+
+  test "a heavy quantified guard a 1 ms simplify cuts is decided (true twin)":
+    let ctx = newContext()
+    let q = forallFree(ctx, chain)
+    check astId(ctx, simplifyBounded(q, 1'u).raw) == astId(ctx, q.raw)
+    check guardLiteral(q, 1'u) == glTrue
+
+  test "a heavy quantified guard a 1 ms simplify cuts is decided (refuting twin)":
+    let ctx = newContext()
+    check guardLiteral(forallFree(ctx, chain + 1), 1'u) == glFalse
+
+  test "the quantified verdict is the same at every bound":
+    for t in [1'u, 5'u, 100'u, simplifyTimeoutMs]:
+      let ctx = newContext()
+      check guardLiteral(forallFree(ctx, chain), t) == glTrue
+      check guardLiteral(forallFree(ctx, chain + 1), t) == glFalse
+
+  test "a quantified check the resource limit ends is beSolverUndef, open":
+    let ctx = newContext()
+    loweringDegradeErrors.setLen 0
+    check guardLiteral(forallFree(ctx, chain), 1'u, 1'u) == glOpen
+    var named = false
+    for e in loweringDegradeErrors:
+      if e.kind == beSolverUndef: named = true
+    check named
+    loweringDegradeErrors.setLen 0

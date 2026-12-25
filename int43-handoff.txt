@@ -1,0 +1,7 @@
+INT-43 slice 1 (ctx leak), branch wip/w7-int43
+RED 8040ba83: tests/tsymex_0016_int43_ctxleak.nim, 5 scratch threads grew Z3 alloc 86,519,104 B; one-context footprint (measured in-run) 17,304,048 B; bound = post-pre < footprint.
+FIX 824dffee: armThreadStateRelease() at first term keep in symval.nim keepRaw and termtable.nim termTableFor. Cause: the exit-time release (thread_state.nim) was armed only by resetSymexRunState (runSymex); scratch threads calling concreteBranchOutcome/concretelyInfeasible directly never armed it, so rawKeep (seq[Z3AnyAst]) and termTables (hold Z3Context) survived thread exit. Not attributed between the two (both armed together; not isolated).
+Local c: ctxleak green. eos 5.1 c: s8by, ctxleak, CR2_cachekey, s8ckr_threadstate, s8ckr_threadstate_audit, crh07_rawhold_census all rc=0 (219 and 290 exact).
+eos 4.13.4 c: ctxleak rc=0; s8by 219 now passes; 290 still FAILS: w.units 5,992,405 vs pin 786,490 (unchanged from before the fix, so not leak-caused). Not re-pinned. Needs its own row.
+No walker change, no version bump. s8by header ("threads release their contexts") is now true; left unchanged.
+Not run: cpp, universe, d3_include_census.

@@ -950,19 +950,37 @@ proc paramCount(fn: NimNode): int =
   let fp = ty[0]
   for i in 1 ..< fp.len: result += fp[i].len - 2
 
-proc outlineSite(body: NimNode): NimNode =
+proc outlineSite(held, body: NimNode): NimNode =
   ## RFC-0016 WIN-H4. A pin site's expansion in a routine of its own. A suite
   ## runs its tests at module top level, where every site's temporaries, the
   ## domain, the witness closures and the result copies share the one frame of
   ## `NimMainModule`; an MSVC debug build gives each its own slot, so a suite
   ## of a few hundred sites overran the 1 MB reserve of a Windows main thread
-  ## (0xC00000FD, no output) at 886 KB of gcc frame for 101 sites. `noinline`
-  ## keeps the expansion's frame live only for the site, as `entryParse`'s
-  ## `irBuild` does for the IR.
+  ## (0xC00000FD, no output) at 886 KB of gcc frame for 101 sites. A routine
+  ## that is not inlined keeps the expansion's frame live only for the site, as
+  ## `entryParse`'s `irBuild` does for the IR.
+  ##
+  ## `held` (the gate and the engine call, `symexFind`) stays in the caller's
+  ## scope and the routine reaches its result by capture. The engine call's
+  ## replay names the nested routines of the scope it is written in, by
+  ## addresses only module-level code can take (`nestedRoutineAddrs`: its probe
+  ## must be owned by the module); moved into the site's routine it is owned
+  ## by a routine, every address is nil, and a closure the suite builds in its
+  ## own test body is no longer recognised (`w3z_r10_closenv`, `cr1_sharedenv`:
+  ## "natively 1, the replay refutes 0").
+  ##
+  ## Not the `noinline` pragma: Nim makes that a calling convention, and a
+  ## routine of that convention cannot be a closure, so every site naming a
+  ## block local, a loop variable or a nested routine of its caller failed to
+  ## compile ("illegal capture"). The routine is left a plain Nim routine (a
+  ## closure exactly when the site captures) and the C compiler's no-inline
+  ## attribute is put on its declaration through `codegenDecl` and nimbase's
+  ## `N_NOINLINE` (gcc, clang and MSVC alike).
   let outl = genSym(nskProc, "pinSite")
   result = quote do:
     block:
-      proc `outl`(): auto {.noinline.} =
+      `held`
+      proc `outl`(): auto {.codegenDecl: "N_NOINLINE($1, $2)$3".} =
         `body`
       `outl`()
 
@@ -1002,12 +1020,13 @@ macro pinExactImpl*(fn: typed; claim, key, target, domain, file,
       if `hit`(nativeRun(`dcall`)): `found` = `shown`
   for i in countdown(n - 1, 0):
     loops = nnkForStmt.newTree(loopVars[i], vals, newStmtList(loops))
-  outlineSite quote do:
+  let held = quote do:
+    let `need` = pinEnter()
+    let `res` = (if `need`: `claim` else: default(typeof(`claim`)))
+  outlineSite held, quote do:
     block:
       let `tgt` = `target`
       let `dom` = `domain`
-      let `need` = pinEnter()
-      let `res` = (if `need`: `claim` else: default(typeof(`claim`)))
       pinJudge(`res`.res, `key`, `tgt`, `dom`, `file`,
         proc (`w`: typeof(`res`.res.witness)): NativeRun =
           # RFC-0016 K9d-int1: the witness's entry values (the module globals
@@ -2828,10 +2847,11 @@ macro pinFind*(fn: typed; target: untyped;
       elif `hit`(nr): `found` = `shown`
   let loops = nnkForStmt.newTree(rowv, newDotExpr(rows, ident"rows"),
                                  newStmtList(inner))
-  outlineSite quote do:
+  let held = quote do:
+    let `need` = pinEnter()
+    let `res` = (if `need`: `find` else: default(typeof(`find`)))
+  outlineSite held, quote do:
     block:
-      let `need` = pinEnter()
-      let `res` = (if `need`: `find` else: default(typeof(`find`)))
       `tdefs`
       `doms`
       pinFindJudge(`res`, `cellKeyExpr`, `target`, `file` & ".nim",

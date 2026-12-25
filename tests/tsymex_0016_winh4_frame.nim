@@ -14,7 +14,8 @@
 ##
 ## The probe `s0016_h4_probe` is that shape. It is built in a child and
 ##   * structurally: `NimMainModule` calls one `pinSite` proc per site and holds
-##     none of the pin machinery (`pinEnter`, `pinJudge`, `pinFindJudge`);
+##     none of the judging machinery (`pinJudge`, `pinFindJudge`), only the
+##     per-site gate `pinEnter` (the engine call stays in the caller's scope);
 ##   * behaviourally: it is run with a main stack of `probeStackKb` and must not
 ##     die of it.
 ##
@@ -55,7 +56,9 @@ suite "RFC-0016 WIN-H4: a pin site is outside the caller's frame":
         if "NimMainModule)(void) {" in c: main = mainModuleBody(c)
     require main.len > 0
     check main.count("pinSite__") == 32
-    check "pinEnter" notin main
+    # the gate and the engine call stay in the caller's scope (the replay's
+    # nested-routine addresses need a module-owned probe): one gate a site
+    check main.count("pinEnter") == 32
     check "pinJudge" notin main
     check "pinFindJudge" notin main
     # the probe's records go to its own directory, not the suite's

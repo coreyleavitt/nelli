@@ -105,7 +105,7 @@ export walk_ctx.heapDepthErrors, walk_ctx.newFieldZeroErrors,
        walk_ctx.currentClosureExitLiveRefs,
        walk_ctx.currentClosureDidMutateHeap, walk_ctx.currentClosureExitPc,
        walk_ctx.currentClosureCallErrors, walk_ctx.rfc0005S1CarrierProbe,
-       walk_ctx.rfc0005S1LeakPinProbe,
+       walk_ctx.rfc0005S1LeakPinProbe, walk_ctx.defaultConcreteBranchRLimit,
        walk_ctx.taintedSolveRLimit, walk_ctx.classifyTargetSolve,
        walk_ctx.decideVerdict, walk_ctx.rfc0005RawStatus
 # Exactly the names `runtime.nim` exported before the move, as above.
@@ -128,8 +128,6 @@ import ../int128   ## RFC-fuzzer-nextgen G1b: toInt64(ChoiceInt) for draw bounds
 import ./ptraim   ## RFC-0005 S8bw (item 3): ptrAimByName
 import ./nativestack   ## RFC-0005 S8ca: `nativeStackShort`
 import ./stdlib_rows   ## RFC-0016 K4c: the facet cells a decline names
-import ./budget   ## RFC-0016 WIN-F1d: `defaultConcreteBranchRLimit` moved here from walk_ctx
-export budget.defaultConcreteBranchRLimit
 import ./z3check   ## RFC-0016 review D3c-6: the sort-checked Z3 term builders
 import ./heap_model   ## RFC-0016 review D3c-6: the heap algebra (replaces the forward-declaration block)
 export z3check.checkedStore, z3check.checkedSelect, z3check.checkedIte,

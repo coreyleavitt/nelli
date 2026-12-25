@@ -51,6 +51,7 @@ import ./types
 import ./symval
 import ./walk_state
 import ./walk_types
+export defaultConcreteBranchRLimit   # RFC-0016 WIN-F1d: declared in budget.nim (the lowering layer reads it too); `runtime.nim` still re-exports it from here
 import ./walk_path
 import ./lower_expr
 import ./walk_solve

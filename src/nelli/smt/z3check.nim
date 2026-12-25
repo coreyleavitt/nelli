@@ -12,8 +12,6 @@
 ## ride along: every consumer is a term-level walk.
 ##
 ## Imports: `z3`, `./types`, `./symval` only.
-import std/sets
-import std/strutils
 import z3
 import ./types
 import ./symval
@@ -316,37 +314,59 @@ const guardSimplifyWeight* = 4096
   ## one over a second is a 100000-byte literal, which the byte count puts far
   ## above it.
 
+type IdSet = object
+  ## A set of AST ids (open addressing; `id + 1` stored, 0 is empty). The
+  ## module may import only leaves, so no `std/sets`.
+  slots: seq[int]
+  count: int
+
+proc add(s: var IdSet; id: int): bool =
+  ## True when `id` was not in the set.
+  if s.slots.len == 0: s.slots = newSeq[int](64)
+  if (s.count + 1) * 2 > s.slots.len:
+    let old = s.slots
+    s.slots = newSeq[int](old.len * 2)
+    s.count = 0
+    for v in old:
+      if v != 0: discard s.add(v - 1)
+  let mask = s.slots.len - 1
+  var h = (id * 2654435761) and mask
+  while s.slots[h] != 0:
+    if s.slots[h] == id + 1: return false
+    h = (h + 1) and mask
+  s.slots[h] = id + 1
+  inc s.count
+  true
+
 proc guardShape*(root: Z3Bool; cap = high(int)): GuardShape =
   ## RFC-0016 WIN-F1d. What kind of term `root` is (see `GuardShape`), and
-  ## how heavy; stops at `cap`.
+  ## how heavy; stops at `cap`. Every subterm on the stack is an owned term.
   let ctx = root.ctx
   let probe = mkIntVar(ctx, "__f1d_ground_probe")
   let uninterp = ord(Z3_get_decl_kind(ctx.raw,
     Z3_get_app_decl(ctx.raw, Z3_to_app(ctx.raw, probe.raw))))
-  var seen: HashSet[int]
-  var stack = @[root.raw]
+  var seen: IdSet
+  var stack = @[toAnyAst(root)]
   result = GuardShape(plain: true, ground: true)
   while stack.len > 0:
     let t = stack.pop()
-    let id = astId(ctx, t)
-    if id in seen: continue
-    seen.incl id
+    if not seen.add(astId(ctx, t.raw)): continue
     result.weight += 1
-    case Z3_get_ast_kind(ctx.raw, t)
+    case Z3_get_ast_kind(ctx.raw, t.raw)
     of Z3_APP_AST:
-      if Z3_is_string(ctx.raw, t):
-        result.weight += int(Z3_get_string_length(ctx.raw, t))
-      let app = Z3_to_app(ctx.raw, t)
+      if Z3_is_string(ctx.raw, t.raw):
+        result.weight += int(Z3_get_string_length(ctx.raw, t.raw))
+      let app = Z3_to_app(ctx.raw, t.raw)
       if ord(Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw, app))) ==
          uninterp: result.ground = false
       for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
-        stack.add Z3_get_app_arg(ctx.raw, app, cuint(i))
+        stack.add wrap[Z3AnyAst](ctx, Z3_get_app_arg(ctx.raw, app, cuint(i)))
     of Z3_NUMERAL_AST: discard
     of Z3_QUANTIFIER_AST:
       # a quantifier or lambda: weighed through its body, not given up on
       result.plain = false
       result.ground = false
-      stack.add Z3_get_quantifier_body(ctx.raw, t)
+      stack.add wrap[Z3AnyAst](ctx, Z3_get_quantifier_body(ctx.raw, t.raw))
     else:
       # a bound variable (or any other node): a leaf of no weight beyond its own
       result.plain = false
@@ -354,6 +374,10 @@ proc guardShape*(root: Z3Bool; cap = high(int)): GuardShape =
     if result.weight >= cap:
       result.big = true
       return
+
+proc hasSub(s, sub: string): bool =
+  for i in 0 .. s.len - sub.len:
+    if s[i ..< i + sub.len] == sub: return true
 
 proc decideGuardBySolver(cond: Z3Bool; rlimit: uint; ground: bool): Z3_lbool =
   ## RFC-0016 WIN-F1d. A guard by solver checks under `rlimit`: `not
@@ -373,7 +397,7 @@ proc decideGuardBySolver(cond: Z3Bool; rlimit: uint; ground: bool): Z3_lbool =
     let r = sv.check()
     if r == zsUnknown:
       let why = sv.reasonUnknown()
-      if "resource" in why or "canceled" in why: exhausted = true
+      if hasSub(why, "resource") or hasSub(why, "canceled"): exhausted = true
     r == zsUnsat
   if unsatUnder(not cond): return Z3_L_TRUE
   if unsatUnder(cond): return Z3_L_FALSE

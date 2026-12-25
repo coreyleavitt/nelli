@@ -77,7 +77,13 @@ jobs:
           NELLI_WORKFLOW: .github/workflows/symex-linux.yaml
           NELLI_JOB: sweep
           NELLI_TIMES: scripts/ci-suite-seconds-linux.tsv
-          NELLI_HEADROOM: "2.0"
+          # Per-shard target = sweep timeout 45 min / headroom 2.5 = 18 predicted
+          # wall minutes. Source: run 51826619412 ran shards at up to 1.45x
+          # their prediction (32 min against 22.1) and lost shard 37 outright,
+          # and a shard also spends ~2 min on setup, so 18 x 1.45 + 2 = 28 min
+          # leaves the 45-minute GitHub limit a wide margin. Never fix an
+          # overrun by raising timeout-minutes; the count follows from this.
+          NELLI_HEADROOM: "2.5"
         run: python3 -I scripts/derive-linux-shards.py
 
   sweep:

@@ -293,15 +293,29 @@ proc probeContext*(): Z3Context =
   result = newContext()
   setCurrentContext(prev)
 
-proc isGroundBool(root: Z3Bool): bool =
-  ## RFC-0016 WIN-F1d. `root` mentions no uninterpreted constant, function
-  ## or bound variable: a ground term, which the solver decides by itself.
+type GuardShape = object
+  plain: bool    ## only applications and numerals: no bound variable, lambda
+                 ## or quantifier anywhere in the term
+  ground: bool   ## plain, and no uninterpreted constant or function
+  nodes: int     ## distinct subterms
+
+const freeGuardAskNodes = 1024
+  ## RFC-0016 WIN-F1d. A free guard the simplifier returned unchanged is
+  ## asked of the solver only from this many distinct subterms: the
+  ## simplifier cuts at a wall-clock bound only a term of this size can
+  ## reach, and a smaller one that comes back unchanged is irreducible, which
+  ## the path's own queries decide. It selects which guards cost two solver
+  ## checks; it does not bound what the solver decides.
+
+proc guardShape(root: Z3Bool): GuardShape =
+  ## RFC-0016 WIN-F1d. What kind of term `root` is (see `GuardShape`).
   let ctx = root.ctx
   let probe = mkIntVar(ctx, "__f1d_ground_probe")
   let uninterp = ord(Z3_get_decl_kind(ctx.raw,
     Z3_get_app_decl(ctx.raw, Z3_to_app(ctx.raw, probe.raw))))
   var seen: HashSet[int]
   var stack = @[root.raw]
+  result = GuardShape(plain: true, ground: true)
   while stack.len > 0:
     let t = stack.pop()
     let id = astId(ctx, t)
@@ -311,15 +325,16 @@ proc isGroundBool(root: Z3Bool): bool =
     of Z3_APP_AST:
       let app = Z3_to_app(ctx.raw, t)
       if ord(Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw, app))) ==
-         uninterp: return false
+         uninterp: result.ground = false
       for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
         stack.add Z3_get_app_arg(ctx.raw, app, cuint(i))
     of Z3_NUMERAL_AST: discard
-    else: return false
-  true
+    else:
+      return GuardShape(plain: false, ground: false, nodes: seen.len)
+  result.nodes = seen.len
 
-proc decideGroundGuard(cond: Z3Bool; rlimit: uint): Z3_lbool =
-  ## RFC-0016 WIN-F1d. A ground guard by solver checks under `rlimit`: `not
+proc decideGuardBySolver(cond: Z3Bool; rlimit: uint; ground: bool): Z3_lbool =
+  ## RFC-0016 WIN-F1d. A guard by solver checks under `rlimit`: `not
   ## cond` unsat is true, `cond` unsat is false, else open. A check the
   ## resource limit ended is `beSolverUndef` (the kind that names an
   ## exhausted `queryRLimit`), queued as a lowering degrade, and the guard
@@ -342,7 +357,8 @@ proc decideGroundGuard(cond: Z3Bool; rlimit: uint): Z3_lbool =
   if unsatUnder(cond): return Z3_L_FALSE
   if exhausted:
     queueDegrade(beSolverUndef,
-      "a ground guard the simplifier left as it was is undecided within " &
+      (if ground: "a ground" else: "a free") &
+      " guard the simplifier left as it was is undecided within " &
       "the solver's resource limit (" & $rlimit & " units, the default " &
       "`concreteBranchRLimit` of the walker's scratch checks) (beSolverUndef)")
   Z3_L_UNDEF
@@ -360,13 +376,18 @@ proc foldedBoolValue*(b: Z3Bool; timeoutMs: uint = simplifyTimeoutMs;
   ## input (named by nothing), which would make this verdict depend on the
   ## host's speed. A GROUND `b` that came back as it went in is decided by
   ## solver checks under an rlimit (units, the same on every host): `not b`
-  ## unsat is true, `b` unsat is false. A free `b` is not asked: none of the
-  ## measured ones took 10 ms, and the path's own queries decide it.
+  ## unsat is true, `b` unsat is false (valid or unsatisfiable over every
+  ## value of its free constants, so sound on any path). A FREE `b` is asked
+  ## the same way once it has `freeGuardAskNodes` subterms: a cut simplify
+  ## would otherwise leave a guard open that the default folds. A `b` with a
+  ## bound variable or a quantifier is not asked.
   let s = simplifyBounded(b, timeoutMs)
   let v = Z3_get_bool_value(s.ctx.raw, s.raw)
   if v != Z3_L_UNDEF: return v
-  if astId(b.ctx, s.raw) == astId(b.ctx, b.raw) and isGroundBool(b):
-    return decideGroundGuard(b, rlimit)
+  if astId(b.ctx, s.raw) == astId(b.ctx, b.raw):
+    let sh = guardShape(b)
+    if sh.ground or (sh.plain and sh.nodes >= freeGuardAskNodes):
+      return decideGuardBySolver(b, rlimit, sh.ground)
   v
 
 proc foldedIsZero*(i: Z3Int): bool =

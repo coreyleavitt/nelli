@@ -59,10 +59,30 @@ suite "WIN-F1d: the folded guard is the same at every simplify bound":
     check named
     loweringDegradeErrors.setLen 0
 
-  test "a free guard is not asked: it stays open, nothing is named":
+  test "a small free guard is not asked: it stays open, nothing is named":
     let ctx = newContext()
     let y = mkIntVar(ctx, "y")
     loweringDegradeErrors.setLen 0
     check guardLiteral(y == y + mkInt(ctx, 0) and y > mkInt(ctx, 5), 1'u) ==
       glOpen
     check loweringDegradeErrors.len == 0
+
+proc freeSumGuard(ctx: Z3Context; want: int): Z3Bool =
+  ## `y + (chain ones) == y + want`: a FREE guard (`y` is uninterpreted)
+  ## that the default simplify folds (`y` cancels) and a 1 ms one cuts.
+  let y = mkIntVar(ctx, "y")
+  var x = y
+  for i in 0 ..< chain: x = x + mkInt(ctx, 1)
+  x == y + mkInt(ctx, want)
+
+suite "WIN-F1d: a free guard is the same at every simplify bound":
+  test "the free guard folds at the default bound (the premise)":
+    let ctx = newContext()
+    check guardLiteral(freeSumGuard(ctx, chain)) == glTrue
+    check guardLiteral(freeSumGuard(ctx, chain + 1)) == glFalse
+
+  test "a free guard a 1 ms simplify cuts reads as it does at the default":
+    for t in [1'u, 5'u, 100'u, simplifyTimeoutMs]:
+      let ctx = newContext()
+      check guardLiteral(freeSumGuard(ctx, chain), t) == glTrue
+      check guardLiteral(freeSumGuard(ctx, chain + 1), t) == glFalse

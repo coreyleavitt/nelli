@@ -4331,11 +4331,12 @@ proc multiRefImageWrite(stmt: IRStmt; mv: IRType; axIx: int;
           if not pathInfeasible(ctx, dp, w.settings):
             result.add degradeHeapArmForPath(dp, w.degrade(feUnsupportedOp,
               "an out-of-branch field store through a `ref` to a nested " &
-              "`case` whose bytes cover an active nested bool discriminator " &
-              "with a byte other than 0 and 1 (a load of a C `bool` holding " &
-              "no value of it is undefined), or a place of the arm they " &
-              "select that is no value of its bytes " &
-              "(fieldChecksOffLayout) -- path degraded to sxUnknown"))
+              "`case` whose bytes cover an active nested discriminator " &
+              "(a non-bool one: a bool holding another byte is exact, and " &
+              "undefined only where it is read) with a byte that is no " &
+              "value of it, or a place of the arm they select that is no " &
+              "value of its bytes (fieldChecksOffLayout) -- path degraded " &
+              "to sxUnknown"))
           okPc = cpR.pc & @[not bad.get]
         var child = forkPath(cpR, okPc, cpR.env)
         multiVariantCellStore(ctx, child, mv, refAst, nv)

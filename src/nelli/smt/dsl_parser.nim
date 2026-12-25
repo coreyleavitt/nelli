@@ -1830,6 +1830,13 @@ type
                                    ## nested discriminator can hold a byte no
                                    ## tag has, so `closeUnmatchedCases` gives
                                    ## each chain a halting decline there.
+    unmatchedDollar*: seq[IRStmt]
+                                   ## RFC-0016 W-71h. The chains of
+                                   ## `unmatchedCases` that come from the
+                                   ## `$` of an object (`tupleObjectDollar`, `miscdollars`): its
+                                   ## fall-through reads a nested
+                                   ## discriminator holding no tag, which is
+                                   ## `ubIndeterminateRead` rather than a decline.
     fieldsUncheckedSomewhere*: bool
                                    ## RFC-0016 int6-f. A region of the parse
                                    ## was opened without `fieldChecks`
@@ -40892,7 +40899,11 @@ proc parseStmtInner(n: NimNode,
       var onlyOf = true
       for i in 1 ..< n.len:
         if n[i].kind != nnkOfBranch: onlyOf = false
-      if onlyOf: ctx.unmatchedCases.add ifNode
+      if onlyOf:
+        ctx.unmatchedCases.add ifNode
+        if n.lineInfoObj.filename.endsWith("miscdollars.nim"):
+          # `tupleObjectDollar`, the template under `$` of an object
+          ctx.unmatchedDollar.add ifNode
     if preamble3.len == 0: ifNode
     else:
       var all = preamble3
@@ -45657,6 +45668,14 @@ proc closeUnmatchedCases(ctx: ParseCtx) =
         break
       node = b.stmts[^1]
     if node.elseBody != nil: continue
+    if top in ctx.unmatchedDollar:
+      # the `$` of an object reads the discriminator to dispatch: a byte no
+      # tag has is an indeterminate read (the dispatch of C's generated
+      # switch is `__builtin_unreachable()`), exact for any tag
+      node.elseBody = mkUndefined(UbKind(ubIndeterminateRead),
+        "the `$` of an object whose nested discriminator holds a byte no " &
+        "tag has")
+      continue
     node.elseBody = ctx.declineMarker(feUnsupportedOp,
       "a `case` over an enum value that is none of its tags, with no " &
       "`else`: Nim compiles it to a C `switch` whose `default` is " &
@@ -45664,6 +45683,7 @@ proc closeUnmatchedCases(ctx: ParseCtx) =
       "is a byte a nested discriminator took from an out-of-branch write " &
       "or a move under unchecked fields)", halt = true)
   ctx.unmatchedCases.setLen(0)
+  ctx.unmatchedDollar.setLen(0)
 
 proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =
   ## RFC-parser-normalization N2: `procDef` is always already resolved by

@@ -161,3 +161,26 @@ suite "WIN-I4: a ptr that aliases memory the program names":
     gSp = cast[ptr array[4, int]](addr gSo)
     straddle(replayWitness(sRead, (3,), tLabel("t"), {}), false)
     straddle(replayWitness(sReadEq, (3,), tLabel("t"), {}), true)
+
+proc pWriteRead(k: int) =
+  gAp[] = 7
+  if k == 3 and gAp[] != 7: symexTarget("t")
+
+proc showErrs(errs: seq[SymexErrorInfo]): string =
+  for e in errs: result.add $e.kind & ": " & e.msg[0 ..< min(e.msg.len, 80)] & " | "
+
+suite "WIN-I5: the search verdict through a ptr global that aliases (recorded)":
+  test "a write through the ptr global, read back through it":
+    # The search chooses the ptr global's entry value, so it is free to alias
+    # `gA2` or not; the sat is trusted only because the replay (which hands the
+    # ptr over as an alias of `gA2` now) confirms it. The contradiction is
+    # never a sat: the ptr family leaves it an untrusted unknown.
+    gAp = addr gA2
+    let hit = pinFind(aWritePEq, tLabel("t"), pinSettingsConst)
+    checkpoint $hit.status & " " & showErrs(hit.errors)
+    check hit.status == sxSat
+    check hit.trusted
+    let miss = pinFind(pWriteRead, tLabel("t"), pinSettingsConst)
+    checkpoint $miss.status & " " & showErrs(miss.errors)
+    check miss.status == sxUnknown
+    check not miss.trusted

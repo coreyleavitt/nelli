@@ -10,6 +10,14 @@
 ## the next goal-selected one. One pipeline for every linked Z3, in 5.1's
 ## form. Design and per-arm sources: `docs/rfc/0016-int43-tactic-design.md`.
 ##
+## `lia2card.max_range` and `lia2card.max_ite_nesting` (5.1's limits on the
+## default's `lia2card`, `qflia_tactic.cpp:195-199`) are not in `lia2card`'s
+## parameter descriptions (`compile_equality` only), and
+## `Z3_tactic_using_params` rejects an unknown parameter, so the stage runs
+## on both Z3s with its own defaults. Likewise `smt [preprocess = false]`
+## (see `nelliQfbv`) and `bv-divrem-bounds` (registered on 5.1, and omitted
+## by decision).
+##
 ## Z3-only: imports `z3` and nothing of the walker.
 import z3
 
@@ -42,18 +50,19 @@ proc nelliPreamble*(ctx: Z3Context): Z3Tactic =
   simp.set("local_ctx", true)
   simp.set("local_ctx_limit", 10_000_000)
   simp.set("hoist_ite", true)
-  let l2c = parms(ctx)
-  l2c.set("lia2card.max_range", 1)
-  l2c.set("lia2card.max_ite_nesting", 1)
   chain(tac(ctx, "simplify"), tac(ctx, "propagate-values"),
         withParams(tac(ctx, "ctx-simplify"), ctxSimp),
         withParams(tac(ctx, "simplify"), simp),
         tac(ctx, "solve-eqs"),
-        withParams(tac(ctx, "lia2card"), l2c),
+        tac(ctx, "lia2card"),
         tac(ctx, "elim-uncnstr"))
 
 proc nelliQfbv*(ctx: Z3Context; seqTheory: bool): Z3Tactic =
-  ## `qfbv_tactic.cpp:37-123` without `when(memory < 300, ...)`.
+  ## `qfbv_tactic.cpp:37-123` without `when(memory < 300, ...)`. The
+  ## default's `smt [preprocess = false]` after `bv1-blast` is plain `smt`
+  ## here: `preprocess` is not in the `smt` tactic's parameter descriptions
+  ## (Z3_tactic_using_params rejects it as an unknown parameter), so it
+  ## cannot be set through the API.
   let main = parms(ctx)
   main.set("elim_and", true)
   main.set("push_ite_bv", true)
@@ -75,20 +84,18 @@ proc nelliQfbv*(ctx: Z3Context; seqTheory: bool): Z3Tactic =
   s2.set("hoist_mul", true)
   s2.set("som", false)
   s2.set("flat_and_or", false)
-  let noPre = parms(ctx)
-  noPre.set("preprocess", false)
   let pre = chain(withParams(tac(ctx, "simplify"), noFlat),
                   withParams(tac(ctx, "propagate-values"), noFlat),
                   withParams(tac(ctx, "solve-eqs"), eqs),
                   tac(ctx, "elim-uncnstr"),
-                  tac(ctx, "bv-size-reduction"),
+                  tac(ctx, "reduce-bv-size"),
                   withParams(tac(ctx, "simplify"), s1),
                   withParams(tac(ctx, "simplify"), s2),
                   tac(ctx, "max-bv-sharing"),
                   tac(ctx, "ackermannize_bv"))
   let smt = nelliSmtStage(ctx, seqTheory)
   let tail = cond(mkProbe(ctx, "is-qfbv-eq"),
-                  andThen(tac(ctx, "bv1-blast"), withParams(smt, noPre)),
+                  andThen(tac(ctx, "bv1-blast"), smt),
                   cond(mkProbe(ctx, "is-qfbv"),
                        andThen(tac(ctx, "bit-blast"), tac(ctx, "sat")), smt))
   withParams(andThen(pre, tail), main)
@@ -103,9 +110,6 @@ proc nelliQfnia*(ctx: Z3Context; seqTheory: bool): Z3Tactic =
   simp.set("pull_cheap_ite", true)
   simp.set("local_ctx", true)
   simp.set("local_ctx_limit", 10_000_000)
-  let l2c = parms(ctx)
-  l2c.set("lia2card.max_range", 1)
-  l2c.set("lia2card.max_ite_nesting", 1)
   let som = parms(ctx)
   som.set("som", true)
   chain(tac(ctx, "simplify"), tac(ctx, "propagate-values"),
@@ -113,7 +117,7 @@ proc nelliQfnia*(ctx: Z3Context; seqTheory: bool): Z3Tactic =
         withParams(tac(ctx, "ctx-simplify"), ctxSimp),
         withParams(tac(ctx, "simplify"), simp),
         tac(ctx, "elim-uncnstr"),
-        withParams(tac(ctx, "lia2card"), l2c),
+        tac(ctx, "lia2card"),
         tac(ctx, "card2bv"),
         withParams(tac(ctx, "simplify"), som),
         nelliSmtStage(ctx, seqTheory))
@@ -126,8 +130,6 @@ proc nelliQflia*(ctx: Z3Context; seqTheory: bool): Z3Tactic =
   main.set("som", true)
   main.set("blast_distinct", true)
   main.set("blast_distinct_threshold", 128)
-  main.set("lia2card.max_range", 1)
-  main.set("lia2card.max_ite_nesting", 1)
   let lhs = parms(ctx)
   lhs.set("arith_lhs", true)
   withParams(chain(nelliPreamble(ctx), withParams(tac(ctx, "simplify"), lhs),

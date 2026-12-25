@@ -290,7 +290,8 @@ const
     ("concolictaxonomy.nim", "the concolic taxonomy (data)"),
     ("groundfold.nim", "INT-124b: folds numeral-only terms, z3 and stdlib only"),
     ("transparency.nim", "114u: the Z3-free combinator-descriptor algebra; runtime reads its predicate type and the non-raising `evalPredicateChecked` only, no threadvar"),
-    ("termtable.nim", "INT-124b: the per-context term table, z3 and stdlib only")]
+    ("termtable.nim", "INT-124b: the per-context term table, z3 and stdlib only"),
+    ("pipeline.nim", "INT-43: the own-context solver's explicit tactic, z3 only")]
 
 suite "RFC-0016 D3: codeOf reads code, not comments or strings":
   test "a # inside a string does not start a comment, and the string is dropped":
@@ -1237,6 +1238,7 @@ const
                "./abstraction", "./symval", "./walk_state", "./walk_types",
                "./walk_path", "./lower_expr", "./regex_parser", "./z3check",
                "./heap_model", "./string_lower_support", "./runtime_strings",
+               "./pipeline",   # INT-43: the own-context solver's tactic, z3 only
                "../thread_state"]
   ## A sample of what B5 moved out of `runtime.nim`; the test below checks
   ## every name `walk_solve.nim` defines, this list keeps the intent legible.
@@ -1271,7 +1273,7 @@ const
   slvNotPerRun = ["symexTargetSolveStats", "ownContextUnits", "ownContextRawUnits",
                  "symexZ3CallCount", "seqCapDeclKinds", "fpIntervalDeclKinds",
                  "byteDomainKinds", "deepTermsLeftAlone", "bvIntFormKinds",
-                 "theoryFreeNeedsSimple", "stallDeadline", "ownSolverMeta",
+                 "stallDeadline", "ownSolverMeta",
                  "intDivDeclKinds", "int2bvDeclKind", "eqDeclKind",
                  "bvExtDeclKinds", "symexIfArmsPruned", "symexIfArmsChecked",
                  "symexLoopIterations",
@@ -1299,7 +1301,7 @@ suite "RFC-0016 INT-34 B5: the walk_solve leaf":
     for l in ws.splitLines:
       if l.startsWith("var ") and "{.threadvar.}" in l:
         tvs.add leadIdent(l[4 .. ^1])
-    check tvs.len == 43   # 2 INT-124e satEval counters, 4 from R0, 33 from R2, 1 from W4 perf, 1 HANG-1 raw units, 1 CRH-10 bvIntFormKinds (a decl-kind probe cache, so slvNotPerRun), 1 HRV-09f hofFilterInsts (per run) (the query stats sit in `when`s)
+    check tvs.len == 42   # INT-43 removed theoryFreeNeedsSimple; 2 INT-124e satEval counters, 4 from R0, 33 from R2, 1 from W4 perf, 1 HANG-1 raw units, 1 CRH-10 bvIntFormKinds (a decl-kind probe cache, so slvNotPerRun), 1 HRV-09f hofFilterInsts (per run) (the query stats sit in `when`s)
     for n in tvs:
       checkpoint n
       if n in slvNotPerRun:
@@ -1319,7 +1321,7 @@ suite "RFC-0016 INT-34 B5: the walk_solve leaf":
         checkpoint name
         check body.contains(name)
         inc n
-    check n == 43 + slvQueryStats.len
+    check n == 42 + slvQueryStats.len
     let qs = body.find("when defined(symexQueryStats):")
     check qs >= 0
     for name in slvQueryStats:

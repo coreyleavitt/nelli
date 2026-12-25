@@ -34,7 +34,7 @@ import std/monotimes   ## RFC-0016 INT-57: the stall backstop deadline
 import std/strutils   ## Phase 15 S5: parseInt on a concrete seqLen numeral; split
 import z3
 
-from ./buildprofile import buildSemantics, exSetjmp   ## RFC-0016 W1-c1b
+from ./buildprofile import buildSemantics, exSetjmp, beCpp   ## RFC-0016 W1-c1b
 import ./buildprofile as bprof   ## RFC-0016 K5a: the host half, the segment, the row
 import ./types
 import ./admission
@@ -1663,7 +1663,8 @@ proc definedSeqWrite(wv: SymVal;
     arrs.add lambdaOver(ctx, k, body)
   some(withSeqArrsOf(wv, arrs))
 
-type InPlaceRec = tuple[res, base: SymVal; replaced: bool; lens: seq[Z3Int]]
+type InPlaceRec = tuple[res, base: SymVal; replaced: bool; grown: bool;
+                        lens: seq[Z3Int]]
   ## `lens`: the length term of every exit's value (what a `replaced` store
   ## must fit inside).
 var elemOnlyWrites {.threadvar.}: seq[InPlaceRec]
@@ -1729,6 +1730,7 @@ type CaptureMode = enum
   cmElems     ## the same buffer, the same length term, elements stored
   cmShrunk    ## the same buffer, no longer (`setLen` down, `pop`, `del`)
   cmReplaced  ## another buffer, no longer than the entry
+  cmGrown     ## every exit at least as long as the entry (HRV-79o S3)
 
 proc sameLenTerm(a, b: SymVal): bool =
   let ctx0 = requireCurrentContext()
@@ -1823,7 +1825,11 @@ proc classifyCapture(before, after: SymVal; mark: int;
     let e = elemOnlyWrites[i]
     if seqInPlaceOver(after, e.res):
       let m = classifyCapture(before, e.base, mark, i)
-      if m != cmReject:
+      # A base that is itself a grown record says nothing of `after`'s length.
+      if m != cmReject and m != cmGrown:
+        if e.grown:
+          replacedLens = e.lens
+          return cmGrown
         if e.replaced:
           replacedLens = e.lens
           return cmReplaced
@@ -2012,6 +2018,9 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
         var recvNow = recvSV
         var capDecline = false
         var replaced = false
+        var grown = false
+        var grownExtraPc: seq[Z3Bool]
+        var grownLens: seq[Z3Int]
         for (cl, cell) in w.frame.capCells:
           if cl != stmt.iaRecvName or not p.env.hasKey(cell) or
              not vp0.env.hasKey(cell): continue
@@ -2027,8 +2036,9 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
           # probed. A whole reassignment to a seq no
           # longer than the entry lands the store in the NEW buffer; past
           # its length the write is outside it, so that index declines.
-          # Growth (capacity decides, c and cpp disagree) is not provable
-          # and declines.
+          # Growth (HRV-79o S3): see `grownAddressDecline` below; the index
+          # the entry length admitted is inside the grown or replacing
+          # buffer, so the store lands in the buffer the call left.
           replacedLens.setLen(0)
           let m = classifyCapture(recvSV, vp0.env[cell], wMark)
           let scalarElem = recvSV.seqElemTy.kind in {itInt, itBool, itString}
@@ -2036,7 +2046,45 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
             capDecline = true
           else:
             recvNow = vp0.env[cell]
-            if m == cmReplaced: replaced = true
+            if m in {cmReplaced, cmGrown}: replaced = true
+            if m == cmGrown:
+              grown = true
+              grownLens = replacedLens
+        if grown and not capDecline and buildSemantics.backend == beCpp:
+          # RFC-0016 HRV-79o S3, native on the cpp backend (ASan probe w7p/s3
+          # outg.log): the store address `s0.p->data[i]` is loaded BEFORE a
+          # direct (non-closure) call in the value, and read AFTER a capturing
+          # closure call (`cl.ClE ? cl.ClP(env) : ...` runs first). Only the
+          # closure form is the exact order; a direct call that reallocated
+          # the buffer writes to freed memory. The model has no use-after-free
+          # kind; the write is outside the live container, which is
+          # `ubArrayOutOfBounds` (the PRC-07 row for an access the program
+          # never checked against the live buffer).
+          let cloFirst = stmt.iaVal.kind == iekClosureCall and
+            vp0.env.hasKey(stmt.iaVal.ccCallee) and
+            vp0.env[stmt.iaVal.ccCallee].kind == svClosure and
+            vp0.env[stmt.iaVal.ccCallee].closureEnv != nil and
+            vp0.env[stmt.iaVal.ccCallee].closureEnv[].kind == svTuple and
+            vp0.env[stmt.iaVal.ccCallee].closureEnv[].fieldNames.len > 0
+          if not cloFirst:
+            # The call reallocates exactly when the length it left exceeds
+            # the capacity the entry buffer had (`newLen > cap`). That side
+            # is the freed-buffer write; the other side stores exactly.
+            if seqCapacityKnown(recvSV) and recvNow.kind == svSeq:
+              let realloc = recvNow.seqLen > recvSV.seqCap.term
+              decideUndefined(forkPath(vp0, vp0.pc & @[inLoCond, inHiCond],
+                                       vp0.env),
+                ubArrayOutOfBounds, realloc,
+                (if stmt.iaLoc.len > 0: stmt.iaLoc & ": " else: "") &
+                "an element store `" & displayName(stmt.iaRecvName) &
+                "[i] = v` whose value directly calls a proc that may grow " &
+                "the seq past its capacity: the cpp backend took the store " &
+                "address before the call, so the write lands in freed memory",
+                w)
+              if foldedBoolValue(realloc) == Z3_L_TRUE: continue
+              grownExtraPc.add not realloc
+            else:
+              capDecline = true
         if capDecline:
           let d = w.degrade(ceCaptureByRefUnmodelled,
             "an element store `" & displayName(stmt.iaRecvName) & "[i] = v` " &
@@ -2059,11 +2107,22 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
         # copy of a shortened seq probed as a heap overflow), which the model
         # does not track; so an index past the new length is a write outside
         # the container, undefined (`ubArrayOutOfBounds`), halted.
-        var extraPc: seq[Z3Bool]
+        var extraPc: seq[Z3Bool] = grownExtraPc
         var fitsEveryExit = replacedLens.len > 0
         for l in replacedLens:
           if foldedBoolValue(toZ3Int(idxSV) < l) != Z3_L_TRUE:
             fitsEveryExit = false
+        if replaced and not fitsEveryExit and replacedLens.len > 0:
+          # HRV-79o: the folded comparison is a lower bound; ask the solver
+          # whether any index the entry length admitted is past an exit.
+          fitsEveryExit = true
+          let inEntry = forkPath(vp0, vp0.pc & @[inLoCond, inHiCond], vp0.env)
+          for l in replacedLens:
+            if foldedBoolValue(toZ3Int(idxSV) < l) != Z3_L_TRUE and
+               not loopArmInfeasible(w.z3, inEntry, not (toZ3Int(idxSV) < l),
+                                     w.settings):
+              fitsEveryExit = false
+              break
         if replaced and not fitsEveryExit:
           # RFC-0016 HRV-79o: past the new length the store is defined while
           # it stays inside the buffer's capacity (spare capacity: the
@@ -9053,11 +9112,13 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       # whose every exit left the seq as the entry value in place (elements
       # stored, no longer: `wv` has its length) or as a seq no longer than
       # the entry (a reassignment). The bounds check read the entry length
-      # before the call. An exit that may be longer (an `add`: a
-      # reallocation, c and cpp disagree) is not recorded.
+      # before the call. An exit at least as long as the entry (an `add`, a
+      # `setLen` up) is recorded as `grown` (HRV-79o S3); one that may be
+      # longer without folding so is not recorded.
       if elemOnlyArmDepth > 0 and wv.kind == svSeq and byRefEntry.hasKey(nm):
         var recordable = exits.len > 0
         var anyReplaced = false
+        var anyGrown = false
         var exitLens: seq[Z3Int]
         let entrySV = byRefEntry[nm]
         for (_, ev) in exits:
@@ -9071,13 +9132,24 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
                ev.seqElemTy == entrySV.seqElemTy and
                foldedBoolValue(ev.seqLen <= entrySV.seqLen) == Z3_L_TRUE:   # [placeholder-audited]
               anyReplaced = true
+            elif ev.kind == svSeq and entrySV.kind == svSeq and
+               not ev.isUnsupportedFieldPlaceholder and   # [placeholder-audited]
+               not entrySV.isUnsupportedFieldPlaceholder and   # [placeholder-audited]
+               ev.seqElemTy == entrySV.seqElemTy and
+               foldedBoolValue(entrySV.seqLen <= ev.seqLen) == Z3_L_TRUE:   # [placeholder-audited]
+              # RFC-0016 HRV-79o S3: an exit at least as long as the entry (an
+              # `add`, a `setLen` up, a reassignment to a longer seq): an
+              # index the entry length admitted is inside it.
+              anyGrown = true
             else:
               recordable = false
           elif m == cmReplaced:
             anyReplaced = true
+          elif m == cmGrown:
+            anyGrown = true
         if recordable:
           elemOnlyWrites.add (res: wv, base: entrySV, replaced: anyReplaced,
-                              lens: exitLens)
+                              grown: anyGrown, lens: exitLens)
       for (pc, ev) in exits:
         let eq =
           retBindEq(wv, ev, lenOnly)

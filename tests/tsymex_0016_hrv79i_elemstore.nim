@@ -109,14 +109,24 @@ proc e5d(a: int) =
   s[0] = g()
   if s[0] == 4 and s[1] == 3: symexTarget("hit")
 
-# Declined by name: the length changes, or the seq is replaced.
-proc d1(a: int) =       # g appends (a realloc: c keeps the store, cpp loses it)
+# A closure that grows the seq (HRV-79o S3): the store index is inside the
+# entry length, so it is inside the grown buffer, and the store lands in the
+# buffer the call left (closure shapes: c and cpp agree, ASan clean, probes
+# w7p/s3 and w7p/s0 in the scratchpad).
+proc d1(a: int) =       # g appends (a realloc): the store lands in the new buffer
   if a > 100 or a < -100: return
   var s = @[a, 0]
   let g = proc (): int = (s.add 8; 5)
   let h = proc (k: proc (): int): int = k()
   s[0] = h(g)
-  if s[0] == 5: symexTarget("hit")
+  if s[0] == 5 and s.len == 3 and s[2] == 8: symexTarget("hit")
+proc d1d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 0]
+  let g = proc (): int = (s.add 8; 5)
+  let h = proc (k: proc (): int): int = k()
+  s[0] = h(g)
+  if s[0] == a and a != 5: symexTarget("hit")
 # d2 (shrink), d3 (replace) and d4 (pop) are exact since HRV-79j; see
 # tsymex_0016_hrv79j_elemshrink.
 
@@ -142,6 +152,18 @@ suite "HRV-79i: an element store beside a closure's element write":
     sat(e5); unsat(e5d)
 
 suite "HRV-79i: a closure that grows the seq":
-  test "appends":
-    pinDecline(d1, declKey, ceCaptureByRefUnmodelled,
-               needle = "changed the length of the captured seq")
+  test "appends: the store lands in the grown buffer (c), a freed one (cpp)":
+    when defined(cpp):
+      # ASan probe w7p/s3/outg.log: `h` is a direct call, so cpp loads
+      # `s0.p->data[0]` BEFORE it; `g` reallocates `s` (cap 2 -> 4), and the
+      # write is a heap-use-after-free. No use-after-free kind exists: the
+      # write outside the live buffer is ubArrayOutOfBounds, halted.
+      let r = symexFind(d1, tUndefined({UbKind(ubArrayOutOfBounds)}))
+      check r.status == sxSat
+      check not r.trusted
+      pinDecline(d1d, declKey, ubArrayOutOfBounds)
+    else:
+      # c evaluates the call first (the same probe): the store is exact.
+      sat(d1); unsat(d1d)
+      check symexFind(d1, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+            sxUnsat

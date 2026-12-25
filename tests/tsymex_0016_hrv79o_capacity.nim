@@ -210,3 +210,42 @@ suite "HRV-79o S3: growth by add":
   test "the store overwrites the slot an add refilled":
     check pinFind(a4, tLabel("hit")).status == sxSat
     check pinFind(a4d, tLabel("hit")).status == sxUnsat
+
+# S3b: a direct call that MAY reallocate. Native truth: scratchpad w7p/s3/pf.nim
+# (runf.sh, outf.log), ASan, Nim 2.2.10 orc, proc-local: `s` is len 3 cap 4,
+# `g` appends two more only when `k`. k false: the buffer is kept and the
+# store is exact on c and cpp. k true: c stores into the grown buffer; cpp
+# took `s0.p->data[0]` before `h(g)` and writes freed memory.
+proc fk(k: bool) =
+  var s = newSeq[int](2)
+  s.add 1
+  let g = proc (): int =
+    if k: (s.add 8; s.add 9)
+    5
+  let h = proc (c: proc (): int): int = c()
+  s[0] = h(g)
+  if not k and s.len == 3 and s[0] == 5: symexTarget("in")
+  if k and s.len == 5 and s[0] == 5: symexTarget("out")
+proc fkd(k: bool) =
+  var s = newSeq[int](2)
+  s.add 1
+  let g = proc (): int =
+    if k: (s.add 8; s.add 9)
+    5
+  let h = proc (c: proc (): int): int = c()
+  s[0] = h(g)
+  if not k and s.len == 3 and s[0] == 6: symexTarget("in")
+suite "HRV-79o S3b: a direct call that may reallocate":
+  test "the in-capacity side is exact, the reallocating side is undefined on cpp":
+    check pinFind(fk, tLabel("in")).status == sxSat
+    let ub = symexFind(fk, tUndefined({UbKind(ubArrayOutOfBounds)}))
+    when defined(cpp):
+      check ub.status == sxSat
+      # The reallocating side halts as undefined: a refuting twin on either
+      # side is not trusted (the halted side is unexplored) and records it.
+      pinDecline(fkd, capKey, ubArrayOutOfBounds, tLabel("in"))
+      pinDecline(fk, capKey, ubArrayOutOfBounds, tLabel("out"))
+    else:
+      check ub.status == sxUnsat
+      check pinFind(fk, tLabel("out")).status == sxSat
+      check pinFind(fkd, tLabel("in")).status == sxUnsat

@@ -200,19 +200,33 @@ proc k2d(a: int) =
   discard g()
   if s[0] != a: symexTarget("hit")
 
-# Declined by name.
-proc d1(a: int) =       # g grows past capacity: c keeps the store, cpp loses it
+# Growth past the entry length (HRV-79o S3): the store index is inside the
+# entry length, so inside the grown or replacing buffer; closure shapes land
+# the store in the buffer the call left (probes w7p/s3, w7p/s0).
+proc d1(a: int) =       # g grows past capacity: the store lands in the grown buffer
   if a > 100 or a < -100: return
   var s = @[a, 0]
   let g = proc (): int = (s.setLen(40); 5)
   s[0] = g()
-  if s[0] == 5: symexTarget("hit")
-proc d2(a: int) =       # a reassignment to a longer seq (not told from growth)
+  if s[0] == 5 and s.len == 40 and s[39] == 0: symexTarget("hit")
+proc d1d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 0]
+  let g = proc (): int = (s.setLen(40); 5)
+  s[0] = g()
+  if s[0] == a and a != 5: symexTarget("hit")
+proc d2(a: int) =       # a reassignment to a longer seq
   if a > 100 or a < -100: return
   var s = @[a, 0]
   let g = proc (): int = (s = @[7, 8, 9, 10]; 5)
   s[0] = g()
-  if s[0] == 5: symexTarget("hit")
+  if s[0] == 5 and s[1] == 8 and s.len == 4: symexTarget("hit")
+proc d2d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 0]
+  let g = proc (): int = (s = @[7, 8, 9, 10]; 5)
+  s[0] = g()
+  if s[0] == 7: symexTarget("hit")
 proc d3(a: int) =       # a reassignment to a shorter seq, stored past it
   if a > 100 or a < -100: return
   var s = @[a, 0, 1]
@@ -242,7 +256,13 @@ proc d6(a: int) =       # a push (add) beside the store
   var s = @[a, 0]
   let g = proc (): int = (s.add 8; 5)
   s[0] = g()
-  if s[0] == 5: symexTarget("hit")
+  if s[0] == 5 and s.len == 3 and s[2] == 8: symexTarget("hit")
+proc d6d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 0]
+  let g = proc (): int = (s.add 8; 5)
+  s[0] = g()
+  if s[0] == a and a != 5: symexTarget("hit")
 
 proc d7(a: int) =       # `t` is a copy: `s = t` is another, shorter buffer
   if a > 100 or a < -100: return
@@ -326,12 +346,14 @@ suite "HRV-79o: a store past the new length of a replaced seq is undefined":
     check not r3.trusted
 
 suite "HRV-79j: declined by name":
-  test "growth past capacity":
-    pinDecline(d1, declKey, ceCaptureByRefUnmodelled,
-               needle = "changed the length of the captured seq")
-  test "a reassignment to a longer seq":
-    pinDecline(d2, declKey, ceCaptureByRefUnmodelled,
-               needle = "changed the length of the captured seq")
+  test "growth past capacity: the store lands in the grown buffer (HRV-79o S3)":
+    sat(d1); unsat(d1d)
+    check symexFind(d1, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
+  test "a reassignment to a longer seq: the store lands in it (HRV-79o S3)":
+    sat(d2); unsat(d2d)
+    check symexFind(d2, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
   test "a reassignment to a shorter seq, stored past it (undefined, HRV-79o)":
     pinDecline(d3, declKey, ubArrayOutOfBounds)
   test "setLen to a symbolic length":
@@ -351,6 +373,7 @@ suite "HRV-79j: declined by name":
                needle = "depends on move analysis")
   test "a copy shrunk then assigned back, stored inside it":
     sat(j11); unsat(j11d)
-  test "an add":
-    pinDecline(d6, declKey, ceCaptureByRefUnmodelled,
-               needle = "changed the length of the captured seq")
+  test "an add: the store lands in the grown buffer (HRV-79o S3)":
+    sat(d6); unsat(d6d)
+    check symexFind(d6, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat

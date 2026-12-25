@@ -2433,6 +2433,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc_nestvar_i",
             # RFC-0016 PRC-NESTVAR part j (W-71g): a nested enum discriminator holding a byte none of its tags has, and an enum `case` with no `else` over it.
             "tsymex_0016_prc_nestvar_j",
+            # RFC-0016 W-71h: an unconditional undefined halt asks its path (decideUndefined), so one behind an infeasible guard is no undefined behaviour.
+            "tsymex_0016_w71h_undef_feasible",
             # RFC-0016 PRC-53: a bool or checked range field of the new arm of an unchecked discriminator write, over the old arm's bytes.
             "tsymex_0016_prc53_overlay",
             "tsymex_0016_prc53b_overlay",

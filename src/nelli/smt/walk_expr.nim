@@ -1074,8 +1074,12 @@ proc decideUndefined*(cur: Path; ub: UbKind; cond: Z3Bool; site: string;
   # target's, and an undecided side ends the path untrusted: under the
   # pruning budget alone a floating-point rounding (`int(round(float(a) /
   # 4.0))`) ran out on every conversion and no unsat past one was trusted.
+  # RFC-0016 W-71h: a side that is unconditionally undefined (`cond` true,
+  # the `isUndefined` statement) is still reached only on a feasible path, so
+  # it is asked too: the path's own condition (a `case` fall-through guarded
+  # by the tags' bounds) may refute it.
   var unsat = false
-  if guardLiteral(cond) != glTrue:
+  block refute:
     let roots = pathRoots(cur, [cond])
     let pruneLimit = loopPruneRLimit(w.settings)
     var st = refuteStatus(w.z3, roots, w.settings, pruneLimit)

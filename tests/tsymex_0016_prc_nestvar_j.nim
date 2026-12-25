@@ -12,16 +12,16 @@
 ##  - a `case` over it with an `else` arm is a C `switch` whose `default` is
 ##    the `else`: deterministic;
 ##  - a `case` over it with no `else` (every tag named) is a C `switch` whose
-##    `default` is `__builtin_unreachable()`: undefined. So is `$` of the
-##    object (`std/objectdollar` dispatches on the discriminator the same
-##    way). The `case` is declined by name on its own path; the `$` is an
-##    indeterminate read (`ubIndeterminateRead`, W-71h item 4) and exact for
-##    a byte that is a tag;
+##    `default` is `__builtin_unreachable()`: undefined, a user's `case` and
+##    the `$` of the object (`std/objectdollar` dispatches on the
+##    discriminator the same way) alike. Both are an indeterminate read
+##    (`ubIndeterminateRead`, W-71h) where the scrutinee is no tag, and exact
+##    where it is one (the fall-through cannot be reached);
 ##  - a bool nested discriminator holding a byte other than 0 and 1 is a load
-##    of a C `bool` with no value of it: undefined, declined (W-71h).
+##    of a C `bool` with no value of it: undefined on the read (W-71h).
 ##
 ## So the byte is the discriminator's value and the path goes on; only a
-## dispatch with no arm for it, or a bool, declines. The cpp walker keeps no
+## dispatch with no arm for it, or a bool's read, is undefined. The cpp walker keeps no
 ## image (an inactive member read is undefined in C++): never the wrong side.
 import std/[unittest, strutils]
 import nelli
@@ -312,7 +312,7 @@ template want(f: untyped; st: SymexStatusKind) =
 suite "PRC-NESTVAR-j: a nested enum discriminator holding no tag's byte":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 716
-    check parseInt(symexWalkerVersion) >= 1030
+    check parseInt(symexWalkerVersion) >= 1033
   test "a value: the byte is the discriminator, every field its bytes":
     want(oW, sxSat)
     want(oWn, sxUnsat)
@@ -340,10 +340,14 @@ suite "PRC-NESTVAR-j: a nested enum discriminator holding no tag's byte":
     want(rJn, sxUnsat)
     want(rMove, sxSat)
     want(rMoveN, sxUnsat)
-  test "a `case` with no arm for the byte is declined":
+  test "a `case` with no arm for the byte is an indeterminate read (W-71h)":
+    # natively `default: __builtin_unreachable()`: undefined, a user's `case`
+    # as much as the `$` of an object; a byte that is a tag is exact (cIn)
     when not defined(cpp):
-      pinDecline(cNone, objCell, feUnsupportedOp, needle = "__builtin_unreachable")
-      pinDecline(rNone, objCell, feUnsupportedOp, needle = "__builtin_unreachable")
+      undefPin(cNone)
+      undefPin(rNone)
+      # a byte that is a tag reaches no undefined fall-through
+      check pinFind(cIn, tUndefined()).status == sxUnsat
     else:
       check pinFind(cNone, tLabel("hit")).status != sxSat
   test "the `$` of a byte no tag has is an indeterminate read; a tag is exact (W-71h)":
@@ -353,12 +357,10 @@ suite "PRC-NESTVAR-j: a nested enum discriminator holding no tag's byte":
       check pinFind(cDollar, tLabel("hit")).status != sxSat
     want(dIn, sxSat)
     want(dInB, sxSat)
-    # the wrong text is never reached, but the walker does not refute it
-    # (measured: sxUnknown with the `$` fall-through's ubIndeterminateRead
-    # recorded: the discriminator `$` reads is not the exact byte): pinned as
-    # never the wrong side
-    check pinFind(dInN, tLabel("hit")).status != sxSat
-    check pinFind(dInBN, tLabel("hit")).status != sxSat
+    # a byte that is a tag cannot reach the `$` fall-through: the wrong text
+    # is refuted
+    want(dInN, sxUnsat)
+    want(dInBN, sxUnsat)
   test "a bool holding byte 2: the write is exact, a read of it is undefined (W-71h)":
     # the store of byte 2 is a plain store (native: defined, nothing reads it)
     want(bBad, sxSat)

@@ -1758,6 +1758,13 @@ type
     formal*: string
     iv*: IterValue
 
+  UnmatchedCase* = object
+    ## RFC-0016 W-71h. A `case` over an enum, no `else`, every tag named.
+    node*: IRStmt          ## the `if` chain
+    scrut*: IRExpr         ## the scrutinee (pure: every guard repeats it)
+    lo*, hi*: int          ## the tags' ordinals' bounds
+    contiguous*: bool      ## the tags are every ordinal of `lo .. hi`
+
   ParseCtx* = ref object
     iterSpec*: seq[IterBind]       ## RFC-0016 W-40d: read (and cleared) by
                                    ## the next `ensureProcRegistered`.
@@ -1821,22 +1828,19 @@ type
                                    ## options turn on in a build with them
                                    ## off. Read through `checkedHere`.
                                    ## Opened only through `openCheckScope`.
-    unmatchedCases*: seq[IRStmt]
-                                   ## RFC-0016 W-71g. The `if` chain of each
-                                   ## `case` over an enum with no `else` (every
-                                   ## tag named): its fall-through is C's
-                                   ## `default: __builtin_unreachable()`. In a
-                                   ## program that carries the union image a
-                                   ## nested discriminator can hold a byte no
-                                   ## tag has, so `closeUnmatchedCases` gives
-                                   ## each chain a halting decline there.
-    unmatchedDollar*: seq[IRStmt]
-                                   ## RFC-0016 W-71h. The chains of
-                                   ## `unmatchedCases` that come from the
-                                   ## `$` of an object (`tupleObjectDollar`, `miscdollars`): its
-                                   ## fall-through reads a nested
-                                   ## discriminator holding no tag, which is
-                                   ## `ubIndeterminateRead` rather than a decline.
+    unmatchedCases*: seq[UnmatchedCase]
+                                   ## RFC-0016 W-71g/W-71h. The `if` chain of
+                                   ## each `case` over an enum with no `else`
+                                   ## (every tag named): its fall-through is
+                                   ## C's `default: __builtin_unreachable()`,
+                                   ## whoever wrote the `case` (a user's, or
+                                   ## the `$` of an object's inlined
+                                   ## `tupleObjectDollar`). In a program that
+                                   ## carries the union image a nested
+                                   ## discriminator can hold a byte no tag
+                                   ## has, so `closeUnmatchedCases` makes the
+                                   ## fall-through an indeterminate read
+                                   ## there.
     fieldsUncheckedSomewhere*: bool
                                    ## RFC-0016 int6-f. A region of the parse
                                    ## was opened without `fieldChecks`
@@ -40869,12 +40873,16 @@ proc parseStmtInner(n: NimNode,
     # RFC-0016 slice 114ab8': every source arm carries its `{.cover.}` slot
     # (`coverEdgeSlot`), as the `if` arm's do; no `else` keeps -1.
     var elseEdge = -1
+    var caseTags: seq[int]       # W-71h: every tag the `of` arms name
+    var caseTagsOk = true
     for i in 1 ..< n.len:
       let arm = n[i]
       case arm.kind
       of nnkOfBranch:
         # arm[0..arm.len-2] = labels; arm[arm.len-1] = body
         let (cond, narrowTags) = lowerOfBranchLabels(arm, scrutinee, preamble3, ctx)
+        if narrowTags.len == 0: caseTagsOk = false
+        else: caseTags.add narrowTags
         let armBody = withCaseNarrow(ctx, n[0], narrowTags):
           parseStmt(arm[arm.len - 1], ctx)
         arms.add (newSeq[IRStmt](), mkBranch(cond, armBody,
@@ -40900,10 +40908,13 @@ proc parseStmtInner(n: NimNode,
       for i in 1 ..< n.len:
         if n[i].kind != nnkOfBranch: onlyOf = false
       if onlyOf:
-        ctx.unmatchedCases.add ifNode
-        if n.lineInfoObj.filename.endsWith("miscdollars.nim"):
-          # `tupleObjectDollar`, the template under `$` of an object
-          ctx.unmatchedDollar.add ifNode
+        var uc = UnmatchedCase(node: ifNode, scrut: scrutinee)
+        if caseTagsOk and caseTags.len > 0:
+          let tags = caseTags
+          uc.lo = min(tags); uc.hi = max(tags)
+          uc.contiguous = (uc.hi - uc.lo + 1) == tags.len and
+                          tags.toHashSet.len == tags.len
+        ctx.unmatchedCases.add uc
     if preamble3.len == 0: ifNode
     else:
       var all = preamble3
@@ -45643,47 +45654,53 @@ proc gateValueOf(entry: NimNode) =
       for c in n: stack.add c
 
 proc closeUnmatchedCases(ctx: ParseCtx) =
-  ## RFC-0016 W-71g. Each `case` over an enum with no `else`
+  ## RFC-0016 W-71g/W-71h. Each `case` over an enum with no `else`
   ## (`ParseCtx.unmatchedCases`) compiles to a C `switch` whose `default` is
   ## `__builtin_unreachable()` (Nim 2.2.10, c and cpp, read from the generated
-  ## C): a value none of its tags has is undefined there. In a program that
-  ## carries the union image (`SymexProgram.fieldImage`) a nested
-  ## discriminator holds whatever byte an out-of-arm write or a move left in
-  ## it, so the chain's fall-through becomes a halting decline. The walker
-  ## drops every path that cannot reach it (`walkUnsupported`), so a value
-  ## that is one of the tags costs one refutation and keeps its verdict. Any
-  ## other program leaves the fall-through empty, as before. Run once the
-  ## whole program is parsed (an unchecked region parsed after a `case`
-  ## still counts), before any IR is emitted.
+  ## C; a byte no arm names is SIGILL under `-d:danger`, an unreachable-point
+  ## report under UBSan): a value none of its tags has is undefined there,
+  ## whoever wrote the `case` (a user's, or the `$` of an object's inlined
+  ## `tupleObjectDollar`). In a program that carries the union image
+  ## (`SymexProgram.fieldImage`) a nested discriminator holds whatever byte an
+  ## out-of-arm write or a move left in it, so the chain's fall-through
+  ## becomes an `ubIndeterminateRead` (`mkUndefined`), guarded by the
+  ## scrutinee lying outside `lo .. hi` when the tags are every ordinal there
+  ## (a holed tag set keeps it unconditional). `decideUndefined` asks whether
+  ## the path reaching it is feasible, so a value that is one of the tags is
+  ## refuted and keeps its exact verdict. Any other program leaves the
+  ## fall-through empty, as before. Run once the whole program is parsed (an
+  ## unchecked region parsed after a `case` still counts), before any IR is
+  ## emitted.
   if not (coField notin buildSemantics.checks or ctx.fieldsUncheckedSomewhere):
     return
   var cases = ctx.unmatchedCases   # gates A: a `var` copy (S8x)
-  for top in cases:
+  for uc in cases:
     # `lowerCondChain` nests a split chain as the `else` block whose last
     # statement is the rest of the chain
-    var node = top
+    var node = uc.node
     while node.elseBody != nil:
       let b = node.elseBody
       if b.kind != isBlock or b.stmts.len == 0 or b.stmts[^1].kind != isIf:
         break
       node = b.stmts[^1]
     if node.elseBody != nil: continue
-    if top in ctx.unmatchedDollar:
-      # the `$` of an object reads the discriminator to dispatch: a byte no
-      # tag has is an indeterminate read (the dispatch of C's generated
-      # switch is `__builtin_unreachable()`), exact for any tag
-      node.elseBody = mkUndefined(UbKind(ubIndeterminateRead),
-        "the `$` of an object whose nested discriminator holds a byte no " &
-        "tag has")
-      continue
-    node.elseBody = ctx.declineMarker(feUnsupportedOp,
-      "a `case` over an enum value that is none of its tags, with no " &
-      "`else`: Nim compiles it to a C `switch` whose `default` is " &
-      "`__builtin_unreachable()`, which is undefined behaviour (the value " &
-      "is a byte a nested discriminator took from an out-of-branch write " &
-      "or a move under unchecked fields)", halt = true)
+    # Natively the fall-through is reached only by a value that is no tag of
+    # the enum (a byte a nested discriminator took from an out-of-branch
+    # write or a move), where `__builtin_unreachable()` makes it undefined.
+    # A value that is one of the tags (the scrutinee within `lo .. hi`, the
+    # tags being every ordinal there) cannot reach it: the chain is exhaustive.
+    # Tags with a hole in them keep the fall-through unconditional.
+    let undef = mkUndefined(UbKind(ubIndeterminateRead),
+      "a `case` over an enum value that is none of its tags, with no `else`: " &
+      "Nim compiles it to a C `switch` whose `default` is " &
+      "`__builtin_unreachable()`")
+    if uc.contiguous:
+      let bad = mkBinop(bOr, mkBinop(bLt, uc.scrut, mkIntLit(uc.lo)),
+                             mkBinop(bGt, uc.scrut, mkIntLit(uc.hi)))
+      node.elseBody = mkIf(@[mkBranch(bad, undef)], nil)
+    else:
+      node.elseBody = undef
   ctx.unmatchedCases.setLen(0)
-  ctx.unmatchedDollar.setLen(0)
 
 proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =
   ## RFC-parser-normalization N2: `procDef` is always already resolved by

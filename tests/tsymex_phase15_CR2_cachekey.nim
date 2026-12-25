@@ -2100,9 +2100,9 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 993
     # RFC-0016 INT-137 (993->994): a variant constructor's omitted field is zeroed from its declared type, so an omitted Table/HashSet field is the empty container, not a tuple of its raw layout. Verdicts change (sxUnknown -> sxSat/sxUnsat).
     check parseInt(symexWalkerVersion) >= 994
-    # RFC-0016 W-71h (994->1030): a bool nested discriminator holding a byte other than 0 and 1 is exact on the write; a read of it forks to `ubIndeterminateRead` on a bad byte (`VariantAxisSym.badByte`); the `$` of an object whose nested enum discriminator holds no tag's byte is the same indeterminate read.
-    check parseInt(symexWalkerVersion) >= 1030
-    check symexWalkerVersion == "1030"
+    # RFC-0016 W-71h (994->1033; a `case` over an enum with no arm for the byte is an indeterminate read only where the scrutinee is no tag): a bool nested discriminator holding a byte other than 0 and 1 is exact on the write; a read of it forks to `ubIndeterminateRead` on a bad byte (`VariantAxisSym.badByte`); the `$` of an object whose nested enum discriminator holds no tag's byte is the same indeterminate read.
+    check parseInt(symexWalkerVersion) >= 1033
+    check symexWalkerVersion == "1033"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -3201,7 +3201,13 @@ proc joinSV*(sel: Z3Bool, t, e: SymVal): Option[SymVal] =
     var arrs: seq[Z3AnyAst]
     for i in 0 ..< ta.len:
       arrs.add wrap[Z3AnyAst](ctx, checkedIte(ctx, sel.raw, ta[i].raw, ea[i].raw))
-    some(mkSeqSV(ite(sel, t.seqLen, e.seqLen), arrs, t.seqElemTy))  # [placeholder-audited]
+    var joined = mkSeqSV(ite(sel, t.seqLen, e.seqLen), arrs, t.seqElemTy)  # [placeholder-audited]
+    # RFC-0016 HRV-79o: equal capacities stay known; unequal or unknown ones
+    # leave the capacity unknown (the store declines by name).
+    if seqCapacityKnown(t) and seqCapacityKnown(e) and
+       foldedBoolValue(t.seqCap.term == e.seqCap.term) == Z3_L_TRUE:
+      joined = withSeqCap(joined, t.seqCap.term)
+    some(joined)
   of svRef:
     if t.refPointee != e.refPointee: none(SymVal)
     else: some(iteSV(sel, t, e))

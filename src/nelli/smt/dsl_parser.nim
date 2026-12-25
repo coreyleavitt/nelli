@@ -36870,15 +36870,21 @@ proc parseSetLen(n: NimNode; magic: string; preamble: var seq[IRStmt];
   let lenIR = parseNewSeqLen(n[2], n[0].strVal, preamble, ctx)
   if lenFirst:
     preamble.add mkLet(oldTmp, ty, parseExpr(n[1], preamble, ctx))
-  whenMagic(magic, "SetLengthSeqUninit"):
-    preamble.add mkIf(@[mkBranch(
-      mkBinop(bGt, lenIR, mkSeqLen(mkVar(oldTmp), siteLoc(n))),
-      ctx.declineAtSite(feUnsupportedOp,
-        siteMsg(n, "`setLenUninit` growing a seq leaves the new slots " &
-                "uninitialised -- path degraded to sxUnknown"),
-        "`setLenUninit` grow (uninitialised slots) is not modelled"))])
+  # RFC-0016 HRV-79o (F4): a seq's `setLenUninit` grow is the walker's
+  # (`isSetLen` with `slUninit`): exact inside the buffer's capacity, a named
+  # decline beyond it or when the capacity is unknown.
+  let uninitSeq = ty.kind == itSeq and magicIs(magic, "SetLengthSeqUninit")
+  if not uninitSeq:
+    whenMagic(magic, "SetLengthSeqUninit"):
+      preamble.add mkIf(@[mkBranch(
+        mkBinop(bGt, lenIR, mkSeqLen(mkVar(oldTmp), siteLoc(n))),
+        ctx.declineAtSite(feUnsupportedOp,
+          siteMsg(n, "`setLenUninit` growing a seq leaves the new slots " &
+                  "uninitialised -- path degraded to sxUnknown"),
+          "`setLenUninit` grow (uninitialised slots) is not modelled"))])
   let newTmp = freshSynth(ctx, "setLenNew")
-  preamble.add mkSetLenStmt(newTmp, mkVar(oldTmp), lenIR, ty, siteLoc(n))
+  preamble.add mkSetLenStmt(newTmp, mkVar(oldTmp), lenIR, ty, siteLoc(n),
+                            uninit = uninitSeq)
   writeBack(target, mkVar(newTmp), preamble, ctx)
 
 proc parseUnsafeNew(n: NimNode; preamble: var seq[IRStmt];

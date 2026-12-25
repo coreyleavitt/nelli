@@ -2225,7 +2225,7 @@ proc walkSeqPopArm(stmt: IRStmt, paths: seq[Path],
     var newEnv = p.env
     # RFC-0005 S8bc: every data array of a tree element, unchanged.
     newEnv[stmt.spRecvName] = mkSeqSV(newLenZi, seqArrs(recvSV), # [placeholder-audited]
-      recvSV.seqElemTy)
+      recvSV.seqElemTy).withSeqCapOf(recvSV)   # RFC-0016 HRV-79o: `pop` keeps it
     if elemOnlyArmDepth > 0 and not capAssigned and
        capCellOf(w, stmt.spRecvName).len > 0:
       shrinkRecs.add newEnv[stmt.spRecvName]   # RFC-0016 HRV-79j
@@ -2502,12 +2502,39 @@ proc walkSetLenArm(stmt: IRStmt, paths: seq[Path],
       # bound by a closure's write-back (`retBindEq`, the whole array) made
       # a later element read a non-terminating query.
       if foldedBoolValue(newLen <= oldLen) == Z3_L_TRUE:
-        let shrunk = mkSeqSV(newLen, seqArrs(baseSV), baseSV.seqElemTy)
+        let shrunk = mkSeqSV(newLen, seqArrs(baseSV),
+          baseSV.seqElemTy).withSeqCapOf(baseSV)   # RFC-0016 HRV-79o: kept
         env2[stmt.slRetName] = shrunk
         if elemOnlyArmDepth > 0:
           pendingShrink.setLen(0)
           pendingShrink.add shrunk
         survivors.add forkPath(p, p.pc, env2)
+        continue
+      if stmt.slUninit:
+        # RFC-0016 HRV-79o (F4): `setLenUninit` growing inside the buffer's
+        # capacity leaves the spare slots as they are, so a spare element
+        # store (or the old slots of a shrunk seq) shows through; probed c
+        # and cpp. A growth past the capacity reallocates into memory no
+        # model names and declines on that path; an unknown capacity declines.
+        if not seqCapacityKnown(baseSV):
+          let d = w.degrade(feUnsupportedOp,
+            locPrefix & "`setLenUninit` growing a seq whose buffer capacity " &
+            "is not known leaves the new slots uninitialised -- path " &
+            "degraded to sxUnknown")
+          env2[stmt.slRetName] = baseSV
+          survivors.add forkPathTainted(p, p.pc, env2, d)
+          continue
+        let inCap = newLen <= baseSV.seqCap.term
+        var envIn = env2
+        envIn[stmt.slRetName] = mkSeqSV(newLen, seqArrs(baseSV),
+          baseSV.seqElemTy).withSeqCapOf(baseSV)
+        survivors.add forkPath(p, p.pc & @[inCap], envIn)
+        let dOut = w.degrade(feUnsupportedOp,
+          locPrefix & "`setLenUninit` growing a seq past its buffer capacity " &
+          "reallocates and leaves the new slots uninitialised -- path " &
+          "degraded to sxUnknown")
+        env2[stmt.slRetName] = baseSV
+        survivors.add forkPathTainted(p, p.pc & @[not inCap], env2, dOut)
         continue
       # A grown slot is a `newSeq` element (batch 6: one zeroing with
       # `lowerSeqNew`).
@@ -2523,7 +2550,8 @@ proc walkSetLenArm(stmt: IRStmt, paths: seq[Path],
         let body = wrap[Z3AnyAst](ctx,
           checkedIte(ctx, kept.raw, old.raw, z.raw))
         arrs.add lambdaOver(ctx, iVar, body)
-      env2[stmt.slRetName] = mkSeqSV(newLen, arrs, baseSV.seqElemTy)
+      env2[stmt.slRetName] = mkSeqSV(newLen, arrs,
+        baseSV.seqElemTy).withSeqCapGrown(baseSV)   # RFC-0016 HRV-79o
       survivors.add forkPath(p, p.pc, env2)
     elif baseSV.kind == svString and lenOk:
       let newLen = toZ3Int(lenSV0)

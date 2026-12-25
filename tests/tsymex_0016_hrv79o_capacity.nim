@@ -58,6 +58,36 @@ proc x2(a: int) =       # a cursor copied back: capacity depends on move analysi
   s[3] = g()
   if s.len == 3: symexTarget("hit")
 
+proc g3(a: int) =       # newSeq(2) then setLen(3): grow(2, 3) = 4, so index 3 is spare
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = newSeq[int](2); t.setLen(3); s = t; 5)
+  s[3] = g()
+  if s.len == 3 and s[0] == 0: symexTarget("hit")
+proc g3d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = newSeq[int](2); t.setLen(3); s = t; 5)
+  s[3] = g()
+  if s.len == 3 and s[0] == 1: symexTarget("hit")
+proc g1(a: int) =       # newSeq(1) then setLen(3): exactly 3, index 3 overflows
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = newSeq[int](1); t.setLen(3); s = t; 5)
+  s[3] = g()
+  if s.len == 3: symexTarget("hit")
+proc p1(a: int) =       # a copy popped and assigned back keeps the capacity 4
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = s; discard t.pop; s = t; 5)
+  s[3] = g()
+  if s.len == 3 and s[2] == 3: symexTarget("hit")
+proc p1d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = s; discard t.pop; s = t; 5)
+  s[3] = g()
+  if s.len == 3 and s[2] == 5: symexTarget("hit")
 let capKey = cellKey(faGeneric, "hrv79o")
 
 suite "HRV-79o S1: the capacity of a seq":
@@ -77,3 +107,15 @@ suite "HRV-79o S1: the capacity of a seq":
   test "a cursor copied back declines by name":
     pinDecline(x2, capKey, ceCaptureByRefUnmodelled,
                needle = "depends on move analysis")
+
+suite "HRV-79o S2: setLen, pop and setLenUninit carry the capacity":
+  test "a regrow past the length grows by the resize policy":
+    check pinFind(g3, tLabel("hit")).status == sxSat
+    check pinFind(g3d, tLabel("hit")).status == sxUnsat
+    check symexFind(g3, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
+    pinDecline(g1, capKey, ceCaptureByRefUnmodelled,   # copy keeps 4, sink brings 3
+               needle = "depends on move analysis")
+  test "pop keeps the capacity":
+    check pinFind(p1, tLabel("hit")).status == sxSat
+    check pinFind(p1d, tLabel("hit")).status == sxUnsat

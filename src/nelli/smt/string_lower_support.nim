@@ -1446,8 +1446,8 @@ proc catLitCmp*(a, b: Z3String; op: IRBinop): Option[Z3Bool] =
       if literalLen(u) < 1: continue
       let ub = literalStringBytes(u)
       if not ub.ok or ub.s.len > 64 or ub.s.count(ub.s[0]) != ub.s.len: continue
-      if cast[pointer](fmtPadTerm(body, ub.s[0], ub.s.len, right).raw) ==
-         cast[pointer](h.raw):
+      let rebuilt = fmtPadTerm(body, ub.s[0], ub.s.len, right)
+      if astId(ctx, rebuilt.raw) == astId(ctx, h.raw):
         return some((body, ub.s[0], ub.s.len, right))
 
   proc bodyEq(body: Z3String; s: string): Z3Bool =

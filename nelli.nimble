@@ -2289,6 +2289,7 @@ task test, "Run the test suite":
             "tsymex_0016_win_f3b_ifreen",
             "tsymex_0016_win_f3b_dfbare",
             "tsymex_0016_win_f3c_strtwins",
+            "tsymex_0016_win_f3d_modsign",
             "tsymex_0016_hrv81b_rest",
             "tsymex_0016_hrv81c",
             "tsymex_0016_hrv81d_floatset",

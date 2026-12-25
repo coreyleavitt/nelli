@@ -29,7 +29,9 @@ suite "WIN-F3c: the string sat twins decline (open)":
     let r = pinFind(pt1s, tLabel("hit"))
     check r.status != sxUnsat        # never refuted: a model exists
     check r.status == sxUnknown      # current behaviour (open)
+    check r.errors.named(beSolverUndef)   # the solver's own `unknown`
   test "pt2s: sorted(s)'s minimum below s's last":
     let r = pinFind(pt2s, tLabel("hit"))
     check r.status != sxUnsat
     check r.status == sxUnknown
+    check r.errors.named(beSolverUndef)

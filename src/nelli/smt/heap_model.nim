@@ -1009,15 +1009,15 @@ proc reboxDistinct*(distinctTy: IRType, base: SymVal): SymVal =
   SymVal(kind: svDistinct, distinctAst: dAny, distinctName: distinctName,
          distinctBaseSym: boxed)
 
-proc plainBv2Int(ctx: Z3Context; bv: RawZ3Ast; W: int; signed: bool): Z3Int =
+proc plainBv2Int(ctx: Z3Context; bv: Z3AnyAst; W: int; signed: bool): Z3Int =
   ## `bv2int` of the `W`-bit term `bv`, read as signed or unsigned. RFC-0005
   ## S8o: a NUMERAL is folded here, to the Int numeral of its Nim value. Z3
   ## builds a signed `bv2int` of a constant as `ite(bvslt c 0, bv2int c -
   ## 2^W, bv2int c)` and leaves it unevaluated, so every constant string
   ## index (`s[3]`) used to reach the solver in that form (S8k's As-landed
   ## note). A symbolic `bv` keeps Z3's `bv2int`.
-  if isNumeralAst(ctx, bv):
-    let u = parseBiggestUInt($Z3_get_numeral_string(ctx.raw, bv))   # 0 ..< 2^W, W <= 64
+  if isNumeralAst(ctx, bv.raw):
+    let u = parseBiggestUInt($Z3_get_numeral_string(ctx.raw, bv.raw))   # 0 ..< 2^W, W <= 64
     let text =
       if signed and W < 64 and u >= (1'u64 shl (W - 1)):
         "-" & $((1'u64 shl W) - u)
@@ -1026,7 +1026,7 @@ proc plainBv2Int(ctx: Z3Context; bv: RawZ3Ast; W: int; signed: bool): Z3Int =
       else: $u
     return wrap[Z3Int](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw, text.cstring,
                                                       ctx.checkErr Z3_mk_int_sort(ctx.raw)))
-  wrap[Z3Int](ctx, ctx.checkErr Z3_mk_bv2int(ctx.raw, bv, signed))
+  wrap[Z3Int](ctx, ctx.checkErr Z3_mk_bv2int(ctx.raw, bv.raw, signed))
 
 var iteDeclKind* {.threadvar.}: int
   ## RFC-0005 S8ax. The `Z3_decl_kind` ordinal of an `ite`, read off a probe
@@ -1037,27 +1037,25 @@ proc iteKind(): int =
   ## `ite` declaration `if`, so it is matched by kind, never by name).
   if iteDeclKind == 0:
     let pc = probeContext()
-    let it = checkedIte(pc, mkBoolVar(pc, "__f3b_ite_probe_c").raw,
-                        mkBoolVar(pc, "__f3b_ite_probe_a").raw,
-                        mkBoolVar(pc, "__f3b_ite_probe_b").raw)
+    let it = ite(mkBoolVar(pc, "__f3b_ite_probe_c"),
+                 mkBoolVar(pc, "__f3b_ite_probe_a"),
+                 mkBoolVar(pc, "__f3b_ite_probe_b"))
     iteDeclKind = ord(Z3_get_decl_kind(pc.raw,
-      Z3_get_app_decl(pc.raw, Z3_to_app(pc.raw, it)))) + 1
+      Z3_get_app_decl(pc.raw, Z3_to_app(pc.raw, it.raw)))) + 1
   iteDeclKind
 
-var int2bvDeclKindHm {.threadvar.}: int
-
 proc int2bvKind(): int =
-  ## The `Z3_decl_kind` ordinal of `int2bv`, probed on first use. Z3 names
-  ## the declaration `int2bv` on 4.13.4 and `int_to_bv` on 5.1, so it is
-  ## matched by kind, never by name.
-  if int2bvDeclKindHm == 0:
-    let pc = probeContext()
-    let t = pc.checkErr Z3_mk_int2bv(pc.raw, 8, mkIntVar(pc, "__f3b_i2bv_probe").raw)
-    int2bvDeclKindHm = ord(Z3_get_decl_kind(pc.raw,
-      Z3_get_app_decl(pc.raw, Z3_to_app(pc.raw, t)))) + 1
-  int2bvDeclKindHm
+  ## The `Z3_decl_kind` ordinal of `int2bv`, probed (a term of the probe
+  ## context, so no run state: a kind is process-stable and the probe is
+  ## read once per `bvTermToZ3Int`). Z3 names the declaration `int2bv` on
+  ## 4.13.4 and `int_to_bv` on 5.1, so it is matched by kind, never by name.
+  let pc = probeContext()
+  let t = wrap[Z3AnyAst](pc, pc.checkErr Z3_mk_int2bv(pc.raw, 8,
+                                                      mkIntVar(pc, "__f3b_i2bv_probe").raw))
+  ord(Z3_get_decl_kind(pc.raw, Z3_get_app_decl(pc.raw, Z3_to_app(pc.raw, t.raw)))) + 1
 
-proc int2bvReadBack(ctx: Z3Context; bv: RawZ3Ast; W: int; signed: bool;
+proc int2bvReadBack(ctx: Z3Context; bv: Z3AnyAst; W: int; signed: bool;
+                    i2bvKind, iteK: int;
                     memo: var Table[int, Option[Z3Int]]): Option[Z3Int] =
   ## RFC-0016 WIN-F3b. `bv2int` of `bv` pushed through its `ite`s onto each
   ## `int2bv(t)` leaf, which reads back as `ite(lo <= t <= hi, t,
@@ -1067,30 +1065,31 @@ proc int2bvReadBack(ctx: Z3Context; bv: RawZ3Ast; W: int; signed: bool;
   ## the leaf reads as it did. So the term equals the plain `bv2int` at
   ## every value of every operand. `none` when no `int2bv` leaf is reached
   ## (the plain read stands).
-  let id = astId(ctx, bv)
+  let id = astId(ctx, bv.raw)
   if id in memo: return memo[id]
   result = none(Z3Int)
-  if Z3_get_ast_kind(ctx.raw, bv) == Z3_APP_AST:
-    let app = Z3_to_app(ctx.raw, bv)
+  if Z3_get_ast_kind(ctx.raw, bv.raw) == Z3_APP_AST:
+    let app = Z3_to_app(ctx.raw, bv.raw)
     let n = Z3_get_app_num_args(ctx.raw, app)
     let decl = Z3_get_app_decl(ctx.raw, app)
     let kind = ord(Z3_get_decl_kind(ctx.raw, decl)) + 1
-    if kind == int2bvKind() and n == 1:
+    if kind == i2bvKind and n == 1:
       let t = wrap[Z3Int](ctx, Z3_get_app_arg(ctx.raw, app, 0))
       let (lo, hi) =
         if signed: ("-" & $(1'u64 shl (W - 1)), $((1'u64 shl (W - 1)) - 1))
         elif W == 64: ("0", $high(uint64))
         else: ("0", $((1'u64 shl W) - 1))
-      let ints = ctx.checkErr Z3_mk_int_sort(ctx.raw)
-      let loT = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw, lo.cstring, ints))
-      let hiT = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw, hi.cstring, ints))
+      let loT = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw, lo.cstring,
+                                                            ctx.checkErr Z3_mk_int_sort(ctx.raw)))
+      let hiT = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw, hi.cstring,
+                                                            ctx.checkErr Z3_mk_int_sort(ctx.raw)))
       result = some(ite((t >= loT) and (t <= hiT), t,
                         plainBv2Int(ctx, bv, W, signed)))
-    elif kind == iteKind() and n == 3:
-      let a = Z3_get_app_arg(ctx.raw, app, 1)
-      let b = Z3_get_app_arg(ctx.raw, app, 2)
-      let ra = int2bvReadBack(ctx, a, W, signed, memo)
-      let rb = int2bvReadBack(ctx, b, W, signed, memo)
+    elif kind == iteK and n == 3:
+      let a = wrap[Z3AnyAst](ctx, Z3_get_app_arg(ctx.raw, app, 1))
+      let b = wrap[Z3AnyAst](ctx, Z3_get_app_arg(ctx.raw, app, 2))
+      let ra = int2bvReadBack(ctx, a, W, signed, i2bvKind, iteK, memo)
+      let rb = int2bvReadBack(ctx, b, W, signed, i2bvKind, iteK, memo)
       if ra.isSome or rb.isSome:
         let c = wrap[Z3Bool](ctx, Z3_get_app_arg(ctx.raw, app, 0))
         result = some(ite(c,
@@ -1111,9 +1110,11 @@ proc bvTermToZ3Int*[W: static int](bv: Z3BitVec[W], signed: bool): Z3Int =
   ## `str.len s`); read back, the query is `unsat` in 0.04 s there.
   let ctx = bv.ctx
   var memo = initTable[int, Option[Z3Int]]()
-  let rb = int2bvReadBack(ctx, bv.raw, W, signed, memo)
+  let top = wrap[Z3AnyAst](ctx, bv.raw)
+  if isNumeralAst(ctx, top.raw): return plainBv2Int(ctx, top, W, signed)
+  let rb = int2bvReadBack(ctx, top, W, signed, int2bvKind(), iteKind(), memo)
   if rb.isSome: return rb.get
-  plainBv2Int(ctx, bv.raw, W, signed)
+  plainBv2Int(ctx, top, W, signed)
 
 proc bvToZ3Int*(sv: SymVal): Z3Int =
   ## Z3-level conversion of a typed BV SymVal to Z3Int. Used when a

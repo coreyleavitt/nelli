@@ -20,7 +20,7 @@ import nelli/smt/types
 import nelli/smt/canonicalize
 import nelli/smt/runtime
 import s8ct_platform
-from ./s8cu_helpers import pinDecline, cellKey, faGeneric
+from ./s8cu_helpers import pinDecline, pinFind, cellKey, faGeneric
 
 const declKey = cellKey(faGeneric, "win_j_itekind")
 
@@ -31,7 +31,7 @@ proc show(errs: seq[SymexErrorInfo]): string =
 
 template clean(fn: typed, lbl: string, want: SymexStatusKind): untyped =
   block:
-    let r = symexFind(fn, tLabel(lbl), SymexSettings())
+    let r = pinFind(fn, tLabel(lbl), SymexSettings())
     checkpoint lbl & " " & $r.status & " " & show(r.errors)
     check r.status == want
     for e in r.errors: check e.severity == sevHint
@@ -143,7 +143,7 @@ suite "PRC-60: a merge read by decl kind, not by the name \"ite\"":
     ## The witness has `c` false (the pointer intact). The resizing branch
     ## records its decline (`feUnsupportedOp`, "may dangle") on its own path;
     ## it does not taint the verdict.
-    let r = symexFind(sutLenMerge, tLabel("lm"), SymexSettings())
+    let r = pinFind(sutLenMerge, tLabel("lm"), SymexSettings())
     check r.status == sxSat
     check r.trusted
     if r.status == sxSat:

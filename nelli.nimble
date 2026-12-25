@@ -2287,6 +2287,7 @@ task test, "Run the test suite":
             "tsymex_0016_win_f2_sortinv",
             "tsymex_0016_win_f3b_unknown",
             "tsymex_0016_win_f3b_ifreen",
+            "tsymex_0016_win_f3b_dfbare",
             "tsymex_0016_win_f3c_strtwins",
             "tsymex_0016_hrv81b_rest",
             "tsymex_0016_hrv81c",

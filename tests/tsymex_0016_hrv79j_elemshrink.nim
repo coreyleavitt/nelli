@@ -250,6 +250,12 @@ proc d7(a: int) =       # `t` is a copy: `s = t` is another, shorter buffer
   let g = proc (): int = (var t = s; t.setLen(1); s = t; 5)
   s[2] = g()
   if s.len == 1: symexTarget("hit")
+proc d7d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1]
+  let g = proc (): int = (var t = s; t.setLen(1); s = t; 5)
+  s[2] = g()
+  if s.len == 2: symexTarget("hit")
 proc d8(a: int) =       # a shrink of s, then s becomes a copy of itself
   if a > 100 or a < -100: return
   var s = @[a, 0, 1]
@@ -334,9 +340,12 @@ suite "HRV-79j: declined by name":
   test "a shrunk string seq is exact since HRV-79o":
     check pinFind(d5, tLabel("hit")).status == sxSat
     check pinFind(d5d, tLabel("hit")).status == sxUnsat
-  test "a copy shrunk then assigned back, stored past its length (S1: setLen does not carry the capacity yet)":
-    pinDecline(d7, declKey, ceCaptureByRefUnmodelled,
-               needle = "depends on move analysis")
+  test "a copy shrunk then assigned back, stored past its length (spare capacity 3, HRV-79o S2)":
+    # Native (S0, ASan clean): the copy keeps the buffer of 3, the store at 2
+    # is a spare slot. The refuting twin and the no-UB check pin the verdict.
+    sat(d7); unsat(d7d)
+    check symexFind(d7, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
   test "a shrink then a copy assigned back, stored past its length (cursor or copy)":
     pinDecline(d8, declKey, ceCaptureByRefUnmodelled,
                needle = "depends on move analysis")

@@ -6627,6 +6627,20 @@ cells = []
 pins = ["tsymex_0016_wini4_ptrwire", "tsymex_0016_wini4_hooktext", "tsymex_0016_wini4_alias", "tsymex_0016_prc15e_letnew", "tsymex_0016_prc15f_paramglobal", "tsymex_0016_k9d_let_global", "tsymex_0016_prc_nestvar_c"]
 
 [[row]]
+id = "WIN-I5"
+table = "5.8c"
+title = "a re-executed replay child (Windows) declined a by-value ptr global whose pointee overlaps another footprint span (a global, an object field, a ref cell), where a forked one replays and confirms"
+class = "replay parity (Windows re-exec against fork)"
+state = "closed"
+note = "WIN-I4 declined these by name (sound, but untrusted where fork confirms). The wire now carries a ptr into a handed variable or a ref cell as (target, offset): the writer scouts the ref cells the whole wire carries first, so a ptr written ahead of its cell can name it (the cell id is patched in once numbered), and the child resolves every such ptr after all variables and cells exist, at the same byte offset in its own copy. Aliasing is therefore kept both ways (a write through the ptr is seen by the other name and the reverse). A pointee in no span keeps the by-value cell. A pointee that straddles the edge of a span, sits in a string or seq buffer, or is written from inside a seq element (whose place in the child moves) still declines by name; the straddle is pinned in wini4_alias. Walker 1019 -> 1021. Traps: the scouting pass is a second walk of the values; a ptr resolved into a cell the wire never writes declines (wireFinish)."
+source = "WIN-I4"
+evidence = "Linux, -d:nelliReplayReexec: wini4_alias cases a to e fail before the change (replay not marshallable) and pass after; the offset-0 and fresh-copy mutations of the resolver fail the pins."
+home = "W5"
+moves = "wini4_alias asserts the native verdict under fork and re-exec for every aliased case"
+cells = []
+pins = ["tsymex_0016_wini4_alias"]
+
+[[row]]
 id = "WIN-I2"
 table = "5.8c"
 title = "pkdom_packed_variant_domain asserts C's sizeof of a packed variant is 9, which is gcc's layout; MSVC packs the union too and gives 6"

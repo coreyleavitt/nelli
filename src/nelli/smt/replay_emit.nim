@@ -432,24 +432,40 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
       let envWhyExpr = table.envWhy
       let registry = genSym(nskVar, "replayRoutines")
       var getGlobals = newStmtList()
-      var putGlobals = newStmtList()
-      var holdGlobals = newStmtList()
+      var noteGlobals = newStmtList()
+      let sw = genSym(nskVar, "replayScout")
+      let blobExpr = if child.blob != nil: child.blob else: witId
+      # The same writes into a writer `w`: the real one, and the scouting pass
+      # that finds the `ref` cells ahead of the real one (RFC-0016 WIN-I5).
+      proc putAllInto(w: NimNode): NimNode =
+        result = newStmtList()
+        for g in fp.globals:
+          # RFC-0016 WIN-I4: every variable handed over is noted before any is
+          # written, so a `ptr` into one of them is seen whichever is first.
+          result.add quote do:
+            wireHold(`w`, unsafeAddr `g`, sizeof(`g`))
+        result.add quote do:
+          wirePut(`w`, int64(callerStackSize()))
+          wireTarget(`w`, `tgtId`)
+          wirePut(`w`, `blobExpr`)
+        for g in fp.globals:
+          # RFC-0016 W3-z R10 follow-up: the decline names the variable whose
+          # value cannot cross, as a forked run's unlifted hint does.
+          let gName = newLit("`" & g.strVal & "` holds ")
+          result.add quote do:
+            try:
+              wirePut(`w`, `g`)
+            except WireError as e:
+              raise newException(WireError, `gName` & e.msg)
       for g in fp.globals:
-        # RFC-0016 WIN-I4: every variable handed over is noted before any is
-        # written, so a `ptr` into one of them is refused whichever is first.
-        holdGlobals.add quote do:
-          wireHold(`wr`, unsafeAddr `g`, sizeof(`g`))
+        noteGlobals.add quote do:
+          wireNoteGlobal(`rd`, unsafeAddr `g`, sizeof(`g`))
         getGlobals.add quote do:
           wireGetGlobal(`rd`, cast[ptr typeof(`g`)](unsafeAddr `g`)[])
-        # RFC-0016 W3-z R10 follow-up: the decline names the variable whose
-        # value cannot cross, as a forked run's unlifted hint does.
-        let gName = newLit("`" & g.strVal & "` holds ")
-        putGlobals.add quote do:
-          try:
-            wirePut(`wr`, `g`)
-          except WireError as e:
-            raise newException(WireError, `gName` & e.msg)
-      let blob = if child.blob != nil: child.blob else: witId
+      let scoutPut = putAllInto(sw)
+      let realPut = putAllInto(wr)
+      getGlobals = newStmtList(noteGlobals, getGlobals,
+                               newCall(bindSym"wireResolve", rd))
       # RFC-0016 PRC-02b. The child is this binary, so the toolchain's table of
       # what each method dispatcher can run says what it would run: a body no
       # scan read declines. Empty (nothing to ask) without a method in the scan.
@@ -511,11 +527,17 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
           `wr`.envWhy = `envWhyExpr`
           var refused = ""
           try:
-            `holdGlobals`
-            wirePut(`wr`, int64(callerStackSize()))
-            wireTarget(`wr`, `tgtId`)
-            wirePut(`wr`, `blob`)
-            `putGlobals`
+            # RFC-0016 WIN-I5: a scouting pass first, for the `ref` cells a
+            # `ptr` written before them points into.
+            var `sw` = `wr`
+            `sw`.scout = true
+            try:
+              `scoutPut`
+            except WireError:
+              discard
+            `wr`.known = `sw`.known
+            `realPut`
+            wireFinish(`wr`)
           except WireError as e:
             refused = e.msg
           if refused.len > 0: readyChild(refusedNotMarshallable(refused))

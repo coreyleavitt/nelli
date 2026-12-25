@@ -7,11 +7,16 @@
 ## execution does not reach. Every case here is checked against what native
 ## execution decides (the condition is written so that the answer is known by reading it): a
 ## confirmed replay must be reached natively, a refuted one must not be, and
-## where the child is re-executed the case may instead decline by name.
+## RFC-0016 WIN-I5: a re-executed child points the ptr at its own copy of the
+## object it overlaps, at the same offset, so every case here confirms or
+## refutes as native execution does (as a forked child does). Only a pointee
+## that straddles the edge of what the child is handed still declines, by name
+## (`straddle`).
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
 import nelli/smt/types
+from nelli/smt/canonicalize import symexWalkerVersion
 import nelli/smt/replayproc
 import ./s8cu_helpers except show
 from ./s8ct_platform import replayReexecs
@@ -22,6 +27,9 @@ type
     b: int
   Cell = object
     n: int
+  Cell2 = object
+    x: int
+    y: int
 
 # (a) a ptr to another global; write through it, branch on the global.
 var gA2 = 1
@@ -69,23 +77,58 @@ proc dWriteO(k: int) =
   gDo.b = 6
   if k == 3 and gDp[] != 6: symexTarget("t")
 
+# (e) the pointee is the second field of a ref global's cell; each order the
+# two globals are first named in.
+var gEr: ref Cell2
+var gEp: ptr int = nil
+proc eWriteP(k: int) =
+  gEp[] = 7
+  if k == 3 and gEr.y != 7: symexTarget("t")
+proc eWritePEq(k: int) =
+  gEp[] = 7
+  if k == 3 and gEr.y == 7: symexTarget("t")
+proc eWriteR(k: int) =
+  gEr.y = 6
+  if k == 3 and gEp[] != 6: symexTarget("t")
+proc eWriteREq(k: int) =
+  gEr.y = 6
+  if k == 3 and gEp[] == 6: symexTarget("t")
+proc eKeepsX(k: int) =
+  # a write through the pointer reaches y only, never x
+  gEp[] = 7
+  if k == 3 and gEr.x == 7: symexTarget("t")
+
+# (f) a pointee that straddles the edge of the object it starts in: a child
+# cannot be told where the rest of it is.
+var gSo = Obj(a: 1, b: 2)
+var gSp: ptr array[4, int] = nil
+proc sRead(k: int) =
+  if k == 3 and gSo.a == 1 and gSp[][0] != 1: symexTarget("t")
+proc sReadEq(k: int) =
+  if k == 3 and gSo.a == 1 and gSp[][0] == 1: symexTarget("t")
+
 proc agree(r: ReplayResult; nativeReaches: bool) =
   checkpoint r.detail
   case r.outcome
   of roConfirmed: check nativeReaches
   of roRefuted: check not nativeReaches
-  of roDeclined:
-    check replayReexecs
-    check "replay not marshallable" in r.detail
-    # Named by the aliasing it sees, whichever of the two is written first.
-    check "into memory another" in r.detail or
-          "at the address of a" in r.detail
   else: check false
+
+proc straddle(r: ReplayResult; nativeReaches: bool) =
+  checkpoint r.detail
+  if replayReexecs:
+    check r.outcome == roDeclined
+    check "replay not marshallable" in r.detail
+    check "across the edge" in r.detail
+  else:
+    agree(r, nativeReaches)
 
 template run(p: untyped; reaches: bool) =
   agree(replayWitness(p, (3,), tLabel("t"), {}), reaches)
 
 suite "WIN-I4: a ptr that aliases memory the program names":
+  test "the walker is at the WIN-I5 floor":
+    check parseInt(symexWalkerVersion) >= 1021
   test "(a) write through the ptr, branch on the global":
     gAp = addr gA2
     run(aWritePT, false)       # native: gA2 is 7, so not reached
@@ -105,3 +148,16 @@ suite "WIN-I4: a ptr that aliases memory the program names":
     run(dWriteP, false)
     run(dWritePEq, true)
     run(dWriteO, false)
+  test "(e) the pointee is the second field of a ref global's cell":
+    gEr = new Cell2
+    gEr.x = 1
+    gEp = addr gEr.y
+    run(eWriteP, false)
+    run(eWritePEq, true)
+    run(eWriteR, false)
+    run(eWriteREq, true)
+    run(eKeepsX, false)
+  test "(f) a pointee across the edge of its object declines by name":
+    gSp = cast[ptr array[4, int]](addr gSo)
+    straddle(replayWitness(sRead, (3,), tLabel("t"), {}), false)
+    straddle(replayWitness(sReadEq, (3,), tLabel("t"), {}), true)

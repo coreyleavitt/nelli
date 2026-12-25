@@ -56,6 +56,10 @@ proc intoGlobal(k: int) =
   if k == 3 and gAlias[] == gBase:
     symexTarget("t")
 
+proc intoGlobalNe(k: int) =
+  if k == 3 and gAlias[] != gBase:
+    symexTarget("t")
+
 var gBuf: ptr UncheckedArray[int] = nil
 proc buffer(k: int) =
   if k == 3 and gBuf != nil and gBuf[0] == 7:
@@ -129,8 +133,14 @@ suite "WIN-I4: a non-nil ptr crosses by value":
 
 suite "WIN-I4: the ptr declines that remain are by name":
   test "a pointer into another variable the replay is handed":
-    declined(replayWitness(intoGlobal, (3,), tLabel("t"), {}),
-             "into memory another value")
+    # RFC-0016 WIN-I5: no longer a decline. The child points it at its own
+    # copy of `gBase` (native: the pointer is `gBase`, so the target is hit).
+    let hit = replayWitness(intoGlobal, (3,), tLabel("t"), {})
+    checkpoint hit.detail
+    check hit.outcome == roConfirmed
+    let miss = replayWitness(intoGlobalNe, (3,), tLabel("t"), {})
+    checkpoint miss.detail
+    check miss.outcome == roRefuted
 
   test "a pointer to an unchecked array":
     gBuf = cast[ptr UncheckedArray[int]](alloc0(8 * sizeof(int)))

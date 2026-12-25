@@ -73,6 +73,24 @@ type
       ## handed once, so it is refused (a copy would drop the aliasing).
     ptrSpans: seq[Span]
       ## RFC-0016 WIN-I4. The memory each `ptr` written addresses, with its id.
+    globals: seq[Span]
+      ## RFC-0016 WIN-I5. Each variable handed over, in the order the child
+      ## registers them (`wireNoteGlobal`); the id is the index. A `ptr` into
+      ## one is written as that index and an offset, which the child resolves
+      ## against its own copy of the variable.
+    known*: seq[Span]
+      ## RFC-0016 WIN-I5. The `ref` cells the whole wire will carry, from a
+      ## scouting pass (`scout`): a `ptr` into one that is not yet written can
+      ## name it all the same.
+    scout*: bool
+      ## RFC-0016 WIN-I5. The scouting pass: it only collects `known`, and
+      ## carries any aliasing without refusing it.
+    patches: seq[tuple[pos: int, key: pointer]]
+      ## RFC-0016 WIN-I5. A `ptr` written ahead of the `ref` cell it points
+      ## into: where that cell's id goes once it is numbered.
+    unstable: bool
+      ## RFC-0016 WIN-I5. Writing a seq element, whose place in the child
+      ## moves as the seq grows: a `ptr` to be resolved later cannot sit there.
     procs*: seq[pointer]
     envOk*: seq[bool]
       ## RFC-0016 W3-z R10. Per slot of `procs`: a closure of that routine
@@ -105,6 +123,14 @@ type
       ## RFC-0016 0.10.0 review H1. Per id of `cells`, as the writer's.
     ptrCells: seq[bool]
       ## RFC-0016 WIN-I4. Per id of `cells`, as the writer's.
+    cellSz: seq[int]
+      ## RFC-0016 WIN-I5. Per id of `cells`: the bytes of the cell (0 for a
+      ## closure environment).
+    globals: seq[tuple[p: pointer, n: int]]
+      ## RFC-0016 WIN-I5. The child's own variables, in the writer's order.
+    fixes: seq[tuple[at: pointer, kind, idx, off: int]]
+      ## RFC-0016 WIN-I5. The `ptr`s into another value's memory, resolved by
+      ## `wireResolve` once every variable and cell exists.
     procs*: seq[pointer]
     envGet*: seq[EnvGet]
       ## RFC-0016 W3-z R11. Per slot of `procs`, `WireWriter.envPut`'s reader.
@@ -346,9 +372,43 @@ proc wireHold*(w: var WireWriter; p: pointer; n: int) =
   ## handed over, a buffer): a later `ptr` into them is refused. The variables
   ## are registered before any is written, so the order they are written in
   ## does not matter.
+  let lo = cast[uint](p)
+  w.globals.add (lo, lo + uint(max(n, 0)), w.globals.len)
   if n > 0 and p != nil:
-    let lo = cast[uint](p)
     w.holds.add (lo, lo + uint(n), -1)
+
+proc wireFinish*(w: var WireWriter) =
+  ## RFC-0016 WIN-I5. Every `ptr` written ahead of its `ref` cell found it.
+  if w.patches.len > 0:
+    raise newException(WireError, "a non-nil `ptr` into a `ref` cell the " &
+                       "wire never writes, which the child cannot be given")
+
+proc wireNoteGlobal*(r: var WireReader; p: pointer; n: int) =
+  ## RFC-0016 WIN-I5. The child's variable, noted in the order the host's
+  ## `wireHold` noted its own.
+  r.globals.add (p, n)
+
+proc wireResolve*(r: var WireReader) =
+  ## RFC-0016 WIN-I5. Points each `ptr` into another value's memory at the
+  ## child's own copy of it, at the offset the host's pointer had.
+  for f in r.fixes:
+    var base: pointer
+    var size = 0
+    if f.kind == 0:
+      if f.idx < 0 or f.idx >= r.globals.len:
+        raise newException(WireError, "the replay's witness is malformed")
+      base = r.globals[f.idx].p
+      size = r.globals[f.idx].n
+    else:
+      if f.idx < 0 or f.idx >= r.cells.len or r.envCells[f.idx] or
+         r.ptrCells[f.idx]:
+        raise newException(WireError, "the replay's witness is malformed")
+      base = r.cells[f.idx]
+      size = r.cellSz[f.idx]
+    if f.off < 0 or f.off >= size:
+      raise newException(WireError, "the replay's witness is malformed")
+    cast[ptr pointer](f.at)[] = cast[pointer](cast[uint](base) + uint(f.off))
+  r.fixes.setLen(0)
 
 proc holdSpan(w: var WireWriter; p: pointer; n: int) =
   ## A buffer or cell the wire is about to write, noted as `wireHold` notes a
@@ -357,7 +417,7 @@ proc holdSpan(w: var WireWriter; p: pointer; n: int) =
     let lo = cast[uint](p)
     let s: Span = (lo, lo + uint(n), -1)
     for q in w.ptrSpans:
-      if overlaps(s, q):
+      if not w.scout and overlaps(s, q):
         raise newException(WireError, "a non-nil `ptr` into memory another " &
                            "value the child is handed also holds (a copy " &
                            "would drop the aliasing)")
@@ -491,6 +551,7 @@ proc getEnv(r: var WireReader; code: pointer; at: int): pointer =
   r.cells.add p
   r.envCells.add true
   r.ptrCells.add false
+  r.cellSz.add 0
   if dtor == 0:
     r.getRaw(cast[pointer](cast[uint](p) + uint(sizeof(pointer))),
              size - sizeof(pointer))
@@ -498,6 +559,17 @@ proc getEnv(r: var WireReader; code: pointer; at: int): pointer =
     r.envGet[at](r, p)
   GC_ref(e)
   p
+
+proc patchCell(w: var WireWriter; key: pointer; id: int) =
+  ## RFC-0016 WIN-I5. A `ptr` written ahead of this cell names it now.
+  var i = 0
+  while i < w.patches.len:
+    if w.patches[i].key == key:
+      var v = int64(id)
+      copyMem(addr w.data[w.patches[i].pos], addr v, 8)
+      w.patches.del i
+    else:
+      inc i
 
 proc wirePut*[T](w: var WireWriter; x: T) =
   w.deeper:
@@ -516,9 +588,12 @@ proc wirePut*[T](w: var WireWriter; x: T) =
       const pad = wireEmpty(typeof(x[0]))
       w.putLen(x.len)
       if x.len > 0: w.holdSpan(unsafeAddr x[0], x.len * sizeof(typeof(x[0])))
+      let wasUnstable = w.unstable
+      w.unstable = true
       for e in x:
         when pad: w.data.add wirePad
         w.wirePut(e)
+      w.unstable = wasUnstable
     elif T is array:
       for e in x: w.wirePut(e)
     elif T is ref:
@@ -528,21 +603,37 @@ proc wirePut*[T](w: var WireWriter; x: T) =
         let key = cast[pointer](x)
         if key in w.cells:
           let id = w.cells[key]
-          if w.envCells[id]:
-            raise newException(WireError, "a `ref` at the address of a " &
-                               "closure environment, which the child cannot be given")
-          if w.ptrCells[id]:
-            raise newException(WireError, "a `ref` at the address of a " &
-                               "`ptr`'s cell, which the child cannot be given")
+          if w.scout:
+            # A `ptr` met the cell first: it is a `ref` cell all the same.
+            let lo = cast[uint](key)
+            var seen = false
+            for c in w.known:
+              if c.lo == lo: seen = true
+            if not seen:
+              w.known.add (lo, lo + uint(max(1, sizeof(typeof(x[])))), -1)
+          else:
+            if w.envCells[id]:
+              raise newException(WireError, "a `ref` at the address of a " &
+                                 "closure environment, which the child cannot be given")
+            if w.ptrCells[id]:
+              raise newException(WireError, "a `ref` at the address of a " &
+                                 "`ptr`'s cell, which the child cannot be given")
           w.putLen(id)
         else:
           let id = w.envCells.len
           w.holdSpan(key, sizeof(typeof(x[])))
+          if w.scout:
+            let lo = cast[uint](key)
+            w.known.add (lo, lo + uint(max(1, sizeof(typeof(x[])))), -1)
           w.cells[key] = id
           w.envCells.add false
           w.ptrCells.add false
+          w.patchCell(key, id)
           w.putLen(id)
+          let wasUnstable = w.unstable
+          w.unstable = false
           w.wirePut(x[])
+          w.unstable = wasUnstable
     elif T is (tuple | object):
       for _, v in fieldPairs(x):
         w.wirePut(v)
@@ -568,7 +659,68 @@ proc wirePut*[T](w: var WireWriter; x: T) =
           let key = cast[pointer](x)
           let lo = cast[uint](key)
           let sp: Span = (lo, lo + uint(max(1, sizeof(typeof(x[])))), 0)
-          if key in w.cells:
+          # RFC-0016 WIN-I5. Into a variable handed over, or a `ref` cell the
+          # wire carries: the child points at its own copy of that, at the same
+          # offset. Across the edge of one, it cannot be told.
+          var kind = -1
+          var base = 0'u
+          var which = 0
+          if not w.scout:
+            for g in w.globals:
+              if g.hi > g.lo and overlaps(sp, g):
+                if sp.lo >= g.lo and sp.hi <= g.hi:
+                  kind = 0; base = g.lo; which = g.id
+                  break
+                raise newException(WireError, "a non-nil `ptr` into memory " &
+                                   "another value the child is handed also " &
+                                   "holds, across the edge of it")
+            if kind < 0:
+              for c in w.known:
+                if overlaps(sp, c):
+                  if sp.lo >= c.lo and sp.hi <= c.hi:
+                    kind = 1; base = c.lo
+                    break
+                  raise newException(WireError, "a non-nil `ptr` into memory " &
+                                     "another value the child is handed also " &
+                                     "holds, across the edge of it")
+          if kind >= 0:
+            if w.unstable:
+              raise newException(WireError, "a non-nil `ptr` into memory " &
+                                 "another value the child is handed also " &
+                                 "holds, from inside a seq element, whose " &
+                                 "place in the child moves")
+            w.putLen(-2)
+            w.putLen(kind)
+            if kind == 0:
+              w.putLen(which)
+            else:
+              let ckey = cast[pointer](base)
+              if ckey in w.cells:
+                let cid = w.cells[ckey]
+                if w.envCells[cid] or w.ptrCells[cid]:
+                  raise newException(WireError, "a non-nil `ptr` into memory " &
+                                     "another value the child is handed " &
+                                     "also holds, at the address of a " &
+                                     "closure environment or `ptr`'s cell")
+                w.putLen(cid)
+              else:
+                w.patches.add (w.data.len, ckey)
+                w.putLen(0)
+            w.putLen(int(sp.lo - base))
+          elif w.scout:
+            if key in w.cells:
+              w.putLen(w.cells[key])
+            else:
+              let id = w.envCells.len
+              w.cells[key] = id
+              w.envCells.add false
+              w.ptrCells.add true
+              w.putLen(id)
+              let wasUnstable = w.unstable
+              w.unstable = false
+              w.wirePut(x[])
+              w.unstable = wasUnstable
+          elif key in w.cells:
             let id = w.cells[key]
             if not w.ptrCells[id]:
               raise newException(WireError, "a non-nil `ptr` at the " &
@@ -596,7 +748,10 @@ proc wirePut*[T](w: var WireWriter; x: T) =
             w.ptrCells.add true
             w.ptrSpans.add (sp.lo, sp.hi, id)
             w.putLen(id)
+            let wasUnstable = w.unstable
+            w.unstable = false
             w.wirePut(x[])
+            w.unstable = wasUnstable
     elif T is (pointer | cstring):
       if not x.isNil:
         raise newException(WireError, "a non-nil `" & (when T is pointer: "pointer" else: "cstring") & "`, whose target the child cannot be given")
@@ -706,6 +861,7 @@ proc wireGet*[T](r: var WireReader; x: var T) =
         r.cells.add cast[pointer](x)
         r.envCells.add false
         r.ptrCells.add false
+        r.cellSz.add sizeof(typeof(x[]))
         r.wireGet(x[])
       else:
         raise newException(WireError, "the replay's witness is malformed")
@@ -727,7 +883,17 @@ proc wireGet*[T](r: var WireReader; x: var T) =
       # RFC-0016 WIN-I4. A cell of the child's own, holding the pointee's
       # value, which every pointer to it shares.
       let id = r.getLen()
-      if id < 0:
+      if id == -2:
+        # RFC-0016 WIN-I5. Into another value's memory: resolved by
+        # `wireResolve`, once every variable and cell is there.
+        let kind = r.getLen()
+        let idx = r.getLen()
+        let off = r.getLen()
+        if kind < 0 or kind > 1:
+          raise newException(WireError, "the replay's witness is malformed")
+        x = nil
+        r.fixes.add (cast[pointer](addr x), kind, idx, off)
+      elif id < 0:
         x = nil
       elif id < r.cells.len:
         if r.envCells[id] or not r.ptrCells[id]:
@@ -746,6 +912,7 @@ proc wireGet*[T](r: var WireReader; x: var T) =
           r.cells.add cast[pointer](x)
           r.envCells.add false
           r.ptrCells.add true
+          r.cellSz.add max(1, sizeof(typeof(x[])))
           r.wireGet(x[])
       else:
         raise newException(WireError, "the replay's witness is malformed")

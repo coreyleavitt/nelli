@@ -2102,7 +2102,9 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 994
     # RFC-0016 WIN-I4 (994->1019): a re-executed replay (Windows) hands the child a non-nil `ptr` to data by value, a read-only global it already holds is not written again, and a module's hook for one type opens only a footprint that names that type. A cached `:unk` that was one of those declines (`replay not marshallable`, or the crash of a write into read-only data) is stale.
     check parseInt(symexWalkerVersion) >= 1019
-    check symexWalkerVersion == "1019"
+    # RFC-0016 WIN-I5 (1019->1021): a re-executed replay child re-points a by-value `ptr` at its own copy of the object it overlaps (same offset), so an aliased case confirms or refutes as a forked child does. A cached `:unk` that was a `replay not marshallable` decline of one is stale.
+    check parseInt(symexWalkerVersion) >= 1021
+    check symexWalkerVersion == "1021"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

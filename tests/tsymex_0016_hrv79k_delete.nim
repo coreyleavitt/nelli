@@ -178,12 +178,18 @@ proc m13d(a: int) =
   let g = proc (): int = (s.delete(0); s.add 8; 5)
   s[3] = g()
   if s[3] == 8: symexTarget("hit")
-proc x4(a: int) =       # a string seq (not probed)
+proc x4(a: int) =       # a string seq (exact since HRV-79o: a string slot past the new length behaves as an int's)
   if a > 100 or a < -100: return
   var s = @["x", "y", "z"]
   let g = proc (): int = (s.delete(0); 5)
   s[2] = $g()
-  if s.len == 2: symexTarget("hit")
+  if s.len == 2 and s[0] == "y" and s[1] == "z": symexTarget("hit")
+proc x4d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @["x", "y", "z"]
+  let g = proc (): int = (s.delete(0); 5)
+  s[2] = $g()
+  if s.len == 2 and s[1] == "5": symexTarget("hit")
 
 let declKey = cellKey(faGeneric, "hrv79k")
 
@@ -228,6 +234,6 @@ suite "HRV-79k: declined by name":
   test "a shift, then a copy of the result assigned back":
     pinDecline(x2, declKey, ceCaptureByRefUnmodelled,
                needle = "past the new length")
-  test "a shifted string seq":
-    pinDecline(x4, declKey, ceCaptureByRefUnmodelled,
-               needle = "changed the length of the captured seq")
+  test "a shifted string seq is exact since HRV-79o":
+    check pinFind(x4, tLabel("hit")).status == sxSat
+    check pinFind(x4d, tLabel("hit")).status == sxUnsat

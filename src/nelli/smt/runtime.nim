@@ -1829,7 +1829,8 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
     # RFC-0005 batch 6: read through `recvValue`, so a global the walk
     # has not written is its entry value (was a `KeyError`: the path was
     # dropped, a false `sxUnsat`).
-    let (recvSV, p) = recvValue(p0, stmt.iaRecvName, w)
+    let (recvSV, pRecv) = recvValue(p0, stmt.iaRecvName, w)
+    var p = pRecv
     if recvSV.kind == svArray and recvSV.arrElems.len > 0:
       # RFC-0005 S8z: `a[i] = v` on an array at a symbolic index (it was
       # `feUnsupportedStmtKind`). The same `IndexDefect` fork as `isIndex`,
@@ -1925,6 +1926,27 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
         placeholderReadDeclineMsg(recvSV, stmt.iaLoc, "mutation (index assign)"))
       survivors.add forkPathTainted(p, p.pc, p.env, d)
       continue
+    # RFC-0016 HRV-79o: the value hoisted a call ahead of this statement. If
+    # that call changed the seq's length (a closure that `delete`s from it),
+    # natively the bounds check still read the length before the call, so this
+    # statement's own check would read a length the program never checked
+    # against: that side of the fork declines by name, the side where the
+    # length is the one read before the call goes on.
+    if stmt.iaEntryLen.len > 0 and p.env.hasKey(stmt.iaEntryLen) and
+       p.env[stmt.iaEntryLen].kind == svInt:
+      let sameLen = toZ3Int(p.env[stmt.iaEntryLen]) == recvSV.seqLen # [placeholder-audited]
+      if foldedBoolValue(sameLen) != Z3_L_TRUE and
+         not loopArmInfeasible(w.z3, p, not sameLen, w.settings):
+        let locPrefix = if stmt.iaLoc.len > 0: stmt.iaLoc & ": " else: ""
+        let d = w.degrade(ceCaptureByRefUnmodelled, locPrefix &
+          "an element store `" & displayName(stmt.iaRecvName) & "[i] = v` " &
+          "whose value holds a call, in an operator operand, that changed " &
+          "the length of the captured seq: natively the bounds check reads " &
+          "the length before the call, and the store address may be taken " &
+          "before a reallocation, so a length change across the hoisted " &
+          "call is not modelled (ceCaptureByRefUnmodelled)")
+        survivors.add forkPathTainted(p, p.pc & @[not sameLen], p.env, d)
+        p = forkPath(p, p.pc & @[sameLen], p.env)
     # RFC-0005 S8cd: the bounds check reads the length; the elements are
     # untouched (`recvValue`).
     let lenDecline = observeRecvPart(p, SymVal(kind: svInt, zi: recvSV.seqLen), w) # [placeholder-audited]
@@ -1975,15 +1997,18 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
           # the buffer, so the store lands in it at any index the entry
           # length admitted (probed, c and cpp, debug and release: no
           # defect, the slot past the new length unread, a regrow zeroes
-          # it). Only a scalar element is modelled so (a destructor-bearing
-          # slot past `len` is not probed). A whole reassignment to a seq no
+          # it). A scalar element and (HRV-79o, probed c and cpp, debug,
+          # release and ASan) a `string` behave so: the stored string is
+          # unread and a regrow reads the empty string; the lost string only
+          # leaks. Any other destructor-bearing slot past `len` is not
+          # probed. A whole reassignment to a seq no
           # longer than the entry lands the store in the NEW buffer; past
           # its length the write is outside it, so that index declines.
           # Growth (capacity decides, c and cpp disagree) is not provable
           # and declines.
           replacedLens.setLen(0)
           let m = classifyCapture(recvSV, vp0.env[cell], wMark)
-          let scalarElem = recvSV.seqElemTy.kind in {itInt, itBool}
+          let scalarElem = recvSV.seqElemTy.kind in {itInt, itBool, itString}
           if m == cmReject or (m == cmShrunk and not scalarElem):
             capDecline = true
           else:

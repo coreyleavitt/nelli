@@ -1211,7 +1211,8 @@ proc emitStmt*(s: IRStmt): NimNode =
     newCall(bindSym"mkIndexAssignStmt",
             newLit(s.iaRecvName), emitExpr(s.iaIdx),
             emitExpr(s.iaVal), newLit(s.iaLoc), newLit(s.iaLo),   # RFC-0005 S8z
-            newLit(s.iaUnchecked))   # RFC-0016 PRC-07
+            newLit(s.iaUnchecked),   # RFC-0016 PRC-07
+            newLit(s.iaEntryLen))   # RFC-0016 HRV-79o
   of isSeqPop:
     newCall(bindSym"mkSeqPopStmt",
             newLit(s.spRecvName), newLit(s.spRetName), newLit(s.spLoc),
@@ -39787,8 +39788,19 @@ proc parseAsgn(n: NimNode, rhsOverride: IRExpr,
         let checkSynth = freshSynth(ctx, boundsCheckSynthWord)
         preamble.add mkIndexStmt(checkSynth, mkVar(recv.strVal), idxIR,
                                  recvCls.ty.seqElemTy, siteLoc(n))
+        # RFC-0016 HRV-79o: a call inside an operator operand of the value is
+        # hoisted into the preamble, ahead of this statement, so a call that
+        # shrinks the seq has run when the walker reads its length. Natively
+        # the check above read the length before the call: record it.
+        let rhsMark = preamble.len
         let valIR = asgnRhs()
-        return mkIndexAssignStmt(recv.strVal, idxIR, valIR, siteLoc(n))
+        var entryLen = ""
+        if preamble.len > rhsMark:
+          entryLen = freshSynth(ctx, "entryLen")
+          preamble.insert(mkLet(entryLen, tInt(64, signed = true),
+                                mkSeqLen(mkVar(recv.strVal))), rhsMark)
+        return mkIndexAssignStmt(recv.strVal, idxIR, valIR, siteLoc(n),
+                                 entryLen = entryLen)
     # RFC-0005 S8ap (S8ao's remainder): an element assignment on a DOTTED
     # field (`o.s[i] = v`, `a.b.s[i] = v`, a ref/ptr object's `p.s[i] = v`)
     # was the "unsupported nnkAsgn shape" decline below. It now takes the

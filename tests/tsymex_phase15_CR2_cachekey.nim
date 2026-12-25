@@ -2100,7 +2100,9 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 993
     # RFC-0016 INT-137 (993->994): a variant constructor's omitted field is zeroed from its declared type, so an omitted Table/HashSet field is the empty container, not a tuple of its raw layout. Verdicts change (sxUnknown -> sxSat/sxUnsat).
     check parseInt(symexWalkerVersion) >= 994
-    check symexWalkerVersion == "994"
+    # RFC-0016 HRV-79o (994->1029): a string seq shifted beside an element store is exact; a shifting call hoisted out of an operator operand of the stored value declines instead of raising.
+    check parseInt(symexWalkerVersion) >= 1029
+    check symexWalkerVersion == "1029"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

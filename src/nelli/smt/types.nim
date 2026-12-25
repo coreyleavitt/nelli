@@ -1961,6 +1961,13 @@ type
       iaLo*:       int64   ## RFC-0005 S8z. `ixLo`'s twin: an array
                             ## receiver's first index (0 for a seq).
       iaUnchecked*: bool   ## RFC-0016 PRC-07. `ixUnchecked`'s twin.
+      iaEntryLen*: string  ## RFC-0016 HRV-79o. The `let` holding the seq's
+                            ## length read BEFORE the value was parsed, set
+                            ## only when parsing the value hoisted statements
+                            ## ahead of this one (a call inside an operator
+                            ## operand). Natively the bounds check reads that
+                            ## length; a hoisted call that changed it leaves
+                            ## the statement reading the new one.
     of isSeqPop:
       spRecvName*: string  ## the seq-typed local/param NAME being shrunk —
                             ## same bare-`nnkSym`-only scope as `iaRecvName`.
@@ -5553,11 +5560,13 @@ proc mkIndexStmt*(retName: string, arr, idx: IRExpr, elemTy: IRType,
 
 proc mkIndexAssignStmt*(recvName: string, idx, val: IRExpr,
                          loc: string = ""; lo: int64 = 0;
-                         unchecked = false): IRStmt =
+                         unchecked = false;
+                         entryLen: string = ""): IRStmt =
   ## N14: `xs[idx] = val` on a seq-typed local/param `recvName`.
   ## RFC-0005 S8z: or an array one (`lo` its first index).
   IRStmt(kind: isIndexAssign, iaRecvName: recvName, iaIdx: idx,
-         iaVal: val, iaLoc: loc, iaLo: lo, iaUnchecked: unchecked)
+         iaVal: val, iaLoc: loc, iaLo: lo, iaUnchecked: unchecked,
+         iaEntryLen: entryLen)
 
 proc mkSeqPopStmt*(recvName, retName: string, loc: string = "",
                    elemTy: IRType = nil): IRStmt =

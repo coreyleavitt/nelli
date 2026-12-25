@@ -2311,6 +2311,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv79l_crash",
             "tsymex_0016_hrv79l_shiftshrink",
             "tsymex_0016_hrv79n_shiftbind",
+            "tsymex_0016_hrv79o_stringshift",
             "tsymex_0016_prc52g_capvar",
             "tsymex_0016_hrv07_values",
             "tsymex_0016_hrv07b_procarr",

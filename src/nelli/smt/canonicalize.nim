@@ -2788,7 +2788,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-85g, a bit-set part (991->992): a builtin bit-set (`svBitSet`) part of an unwritten global whose entry value is not modelled (an object field or tuple element beside a `ref`, so `globalInitValue` holds it) is `phHavoc` in `registerUnwritten`, like a scalar part: its read settles `rsAmbient`, untrusted, `feGlobalHavoc` naming the part (`gob.s`, `gv[1]`), and an infeasible target is a trusted `sxUnsat`, where it declined `feGlobalReadUnmodelled`. No type fact is added (the global's entry facts stay withheld where it reaches a heap cell). Verdicts change (`sxUnknown` -> `sxSat`/`sxUnsat`); key bytes do not.
 ## - RFC-0016 PRC-05u' (992->993): a character store `s[i] = c` at a symbolic `i` unrolls (`strSetAtValue`) whenever `s`'s length is read off its structure (`knownStrLen`: literals, `str.++`, a byte's one-character `str.from_code(ubv_to_int(c))`, `str.substr`/`str.at` at numeral offsets, `ite` arms that agree), not only when `Z3_simplify` folds it; a store into a string an earlier byte store built took `seq.mapi`, which Z3 left undecided (`swap(p[][0], p[][n])` over "ab", `beSolverUndef` at the full `seqQueryRLimit`). Verdicts change (`sxUnknown` -> `sxSat`/`sxUnsat`); query shapes change, key bytes do not.
 ## - RFC-0016 INT-137 (993->994): a variant constructor's omitted field takes its zero from the field's declared type, not from the `zeroDefault(T)` semantic analysis fills it with: that call is typed as `T`'s underlying object, so an omitted `Table`/`HashSet`/`OrderedTable`/`CountTable`/`OrderedSet` field was a tuple of the container's raw layout, and a `.len` or operation on it declined (`feUnsupportedExprKind`). It is now the empty container the model gives `initTable()`. Verdicts change (`sxUnknown` -> `sxSat`/`sxUnsat`); key bytes do not.
-const symexWalkerVersion* = "994"
+## - RFC-0016 HRV-79o (994->1029; base = the walker at your branch point): an element store beside a closure that shifts or shrinks a captured seq of `string` is exact like an int seq's (the stored string is unread, a regrow reads the empty string; c and cpp agree); an element store whose value holds a call hoisted ahead of it that changed the seq's length no longer raises an `IndexDefect` natively never raised (the store records the entry length, `iaEntryLen`; that side declines by name). Verdicts change; key bytes change for a store whose value hoists a call.
+const symexWalkerVersion* = "1029"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -9092,7 +9093,9 @@ proc canonicalize(s: IRStmt, env: LocalEnv): string =
     "St<IxA:" & lookupLocal(env, s.iaRecvName) & "[" &
       canonicalize(s.iaIdx, env) & "]=" & canonicalize(s.iaVal, env) &
       (if s.iaLo != 0: ";lo=" & $s.iaLo else: "") &
-      (if s.iaUnchecked: ";raw" else: "") & ">"
+      (if s.iaUnchecked: ";raw" else: "") &
+      (if s.iaEntryLen.len > 0: ";el=" & lookupLocal(env, s.iaEntryLen)
+       else: "") & ">"
   of isTabKeys:
     # RFC-0005 S8bc (item 6). Distinct `TK:` prefix; the bound key sequence
     # is a fresh name (`bindLocal`), the table a content-addressed operand.

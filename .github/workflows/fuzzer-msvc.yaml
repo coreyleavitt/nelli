@@ -131,6 +131,10 @@ on:
         description: 'Walker test glob for the vcc step'
         required: false
         default: 'tests/tsymex_0016_*.nim'
+      tests_regex:
+        description: 'Run only the fuzzer + db suites (and named contract tests) whose basename matches this REGEX (empty = all); the walker job is narrowed by tests_glob'
+        required: false
+        default: ''
       nim_flags:
         description: 'Extra nim flags for the vcc step (e.g. --debugger:native -d:nelliReplayReexec)'
         required: false
@@ -140,7 +144,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.ref || github.ref }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/rfc-') }}
 
 
@@ -152,8 +156,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          # Empty on push (the triggering ref); the dispatch input otherwise.
-          ref: ${{ inputs.ref }}
+          # The dispatch input, else the triggering ref.
+          ref: ${{ inputs.ref || github.ref }}
           persist-credentials: false
 
       - uses: ./.github/actions/setup-msvc-leg
@@ -284,13 +288,32 @@ jobs:
               throw "half-(2) pin missing: $required was not discovered. The RFC-z3-optional seam is no longer end-to-end checked on this leg -- see docs/rfc/0004-z3-optional.md."
             }
           }
+          # gh-gate contract: expected.txt names every test this job was
+          # assigned (written before the first build, so a killed job still
+          # has it) and results.tsv gets one row per test as it finishes.
+          # tests_regex (a narrowed dispatch; empty on push) selects by basename;
+          # the discovery guards above judged the FULL set.
+          $namedTests = @('tsmoke', 'trequiresinit', 'tsymex_rfc0005_s8ab_letaudit')
+          $runTests = @($tests)
+          if ($env:NELLI_TESTS_REGEX) {
+            $runTests = @($tests | Where-Object { $_.BaseName -match $env:NELLI_TESTS_REGEX })
+            $namedTests = @($namedTests | Where-Object { $_ -match $env:NELLI_TESTS_REGEX })
+            Write-Host "tests_regex selects $($runTests.Count) discovered + $($namedTests.Count) named tests"
+          }
+          $gateDir = "_ci\gate"
+          New-Item -ItemType Directory -Force $gateDir | Out-Null
+          $gateResults = Join-Path $gateDir 'results.tsv'
+          New-Item -ItemType File -Force $gateResults | Out-Null
+          Set-Content -Path (Join-Path $gateDir 'expected.txt') -Value (@($runTests | ForEach-Object { $_.BaseName }) + @($namedTests))
           $failed = @()
-          foreach ($t in $tests) {
+          foreach ($t in $runTests) {
             Write-Host "==> $($t.Name)"
             nim c -r --cc:vcc --threads:on --hints:off --colors:off `
               --nimcache:_nimcache `
               --path:src --path:_deps\z3\src --path:_deps\softlink\src `
               --cincludes:C:\z3\include "tests\$($t.Name)"
+            $gateStatus = if ($LASTEXITCODE -eq 0) { 'pass' } else { 'fail' }
+            Add-Content -Path $gateResults -Value "$($t.BaseName)`t$gateStatus"
             if ($LASTEXITCODE -ne 0) { $failed += $t.Name }
           }
           # RFC-z3-optional S2: contract tests as NAMED steps, not glob
@@ -345,7 +368,7 @@ jobs:
           # benefit). This test file imports BOTH `nelli/symex {.all.}` and
           # `nelli/concolic {.all.}`, so one compile here exercises both
           # modules' build-time self-audit blocks under MSVC.
-          foreach ($named in @('tsmoke', 'trequiresinit', 'tsymex_rfc0005_s8ab_letaudit')) {
+          foreach ($named in $namedTests) {
             Write-Host "==> $named.nim (contract test)"
             $extraDefs = @()
             if ($named -eq 'tsymex_rfc0005_s8ab_letaudit') { $extraDefs = @('-d:nelliVmAliasAudit') }
@@ -353,6 +376,8 @@ jobs:
               --nimcache:_nimcache `
               --path:src --path:_deps\z3\src --path:_deps\softlink\src `
               --cincludes:C:\z3\include @extraDefs "tests\$named.nim"
+            $gateStatus = if ($LASTEXITCODE -eq 0) { 'pass' } else { 'fail' }
+            Add-Content -Path $gateResults -Value "$named`t$gateStatus"
             if ($LASTEXITCODE -ne 0) { $failed += "$named.nim" }
           }
 
@@ -360,7 +385,7 @@ jobs:
             Write-Host "FAILED: $($failed -join ', ')"
             exit 1
           }
-          Write-Host "All $($tests.Count) discovered Windows MSVC fuzzer suites passed, plus the named contract tests and the z3-free probe."
+          Write-Host "All $($runTests.Count) selected Windows MSVC fuzzer suites passed, plus the named contract tests and the z3-free probe."
           '@ | Set-Content -Path _ci\run-msvc-tests.ps1 -Encoding utf8
 
       - name: Run fuzzer + db test suite under MSVC (glob-discovered)
@@ -375,12 +400,21 @@ jobs:
           # image, the mingw leg) keeps the loud failure, so a lost gcc there
           # still trips it.
           NELLI_NO_COV_BACKEND: "1"
+          NELLI_TESTS_REGEX: ${{ github.event_name == 'workflow_dispatch' && inputs.tests_regex || '' }}
         run: |
           # Runs directly on the runner now -- no container, so no bind mounts
           # and no separate PATH plumbing for libz3.dll (the Install Z3 step's
           # $env:GITHUB_PATH entry is inherited here, unlike by a container).
           pwsh -NoProfile -ExecutionPolicy Bypass -File _ci\run-msvc-tests.ps1
           if ($LASTEXITCODE -ne 0) { throw "MSVC suite failed (exit $LASTEXITCODE) -- see the diagnostics block above for env/Z3/cl.exe state" }
+
+      - name: Upload the per-test gate results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-results-msvc-suites
+          path: _ci/gate/
+          if-no-files-found: warn
 
   # Partition the walker-test glob once, on Linux, and hand each shard its list.
   # The script's self-check fails this job (and so the whole leg) when the
@@ -396,7 +430,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || github.ref }}
           persist-credentials: false
       - name: Partition the walker tests and self-check the partition
         id: plan
@@ -433,7 +467,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || github.ref }}
           persist-credentials: false
 
       - uses: ./.github/actions/setup-msvc-leg
@@ -456,6 +490,13 @@ jobs:
           Write-Host "extra flags: $($extra -join ' ')"
           $names = @(($env:SHARDS_JSON | ConvertFrom-Json).$($env:SHARD))
           Write-Host "shard $($env:SHARD): $($names.Count) test files"
+          # gh-gate contract: expected.txt before the first build, one
+          # results.tsv row per test as it finishes (a killed shard keeps both).
+          $gateDir = Join-Path $env:RUNNER_TEMP 'gate'
+          New-Item -ItemType Directory -Force $gateDir | Out-Null
+          $gateResults = Join-Path $gateDir 'results.tsv'
+          New-Item -ItemType File -Force $gateResults | Out-Null
+          Set-Content -Path (Join-Path $gateDir 'expected.txt') -Value @($names | ForEach-Object { [System.IO.Path]::GetFileNameWithoutExtension($_) })
           if ($names.Count -eq 0) {
             # A glob narrower than the derived count (a single-file dispatch)
             # can leave trailing shards empty: that is a pass. A glob matching
@@ -484,6 +525,7 @@ jobs:
               Write-TestFailure -Name $t.Name -Code $c.Code -Tail $c.Tail -Phase compile
               $failed += $t.Name
               $codes += "$($t.Name) compile $(Format-ExitCode $c.Code)"
+              Add-Content -Path $gateResults -Value "$($t.BaseName)`tfail"
               continue
             }
             $exe = Join-Path $t.DirectoryName "$($t.BaseName).exe"
@@ -492,6 +534,9 @@ jobs:
               Write-TestFailure -Name $t.Name -Code $r.Code -Tail $r.Tail -Phase run
               $failed += $t.Name
               $codes += "$($t.Name) run $(Format-ExitCode $r.Code)"
+              Add-Content -Path $gateResults -Value "$($t.BaseName)`tfail"
+            } else {
+              Add-Content -Path $gateResults -Value "$($t.BaseName)`tpass"
             }
             Remove-Item $exe -Force -ErrorAction SilentlyContinue
           }
@@ -502,6 +547,14 @@ jobs:
             exit 1
           }
           Write-Host "All $($names.Count) shard-$($env:SHARD) RFC-0016 walker tests passed under vcc."
+
+      - name: Upload the shard's per-test gate results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-results-msvc-walker-${{ matrix.shard }}
+          path: ${{ runner.temp }}/gate/
+          if-no-files-found: warn
 
   # The join. Keeps the leg's original job name so a required-check rule or
   # anything else keyed on `fuzzer-msvc` keeps working.

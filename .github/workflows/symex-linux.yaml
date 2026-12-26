@@ -51,7 +51,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -149,6 +149,29 @@ jobs:
           { echo "#### shard $SHARD vs known-red allowlist"; echo '```'; cat "$RUNNER_TEMP/sweep/check-$SHARD.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           [ "$rc" -eq 0 ] || exit "$rc"
           exit "$crc"
+
+      # gh-gate contract: per-test results for this shard. `if: always()` so a
+      # shard whose sweep step died still uploads expected.txt, and every test
+      # it never reached comes back `missing` rather than absent.
+      - name: Write the per-test gate results
+        if: always()
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS_JSON: ${{ needs.derive.outputs.shards_json }}
+        run: |
+          set -uo pipefail
+          mkdir -p "$RUNNER_TEMP/sweep" "$RUNNER_TEMP/gate"
+          printf '%s' "$SHARDS_JSON" | jq -r --arg s "$SHARD" '.[$s][]' > "$RUNNER_TEMP/gate-expected.txt"
+          python3 -I scripts/gate-results-sweep.py "$RUNNER_TEMP/sweep/shard-$SHARD.log" "$RUNNER_TEMP/gate-expected.txt" "$RUNNER_TEMP/gate"
+
+      - name: Upload the per-test gate results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-results-symex-linux-${{ matrix.shard }}
+          path: ${{ runner.temp }}/gate/
+          if-no-files-found: warn
 
       - name: Upload the shard log and sidecars
         if: always()

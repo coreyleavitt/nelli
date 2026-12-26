@@ -194,25 +194,51 @@ leg_check() {
 }
 
 # legs_check: query every leg through gh and judge it.
+#
+# COST. A job-level leg reads one run's whole `/jobs` page per candidate run
+# (up to RUN_WINDOW), and the nightly's page is ~230 KB: measured 3.5 to 8 s a
+# call, so a leg with no success in the window cost about 53 s, and the six
+# nightly legs (three share one workflow's runs) took over the job's 5-minute
+# limit. The step was cancelled mid-loop on every symex-linux push run since
+# ed234acf (run 51981299146 died at 5 min 5 s inside the fourth leg), which
+# made the whole run `cancelled` whatever its tests did. So each workflow's
+# runs are listed once, and every run's jobs are fetched once, in parallel,
+# into a cache the legs read; the legs' verdicts are unchanged.
 legs_check() {
-  local rc=0 spec label wf job state runs newest id jobs
+  local rc=0 spec label wf job state runs newest id jobs cache
+  cache="$(mktemp -d)"
+  local -a wfs=()
+  for spec in "${LEGS[@]}"; do
+    IFS='|' read -r label wf job <<< "$spec"
+    [ -f "$cache/runs-$wf.json" ] && continue
+    gh api "repos/$repo/actions/workflows/$wf/runs?branch=main&status=completed&per_page=$RUN_WINDOW" \
+      > "$cache/runs-$wf.json" 2>/dev/null || echo '{}' > "$cache/runs-$wf.json"
+    [ -n "$job" ] && wfs+=("$wf")
+  done
+  # one fetch per run that a job-level leg could read, all in flight together
+  for wf in $(printf '%s\n' ${wfs[@]+"${wfs[@]}"} | sort -u); do
+    jq -r '[.workflow_runs[]? | select(.conclusion == "success" or .conclusion == "failure")] | .[].id' "$cache/runs-$wf.json"
+  done | sort -u | xargs -r -P 8 -I{} sh -c \
+    "gh api 'repos/$repo/actions/runs/{}/jobs?per_page=100' > '$cache/jobs-{}.json' 2>/dev/null || rm -f '$cache/jobs-{}.json'"
   for spec in "${LEGS[@]}"; do
     IFS='|' read -r label wf job <<< "$spec"
     state="$(gh api "repos/$repo/actions/workflows/$wf" -q .state 2>/dev/null)" || state=""
-    runs="$(gh api "repos/$repo/actions/workflows/$wf/runs?branch=main&status=completed&per_page=$RUN_WINDOW" 2>/dev/null)" || runs='{}'
+    runs="$(cat "$cache/runs-$wf.json")"
     if [ -z "$job" ]; then
       newest="$(runs_newest_success "$runs")"
     else
       newest=""
       # newest first; only runs that finished success or failure can hold the job
       for id in $(printf '%s' "$runs" | jq -r '[.workflow_runs[]? | select(.conclusion == "success" or .conclusion == "failure")] | sort_by(.updated_at) | reverse | .[].id'); do
-        jobs="$(gh api "repos/$repo/actions/runs/$id/jobs?per_page=100" 2>/dev/null)" || continue
+        [ -s "$cache/jobs-$id.json" ] || continue
+        jobs="$(cat "$cache/jobs-$id.json")"
         newest="$(jobs_newest_success "$jobs" "$job")"
         [ -n "$newest" ] && break
       done
     fi
     leg_check "$label" "$state" "$newest" || rc=1
   done
+  rm -rf "$cache"
   return "$rc"
 }
 

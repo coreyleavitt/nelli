@@ -272,6 +272,18 @@ if ($accountedFor -ne $allTsymex.Count) {
 # plan (run 51493468129: 28 of 38 failed shards over 40 min, 9 red only on
 # that check, 19 suites NOT RUN at the 48-min stop). Never raise `$budgetMin`
 # or the job timeout to make a plan fit; the count rises instead.
+# gh-gate: a dispatch may narrow the corpus to the suites matching a regex
+# (NELLI_TESTS_REGEX; empty on push). Applied after the floor and the
+# accounting above, which judge the FULL derived set, so a narrowed run
+# cannot hide a parse failure. A regex matching nothing fails loudly.
+if ($env:NELLI_TESTS_REGEX) {
+  $corpus = @($corpus | Where-Object { $_ -match $env:NELLI_TESTS_REGEX })
+  if ($corpus.Count -eq 0) {
+    throw "derive-suites: tests_regex '$($env:NELLI_TESTS_REGEX)' matches no corpus suite"
+  }
+  Write-Host "tests_regex narrowed the corpus to $($corpus.Count) suites"
+}
+
 $headroom = 1.4
 $budgetMatch = [regex]::Match($selfText, '\$budgetMin\s*=\s*(?<m>\d+)')
 if (-not $budgetMatch.Success) {

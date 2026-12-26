@@ -110,6 +110,20 @@ name: symex-mingw
 # CPU for now (Corey, 2026-09-03).
 
 on:
+  # gh-gate (~/.claude/skills/gh-gate): gate any sha on demand. `ref` is the
+  # sha or ref every checkout takes; `tests_regex` narrows the corpus to the
+  # basenames matching it (empty = the whole derived corpus; a narrowed run
+  # skips the scan-tail matrix and joins the universe with --partial).
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref to test"
+        required: false
+        default: ""
+      tests_regex:
+        description: "Run only corpus suites whose basename matches this REGEX (empty = everything)"
+        required: false
+        default: ""
   push:
     # Pattern, not a hand-maintained list -- see fuzzer-msvc.yaml for why.
     # This leg matters most for RFC branches: it is the only one that runs the
@@ -133,7 +147,7 @@ on:
     paths-ignore: *docs-only
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.ref || github.ref }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/rfc-') }}
 
 jobs:
@@ -149,10 +163,14 @@ jobs:
       shard_ids: ${{ steps.derive.outputs.shard_ids }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.ref }}
 
       - name: Derive + shard the symex suite corpus from nelli.nimble
         id: derive
         shell: pwsh
+        env:
+          NELLI_TESTS_REGEX: ${{ github.event_name == 'workflow_dispatch' && inputs.tests_regex || '' }}
         run: |
           ./scripts/derive-ci-suites.ps1 -RepoRoot $PWD
 
@@ -167,6 +185,8 @@ jobs:
     name: corpus (shard ${{ matrix.shard }})
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.ref }}
 
       - name: Put mingw-w64 gcc on PATH
         shell: pwsh
@@ -304,6 +324,14 @@ jobs:
           $times = @()
           $notRun = @()
           $failed = @()
+          # gh-gate contract: expected.txt first (so a killed job still has it),
+          # then one results.tsv row per suite as it finishes. A suite the
+          # shard never reached has no row and reads `missing`.
+          $gateDir = Join-Path $env:RUNNER_TEMP 'gate'
+          New-Item -ItemType Directory -Force $gateDir | Out-Null
+          $gateResults = Join-Path $gateDir 'results.tsv'
+          New-Item -ItemType File -Force $gateResults | Out-Null
+          Set-Content -Path (Join-Path $gateDir 'expected.txt') -Value @($tests)
           foreach ($t in $tests) {
             if ($shardClock.Elapsed.TotalMinutes -gt $stopMin) {
               $notRun += $t
@@ -335,6 +363,9 @@ jobs:
             } else {
               ./scripts/run-ci-suite.ps1 -Suite $t -NimCache $nimcache
             }
+            # run-ci-suite.ps1: 124 = its wall-clock kill, 125 = its memory kill.
+            $gateStatus = if ($LASTEXITCODE -eq 0) { 'pass' } elseif ($LASTEXITCODE -eq 124) { 'timeout' } else { 'fail' }
+            Add-Content -Path $gateResults -Value "$t`t$gateStatus"
             if ($LASTEXITCODE -ne 0) { $failed += $t }
             $times += [pscustomobject]@{ Suite = $t; Sec = [math]::Round($suiteClock.Elapsed.TotalSeconds, 1) }
             # RFC-0005 S8cm: one line per suite for scripts/ci-suite-times.py,
@@ -368,6 +399,14 @@ jobs:
           }
           if ($bad) { exit 1 }
           Write-Host "All suites in this shard passed, in $shardMin min."
+
+      - name: Upload the shard's per-test gate results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-results-mingw-corpus-${{ matrix.shard }}
+          path: ${{ runner.temp }}/gate/
+          if-no-files-found: warn
 
       # RFC-0016 K1a-ci. A red shard's records still reach the join: this runs
       # on failure too, and a shard that wrote none uploads nothing (warn), which
@@ -426,6 +465,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.ref }}
 
       - uses: ./.github/actions/setup-symex-linux
 
@@ -439,19 +480,22 @@ jobs:
         shell: bash
         env:
           NELLI_HOST: "1"
+          PARTIAL: ${{ github.event_name == 'workflow_dispatch' && inputs.tests_regex != '' && '1' || '' }}
         run: |
           set -uo pipefail
           export NELLI_NIM_FLAGS="--cc:gcc --colors:off --path:src --path:_deps/z3/src --path:_deps/softlink/src --cincludes:$NELLI_Z3_INCLUDE"
           bash scripts/universe-join.sh --self-test
           mkdir -p "$RUNNER_TEMP/universe"
           UNIVERSE_JOIN_WORK="$RUNNER_TEMP/universe" \
-            bash scripts/universe-join.sh symex-mingw mingw records \
+            bash scripts/universe-join.sh ${PARTIAL:+--partial} symex-mingw mingw records \
             2>&1 | tee "$RUNNER_TEMP/universe/join.txt"
           rc=${PIPESTATUS[0]}
           { echo '### symex-mingw universe join'; echo '```'; tail -n 60 "$RUNNER_TEMP/universe/join.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
 
   scan-tail:
+    # A narrowed dispatch (tests_regex) selects corpus suites only.
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.tests_regex != '') }}
     runs-on: windows-latest
     timeout-minutes: 90
     strategy:
@@ -471,6 +515,8 @@ jobs:
     name: scan-tail (${{ matrix.suite }})
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.ref }}
 
       - name: Put mingw-w64 gcc on PATH
         shell: pwsh
@@ -552,6 +598,10 @@ jobs:
           $pinDir = Join-Path $env:RUNNER_TEMP 'pins'
           New-Item -ItemType Directory -Force $pinDir | Out-Null
           $env:NELLI_PIN_DIR = $pinDir
+          # gh-gate contract: expected.txt first, then the one result row.
+          $gateDir = Join-Path $env:RUNNER_TEMP 'gate'
+          New-Item -ItemType Directory -Force $gateDir | Out-Null
+          Set-Content -Path (Join-Path $gateDir 'expected.txt') -Value '${{ matrix.suite }}'
           $extra = @()
           if ('${{ matrix.suite }}' -eq 'tsymex_r6_b5_chained') {
             $extra += '-d:symexCiLeanB5'
@@ -570,6 +620,7 @@ jobs:
           if ($c.Code -ne 0) {
             Write-TestFailure -Name $suite -Code $c.Code -Tail $c.Tail -Phase compile
             Write-Host "FAILED: $suite (compile)"
+            Set-Content -Path (Join-Path $gateDir 'results.tsv') -Value "$suite`tfail"
             Set-Content -Path (Join-Path $pinDir "scan-$suite.failed.txt") -Value "$suite (compile)"
             exit 1
           }
@@ -577,9 +628,11 @@ jobs:
           if ($r.Code -ne 0) {
             Write-TestFailure -Name $suite -Code $r.Code -Tail $r.Tail -Phase run
             Write-Host "FAILED: $suite"
+            Set-Content -Path (Join-Path $gateDir 'results.tsv') -Value "$suite`tfail"
             Set-Content -Path (Join-Path $pinDir "scan-$suite.failed.txt") -Value $suite
             exit 1
           }
+          Set-Content -Path (Join-Path $gateDir 'results.tsv') -Value "$suite`tpass"
 
       # RFC-0016. A red suite's records still reach the join (always()). A
       # suite that writes none (one of the nine writes no pins by design)
@@ -590,4 +643,12 @@ jobs:
         with:
           name: symex-mingw-pins-scan-${{ matrix.suite }}
           path: ${{ runner.temp }}/pins/
+          if-no-files-found: warn
+
+      - name: Upload the suite's per-test gate results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-results-mingw-scan-${{ matrix.suite }}
+          path: ${{ runner.temp }}/gate/
           if-no-files-found: warn

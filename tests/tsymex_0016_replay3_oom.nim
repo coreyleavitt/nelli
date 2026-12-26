@@ -78,3 +78,14 @@ suite "INT-23: a replay ended by memory exhaustion is run-dependent":
 suite "INT-23: the walker's version floor":
   test "REPLAY-3 is at walker 509 or later":
     check parseInt(symexWalkerVersion) >= 509
+
+suite "WIN-I: an access violation at the memory limit (useMalloc, Windows)":
+  test "run-dependent only where the allocator reports failure by nil":
+    let av = ReplayChild(ending: reSignalled, code: statusAccessViolation)
+    check accessViolationFromOutside(av, true)
+    check not accessViolationFromOutside(av, false)
+    # another exception code, or an exit, is the program's own
+    check not accessViolationFromOutside(
+      ReplayChild(ending: reSignalled, code: 0xC00000FD), true)
+    check not accessViolationFromOutside(
+      ReplayChild(ending: reExited, code: statusAccessViolation), true)

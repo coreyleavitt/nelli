@@ -4,11 +4,16 @@
 ## it carries no type information and has no compatibility to keep.
 ##
 ## What cannot cross a process raises `WireError` at the host's end and the
-## replay declines: a non-nil `ptr`, `pointer` or `cstring`, a closure with a
+## replay declines: a non-nil `pointer` or `cstring`, a non-nil `ptr` that is
+## not data a copy can stand for (`ptrPointeeWhy`; or that points into memory
+## another value of the wire holds, `WireWriter.holds`), a closure with a
 ## captured environment other than its bytes alone (RFC-0016 W3-z R10), and a
 ## proc value naming no routine of `procs`. A `ref`
 ## crosses with its identity kept (two references to one cell are one cell in
 ## the child, and a cycle closes), so that a graph of them means what it did.
+## RFC-0016 WIN-I4: so does a non-nil `ptr` to data, which the child gets as
+## an allocation of its own holding the pointee's value, a forked child's
+## ptr being the host's own memory.
 ## So does a closure's environment (RFC-0016 0.10.0 review H1): two closures
 ## sharing one environment on the host share one in the child, whether they
 ## are held by variables, by the fields of a `ref`, or both. An environment
@@ -38,6 +43,7 @@ import std/[macros, tables]
 import std/typetraits
 
 type
+  Span = tuple[lo, hi: uint, id: int]
   WireError* = object of CatchableError
   RoutineSlots* = seq[pointer]
     ## RFC-0016 W3-z R10 follow-up. The routine table's type, by one symbol:
@@ -57,6 +63,34 @@ type
     envCells: seq[bool]
       ## RFC-0016 0.10.0 review H1. Per id of `cells`: an environment, not a
       ## `ref` cell. An address met as both is not one the encoding can name.
+    ptrCells: seq[bool]
+      ## RFC-0016 WIN-I4. Per id of `cells`: a `ptr`'s cell. An address met as
+      ## a `ptr` and as a `ref` is not one the encoding can name.
+    holds: seq[Span]
+      ## RFC-0016 WIN-I4. The memory the wire carries by value: the variables
+      ## handed over (`wireHold`), each `ref` cell, each string's and seq's
+      ## buffer. A `ptr` into any of it is a second name for what the child is
+      ## handed once, so it is refused (a copy would drop the aliasing).
+    ptrSpans: seq[Span]
+      ## RFC-0016 WIN-I4. The memory each `ptr` written addresses, with its id.
+    globals: seq[Span]
+      ## RFC-0016 WIN-I5. Each variable handed over, in the order the child
+      ## registers them (`wireNoteGlobal`); the id is the index. A `ptr` into
+      ## one is written as that index and an offset, which the child resolves
+      ## against its own copy of the variable.
+    known*: seq[Span]
+      ## RFC-0016 WIN-I5. The `ref` cells the whole wire will carry, from a
+      ## scouting pass (`scout`): a `ptr` into one that is not yet written can
+      ## name it all the same.
+    scout*: bool
+      ## RFC-0016 WIN-I5. The scouting pass: it only collects `known`, and
+      ## carries any aliasing without refusing it.
+    patches: seq[tuple[pos: int, key: pointer]]
+      ## RFC-0016 WIN-I5. A `ptr` written ahead of the `ref` cell it points
+      ## into: where that cell's id goes once it is numbered.
+    unstable: bool
+      ## RFC-0016 WIN-I5. Writing a seq element, whose place in the child
+      ## moves as the seq grows: a `ptr` to be resolved later cannot sit there.
     procs*: seq[pointer]
     envOk*: seq[bool]
       ## RFC-0016 W3-z R10. Per slot of `procs`: a closure of that routine
@@ -87,6 +121,16 @@ type
     cells: seq[pointer]
     envCells: seq[bool]
       ## RFC-0016 0.10.0 review H1. Per id of `cells`, as the writer's.
+    ptrCells: seq[bool]
+      ## RFC-0016 WIN-I4. Per id of `cells`, as the writer's.
+    cellSz: seq[int]
+      ## RFC-0016 WIN-I5. Per id of `cells`: the bytes of the cell (0 for a
+      ## closure environment).
+    globals: seq[tuple[p: pointer, n: int]]
+      ## RFC-0016 WIN-I5. The child's own variables, in the writer's order.
+    fixes: seq[tuple[at: pointer, kind, idx, off: int]]
+      ## RFC-0016 WIN-I5. The `ptr`s into another value's memory, resolved by
+      ## `wireResolve` once every variable and cell exists.
     procs*: seq[pointer]
     envGet*: seq[EnvGet]
       ## RFC-0016 W3-z R11. Per slot of `procs`, `WireWriter.envPut`'s reader.
@@ -123,394 +167,6 @@ proc getRaw(r: var WireReader; p: pointer; n: int) =
       raise newException(WireError, "the replay's witness is truncated")
     copyMem(p, addr r.data[r.pos], n)
     r.pos += n
-
-proc wirePut*[T](w: var WireWriter; x: T)
-proc wireGet*[T](r: var WireReader; x: var T)
-
-
-proc putLen(w: var WireWriter; n: int) =
-  var v = int64(n)
-  w.putRaw(addr v, 8)
-
-proc getLen(r: var WireReader): int =
-  var v: int64
-  r.getRaw(addr v, 8)
-  # RFC-0016 INT-28 (R1-32, the wire length overflow): on a 32-bit target an
-  # `int64` past `int` is a witness the host did not write, not a defect.
-  when sizeof(int) < 8:
-    if v < int64(low(int)) or v > int64(high(int)):
-      raise newException(WireError, "the replay's witness is malformed")
-  int(v)
-
-template deeper(x: var (WireWriter | WireReader); body: untyped) =
-  ## RFC-0016 INT-30. `body` one call deeper, refused past `wireDepthLimit`.
-  if x.depth >= wireDepthLimit:
-    raise newException(WireError, "a value nested more than " &
-                       $wireDepthLimit & " levels deep (a long chain of " &
-                       "references), which the child cannot be given")
-  inc x.depth
-  body
-  dec x.depth
-
-proc wireEmpty[T](t: typedesc[T]): bool =
-  ## RFC-0016 INT-30. A value of `T` takes no bytes on the wire: an object,
-  ## tuple or array of nothing but such values, or a nil `ptr` (the only one
-  ## that is written). Evaluated at compile time.
-  when T is distinct:
-    wireEmpty(distinctBase(T))
-  elif T is (ptr | pointer | cstring):
-    true
-  elif T is array:
-    when high(T) < low(T):
-      true
-    else:
-      var a: T
-      wireEmpty(typeof(a[low(a)]))
-  elif T is (tuple | object):
-    var v: T
-    var empty = true
-    for _, f in fieldPairs(v):
-      if not wireEmpty(typeof(f)): empty = false
-    empty
-  else:
-    false
-
-proc getCount(r: var WireReader): int =
-  ## A string's or seq's length (RFC-0005 0.9.1, review R1-20): never
-  ## negative, and never more than the bytes left, which each element takes
-  ## at least one of but for an empty one. A witness that says otherwise is
-  ## not one the host wrote.
-  result = r.getLen()
-  if result < 0 or result > r.data.len - r.pos:
-    raise newException(WireError, "the replay's witness is malformed")
-
-proc envRefusal*(env: pointer): string =
-  ## RFC-0016 W3-z R10. Empty when a closure environment `env` can be copied
-  ## by its bytes: its type runs no destructor, so it holds no reference, no
-  ## string or seq buffer and no lifetime hook (ARC/ORC: the environment's
-  ## first field is its type's `TNimTypeV2`, whose first field is the
-  ## destructor and second the size). What the bytes hold beyond that was
-  ## checked when the slot was allowed an environment (`WireWriter.envOk`).
-  when defined(gcArc) or defined(gcOrc) or defined(gcAtomicArc):
-    let rti = cast[ptr pointer](env)[]
-    if rti == nil:
-      return "a closure whose environment has no type header"
-    let f = cast[ptr UncheckedArray[int]](rti)
-    if f[0] != 0:
-      return "a closure whose captured environment runs a destructor"
-    if f[1] < sizeof(pointer):
-      return "a closure whose environment's type gives no size"
-    ""
-  else:
-    "a closure with a captured environment, whose type this memory manager " &
-      "does not describe"
-
-proc envTypedRefusal*(env: pointer): string =
-  ## RFC-0016 W3-z R11. Empty when a closure environment `env` names its type
-  ## (ARC/ORC's `TNimTypeV2`, with a size), whatever its destructor.
-  when defined(gcArc) or defined(gcOrc) or defined(gcAtomicArc):
-    let rti = cast[ptr pointer](env)[]
-    if rti == nil:
-      return "a closure whose environment has no type header"
-    if cast[ptr UncheckedArray[int]](rti)[1] < sizeof(pointer):
-      return "a closure whose environment's type gives no size"
-    ""
-  else:
-    "a closure with a captured environment, whose type this memory manager " &
-      "does not describe"
-
-proc envField*(env: pointer; offset, size: int): pointer =
-  ## RFC-0016 W3-z R11. The address of the one value an environment holds, at
-  ## `offset` of an object of `size` bytes: its type header, then the value
-  ## (the mirror the generated codec lays out). An environment whose type
-  ## gives another size is not the one the codec was made for.
-  let rti = cast[ptr pointer](env)[]
-  if rti == nil or cast[ptr UncheckedArray[int]](rti)[1] != size:
-    raise newException(WireError, "a closure environment whose type is not " &
-                       "the one its routine's capture describes")
-  cast[pointer](cast[uint](env) + uint(offset))
-
-proc putEnv(w: var WireWriter; code, env: pointer; put: EnvPut = nil) =
-  ## RFC-0016 W3-z R10. A closure's environment, by its bytes (`envRefusal`),
-  ## with the host's addresses of its routine, of its type and of the type's
-  ## destructor, from which the child finds its own type (`getEnv`).
-  ## RFC-0016 W3-z R11: an environment with a destructor is written by `put`,
-  ## the codec of the one value it holds, never by its bytes (a buffer is an
-  ## address in the host).
-  ## RFC-0016 0.10.0 review H1: an environment is written once. One met again
-  ## (another closure sharing it) is written as `-2 - id`, its id in `cells`,
-  ## which the child reads as the environment it built for that id, so a
-  ## closure that writes a captured value and one that reads it still meet.
-  if env in w.cells:
-    let id = w.cells[env]
-    if not w.envCells[id]:
-      raise newException(WireError, "a closure environment at the address " &
-                         "of a `ref` cell, which the child cannot be given")
-    w.putLen(-2 - id)
-    return
-  w.cells[env] = w.envCells.len
-  w.envCells.add true
-  let rti = cast[ptr pointer](env)[]
-  let f = cast[ptr UncheckedArray[int]](rti)
-  let size = f[1]
-  w.putLen(size)
-  var c = cast[int64](code)
-  var t = cast[int64](rti)
-  var d = cast[int64](f[0])
-  w.putRaw(addr c, 8)
-  w.putRaw(addr t, 8)
-  w.putRaw(addr d, 8)
-  if d == 0:
-    w.putRaw(cast[pointer](cast[uint](env) + uint(sizeof(pointer))),
-             size - sizeof(pointer))
-  else:
-    put(w, env)
-
-proc getEnv(r: var WireReader; code: pointer; at: int): pointer =
-  ## RFC-0016 W3-z R10. The child's copy of a closure environment `putEnv`
-  ## wrote, or nil. The child is the same binary, loaded elsewhere: the
-  ## environment's type lies where the host's did, moved as the routine
-  ## moved (one image, one load offset), and must say what the host's said
-  ## (the same size, and a destructor moved the same way, or none), or the
-  ## witness is not the host's. RFC-0016 W3-z R11: an environment with a
-  ## destructor is filled by the slot's codec (`envGet`) in a zeroed object
-  ## of the child's type.
-  ## RFC-0016 0.10.0 review H1: `-2 - id` names the environment already built
-  ## for that id of `cells` (`putEnv`).
-  let size = r.getLen()
-  if size == -1: return nil
-  if size < -1:
-    let id = -2 - size
-    if id >= r.cells.len or not r.envCells[id]:
-      raise newException(WireError, "the replay's witness is malformed")
-    let p = r.cells[id]
-    # One more closure holds it (`wireGet` copies a closure in without
-    # counting a reference): one more reference the child keeps.
-    GC_ref(cast[ref RootObj](p))
-    return p
-  if size < sizeof(pointer) or size - sizeof(pointer) > r.data.len - r.pos:
-    raise newException(WireError, "the replay's witness is malformed")
-  var hc, ht, hd: int64
-  r.getRaw(addr hc, 8)
-  r.getRaw(addr ht, 8)
-  r.getRaw(addr hd, 8)
-  let delta = cast[uint](code) - cast[uint](hc)
-  let rti = cast[pointer](cast[uint](ht) + delta)
-  let f = cast[ptr UncheckedArray[int]](rti)
-  let dtor = if hd == 0: 0 else: cast[int](cast[uint](hd) + delta)
-  if f[0] != dtor or f[1] != size:
-    raise newException(WireError, "a closure environment whose type the " &
-                       "child does not find where the host's was")
-  if dtor != 0 and (at >= r.envGet.len or r.envGet[at] == nil):
-    raise newException(WireError, "the replay's witness is malformed")
-  var e: ref RootObj
-  unsafeNew(e, size)
-  let p = cast[pointer](e)
-  cast[ptr pointer](p)[] = rti
-  # Numbered before it is filled, as the writer numbered it before writing.
-  r.cells.add p
-  r.envCells.add true
-  if dtor == 0:
-    r.getRaw(cast[pointer](cast[uint](p) + uint(sizeof(pointer))),
-             size - sizeof(pointer))
-  else:
-    r.envGet[at](r, p)
-  GC_ref(e)
-  p
-
-proc wirePut*[T](w: var WireWriter; x: T) =
-  w.deeper:
-    when T is distinct:
-      w.wirePut(distinctBase(T)(x))
-    elif T is (SomeNumber | bool | char | enum | set | range):
-      var v = x
-      w.putRaw(addr v, sizeof(T))
-    elif T is string:
-      w.putLen(x.len)
-      if x.len > 0: w.putRaw(unsafeAddr x[0], x.len)
-    elif T is seq:
-      # RFC-0016 INT-30: an element that takes no bytes takes `wirePad`'s one.
-      const pad = wireEmpty(typeof(x[0]))
-      w.putLen(x.len)
-      for e in x:
-        when pad: w.data.add wirePad
-        w.wirePut(e)
-    elif T is array:
-      for e in x: w.wirePut(e)
-    elif T is ref:
-      if x == nil:
-        w.putLen(-1)
-      else:
-        let key = cast[pointer](x)
-        if key in w.cells:
-          let id = w.cells[key]
-          if w.envCells[id]:
-            raise newException(WireError, "a `ref` at the address of a " &
-                               "closure environment, which the child cannot be given")
-          w.putLen(id)
-        else:
-          let id = w.envCells.len
-          w.cells[key] = id
-          w.envCells.add false
-          w.putLen(id)
-          w.wirePut(x[])
-    elif T is (tuple | object):
-      for _, v in fieldPairs(x):
-        w.wirePut(v)
-    elif T is ptr:
-      # RFC-0016 PRC-01. What a non-nil `ptr` addresses is unknown memory (a
-      # variable, a field of another object, a C allocation): the child cannot
-      # be given that address, and a fresh cell would silently drop the aliasing.
-      # A `ptr` the solver's model puts in a witness is rebuilt by the child from
-      # the model (`ChildWitness`), not carried here.
-      if not x.isNil:
-        raise newException(WireError, "a non-nil `ptr`, whose target the child cannot be given")
-    elif T is (pointer | cstring):
-      if not x.isNil:
-        raise newException(WireError, "a non-nil `" & (when T is pointer: "pointer" else: "cstring") & "`, whose target the child cannot be given")
-    elif (T is proc):
-      # RFC-0016 PRC-02. By identity: the index of the routine in `procs`. A
-      # closure type is a code pointer and an environment; one with an
-      # environment holds the host's heap, which has no routine to name.
-      # RFC-0016 W3-z R10: one with an environment crosses when its routine is
-      # a slot allowed one (`envOk`) and the environment is its bytes alone
-      # (`envRefusal`); the child rebuilds it (`getEnv`).
-      if x.isNil:
-        w.putLen(-1)
-      else:
-        when sizeof(T) > sizeof(pointer):
-          let env = rawEnv(x)
-          let code = rawProc(x)
-        else:
-          let env: pointer = nil
-          let code = cast[pointer](x)
-        var at = -1
-        for i, p in w.procs:
-          if p == code:
-            at = i
-            break
-        # RFC-0016 W3-z R11: an environment whose destructor runs no user code
-        # (`envBenign`) is named by the settle's scratch wire (a forked child
-        # copies it) and written by its one value's codec (`envPut`) to a
-        # re-executed child.
-        var put: EnvPut = nil
-        var skip = false
-        if env != nil:
-          if at < 0:
-            raise newException(WireError, "a closure with a captured environment, whose routine the replayed code does not name (or names only inside a routine, where its address cannot be taken), which the child cannot be given")
-          let plain = at < w.envOk.len and w.envOk[at]
-          let benign = at < w.envBenign.len and w.envBenign[at]
-          let why = envRefusal(env)
-          if plain and why.len == 0:
-            discard
-          elif benign:
-            let typed = envTypedRefusal(env)
-            if typed.len > 0:
-              raise newException(WireError, typed & ", which the child cannot be given")
-            if w.scratch:
-              skip = true
-            elif at < w.envPut.len and w.envPut[at] != nil:
-              put = w.envPut[at]
-            elif at < w.envWhy.len and w.envWhy[at].len > 0:
-              raise newException(WireError, w.envWhy[at])
-            else:
-              raise newException(WireError, "a closure whose captured environment has no codec, which the child cannot be given")
-          elif not plain:
-            raise newException(WireError, "a closure with a captured environment holding a value that is not its bytes alone (an address, a buffer or a type header), which the child cannot be given")
-          else:
-            raise newException(WireError, why & ", which the child cannot be given")
-        if at < 0:
-          raise newException(WireError, "a proc value naming no routine the replayed code names, so the child could not run it")
-        w.putLen(at)
-        when sizeof(T) > sizeof(pointer):
-          if env == nil or skip: w.putLen(-1)
-          else: w.putEnv(code, env, put)
-    else:
-      raise newException(WireError, "a value of an unmarshallable type")
-
-proc wireGet*[T](r: var WireReader; x: var T) =
-  r.deeper:
-    when T is distinct:
-      var b: distinctBase(T)
-      r.wireGet(b)
-      x = T(b)
-    elif T is (SomeNumber | bool | char | enum | set | range):
-      r.getRaw(addr x, sizeof(T))
-    elif T is string:
-      let n = r.getCount()
-      x = newString(n)
-      if n > 0: r.getRaw(addr x[0], n)
-    elif T is seq:
-      # RFC-0016 INT-30. Each element is backed by at least one byte (`wirePad`
-      # for one that takes none), so `getCount` bounds the count by the bytes
-      # left. The elements are added as they are read, never allocated ahead
-      # of the bytes that back them: a count of 4 KiB elements backed by a byte
-      # each must not allocate 4 KiB per byte before the witness runs out.
-      const pad = wireEmpty(typeof(x[0]))
-      let n = r.getCount()
-      x.setLen(0)
-      for i in 0 ..< n:
-        when pad:
-          var b: char
-          r.getRaw(addr b, 1)
-          if b != wirePad:
-            raise newException(WireError, "the replay's witness is malformed")
-        var e: typeof(x[0])
-        r.wireGet(e)
-        x.add move(e)
-    elif T is array:
-      for i in low(x) .. high(x): r.wireGet(x[i])
-    elif T is ref:
-      let id = r.getLen()
-      if id < 0:
-        x = nil
-      elif id < r.cells.len:
-        if r.envCells[id]:
-          raise newException(WireError, "the replay's witness is malformed")
-        x = cast[T](r.cells[id])
-      elif id == r.cells.len:
-        new(x)
-        GC_ref(x)       # the graph may hold it only through a later cycle
-        r.cells.add cast[pointer](x)
-        r.envCells.add false
-        r.wireGet(x[])
-      else:
-        raise newException(WireError, "the replay's witness is malformed")
-    elif T is object:
-      # RFC-0016 PRC-01. A case object: `fieldPairs` yields the discriminator and
-      # then the fields of the branch it selects, so the writer's order (the
-      # discriminator first, then the active branch) is read back by assigning
-      # the discriminator before the branch is visited. `reset` first: the target
-      # may hold another branch (a global), whose fields the assignment would
-      # otherwise leave unreleased.
-      reset(x)
-      {.cast(uncheckedAssign).}:
-        for _, v in fieldPairs(x):
-          r.wireGet(v)
-    elif T is tuple:
-      for _, v in fieldPairs(x):
-        r.wireGet(v)
-    elif T is (ptr | pointer | cstring):
-      x = nil
-    elif (T is proc):
-      let at = r.getLen()
-      if at < 0:
-        x = nil
-      elif at < r.procs.len:
-        when sizeof(T) > sizeof(pointer):
-          # A code pointer and its environment (RFC-0016 W3-z R10), or none.
-          var c: array[2, pointer]
-          c[0] = r.procs[at]
-          if c[0] == nil:
-            raise newException(WireError, "the replay's witness is malformed")
-          c[1] = r.getEnv(c[0], at)
-          copyMem(addr x, addr c[0], sizeof(T))
-        else:
-          x = cast[T](r.procs[at])
-      else:
-        raise newException(WireError, "the replay's witness is malformed")
-    else:
-      raise newException(WireError, "a value of an unmarshallable type")
 
 proc wireableRef(t: NimNode; seen: var seq[NimNode]): bool
 proc wireableCase(c: NimNode; seen: var seq[NimNode]): bool
@@ -627,3 +283,677 @@ proc isWireableType*(t: NimNode): bool =
   ## RFC-0005 S8ct. `t` (a `getTypeInst`) can be marshalled, values permitting.
   var seen: seq[NimNode]
   wireableImpl(t, seen)
+
+proc wirePtrWhy(t: NimNode): string =
+  ## RFC-0016 WIN-I4. Empty when the pointee `t` of a `ptr` is data the wire
+  ## carries by value; else what it is, for the decline. A proc, a `pointer`,
+  ## an unchecked array (a C buffer of no known length) and a type imported
+  ## from C are not data a child can be given a copy of.
+  case t.typeKind
+  of ntyProc: return "a proc"
+  of ntyPointer: return "an untyped pointer"
+  of ntyUncheckedArray: return "an unchecked array, a buffer of no known length"
+  of ntyOpenArray, ntyVarargs: return "an open array"
+  of ntyVoid: return "an untyped pointer"
+  else: discard
+  if not isWireableType(t):
+    return "a type the wire cannot carry (an imported C struct, a ref to an " &
+           "inheritable object)"
+  ""
+
+macro ptrPointeeWhy*(U: typedesc): string =
+  newLit(wirePtrWhy(U.getTypeInst[1]))
+
+proc wirePut*[T](w: var WireWriter; x: T)
+proc wireGet*[T](r: var WireReader; x: var T)
+
+
+proc putLen(w: var WireWriter; n: int) =
+  var v = int64(n)
+  w.putRaw(addr v, 8)
+
+proc getLen(r: var WireReader): int =
+  var v: int64
+  r.getRaw(addr v, 8)
+  # RFC-0016 INT-28 (R1-32, the wire length overflow): on a 32-bit target an
+  # `int64` past `int` is a witness the host did not write, not a defect.
+  when sizeof(int) < 8:
+    if v < int64(low(int)) or v > int64(high(int)):
+      raise newException(WireError, "the replay's witness is malformed")
+  int(v)
+
+template deeper(x: var (WireWriter | WireReader); body: untyped) =
+  ## RFC-0016 INT-30. `body` one call deeper, refused past `wireDepthLimit`.
+  if x.depth >= wireDepthLimit:
+    raise newException(WireError, "a value nested more than " &
+                       $wireDepthLimit & " levels deep (a long chain of " &
+                       "references), which the child cannot be given")
+  inc x.depth
+  body
+  dec x.depth
+
+proc wireEmpty[T](t: typedesc[T]): bool =
+  ## RFC-0016 INT-30. A value of `T` takes no bytes on the wire: an object,
+  ## tuple or array of nothing but such values, or a nil `pointer` or `cstring`
+  ## (the only ones written). Evaluated at compile time.
+  when T is distinct:
+    wireEmpty(distinctBase(T))
+  elif T is (pointer | cstring):
+    true
+  elif T is array:
+    when high(T) < low(T):
+      true
+    else:
+      var a: T
+      wireEmpty(typeof(a[low(a)]))
+  elif T is (tuple | object):
+    var v: T
+    var empty = true
+    for _, f in fieldPairs(v):
+      if not wireEmpty(typeof(f)): empty = false
+    empty
+  else:
+    false
+
+proc getCount(r: var WireReader): int =
+  ## A string's or seq's length (RFC-0005 0.9.1, review R1-20): never
+  ## negative, and never more than the bytes left, which each element takes
+  ## at least one of but for an empty one. A witness that says otherwise is
+  ## not one the host wrote.
+  result = r.getLen()
+  if result < 0 or result > r.data.len - r.pos:
+    raise newException(WireError, "the replay's witness is malformed")
+
+proc overlaps(a, b: Span): bool =
+  a.lo < b.hi and b.lo < a.hi
+
+proc wireHold*(w: var WireWriter; p: pointer; n: int) =
+  ## RFC-0016 WIN-I4. The `n` bytes at `p` are carried by value (a variable
+  ## handed over, a buffer): a later `ptr` into them is refused. The variables
+  ## are registered before any is written, so the order they are written in
+  ## does not matter.
+  let lo = cast[uint](p)
+  w.globals.add (lo, lo + uint(max(n, 0)), w.globals.len)
+  if n > 0 and p != nil:
+    w.holds.add (lo, lo + uint(n), -1)
+
+proc wireFinish*(w: var WireWriter) =
+  ## RFC-0016 WIN-I5. Every `ptr` written ahead of its `ref` cell found it.
+  if w.patches.len > 0:
+    raise newException(WireError, "a non-nil `ptr` into a `ref` cell the " &
+                       "wire never writes, which the child cannot be given")
+
+proc wireNoteGlobal*(r: var WireReader; p: pointer; n: int) =
+  ## RFC-0016 WIN-I5. The child's variable, noted in the order the host's
+  ## `wireHold` noted its own.
+  r.globals.add (p, n)
+
+proc wireResolve*(r: var WireReader) =
+  ## RFC-0016 WIN-I5. Points each `ptr` into another value's memory at the
+  ## child's own copy of it, at the offset the host's pointer had.
+  for f in r.fixes:
+    var base: pointer
+    var size = 0
+    if f.kind == 0:
+      if f.idx < 0 or f.idx >= r.globals.len:
+        raise newException(WireError, "the replay's witness is malformed")
+      base = r.globals[f.idx].p
+      size = r.globals[f.idx].n
+    else:
+      if f.idx < 0 or f.idx >= r.cells.len or r.envCells[f.idx] or
+         r.ptrCells[f.idx]:
+        raise newException(WireError, "the replay's witness is malformed")
+      base = r.cells[f.idx]
+      size = r.cellSz[f.idx]
+    if f.off < 0 or f.off >= size:
+      raise newException(WireError, "the replay's witness is malformed")
+    cast[ptr pointer](f.at)[] = cast[pointer](cast[uint](base) + uint(f.off))
+  r.fixes.setLen(0)
+
+proc holdSpan(w: var WireWriter; p: pointer; n: int) =
+  ## A buffer or cell the wire is about to write, noted as `wireHold` notes a
+  ## variable, and refused if a `ptr` already written lies in it.
+  if n > 0 and p != nil:
+    let lo = cast[uint](p)
+    let s: Span = (lo, lo + uint(n), -1)
+    for q in w.ptrSpans:
+      if not w.scout and overlaps(s, q):
+        raise newException(WireError, "a non-nil `ptr` into memory another " &
+                           "value the child is handed also holds (a copy " &
+                           "would drop the aliasing)")
+    w.holds.add s
+
+proc envRefusal*(env: pointer): string =
+  ## RFC-0016 W3-z R10. Empty when a closure environment `env` can be copied
+  ## by its bytes: its type runs no destructor, so it holds no reference, no
+  ## string or seq buffer and no lifetime hook (ARC/ORC: the environment's
+  ## first field is its type's `TNimTypeV2`, whose first field is the
+  ## destructor and second the size). What the bytes hold beyond that was
+  ## checked when the slot was allowed an environment (`WireWriter.envOk`).
+  when defined(gcArc) or defined(gcOrc) or defined(gcAtomicArc):
+    let rti = cast[ptr pointer](env)[]
+    if rti == nil:
+      return "a closure whose environment has no type header"
+    let f = cast[ptr UncheckedArray[int]](rti)
+    if f[0] != 0:
+      return "a closure whose captured environment runs a destructor"
+    if f[1] < sizeof(pointer):
+      return "a closure whose environment's type gives no size"
+    ""
+  else:
+    "a closure with a captured environment, whose type this memory manager " &
+      "does not describe"
+
+proc envTypedRefusal*(env: pointer): string =
+  ## RFC-0016 W3-z R11. Empty when a closure environment `env` names its type
+  ## (ARC/ORC's `TNimTypeV2`, with a size), whatever its destructor.
+  when defined(gcArc) or defined(gcOrc) or defined(gcAtomicArc):
+    let rti = cast[ptr pointer](env)[]
+    if rti == nil:
+      return "a closure whose environment has no type header"
+    if cast[ptr UncheckedArray[int]](rti)[1] < sizeof(pointer):
+      return "a closure whose environment's type gives no size"
+    ""
+  else:
+    "a closure with a captured environment, whose type this memory manager " &
+      "does not describe"
+
+proc envField*(env: pointer; offset, size: int): pointer =
+  ## RFC-0016 W3-z R11. The address of the one value an environment holds, at
+  ## `offset` of an object of `size` bytes: its type header, then the value
+  ## (the mirror the generated codec lays out). An environment whose type
+  ## gives another size is not the one the codec was made for.
+  let rti = cast[ptr pointer](env)[]
+  if rti == nil or cast[ptr UncheckedArray[int]](rti)[1] != size:
+    raise newException(WireError, "a closure environment whose type is not " &
+                       "the one its routine's capture describes")
+  cast[pointer](cast[uint](env) + uint(offset))
+
+proc putEnv(w: var WireWriter; code, env: pointer; put: EnvPut = nil) =
+  ## RFC-0016 W3-z R10. A closure's environment, by its bytes (`envRefusal`),
+  ## with the host's addresses of its routine, of its type and of the type's
+  ## destructor, from which the child finds its own type (`getEnv`).
+  ## RFC-0016 W3-z R11: an environment with a destructor is written by `put`,
+  ## the codec of the one value it holds, never by its bytes (a buffer is an
+  ## address in the host).
+  ## RFC-0016 0.10.0 review H1: an environment is written once. One met again
+  ## (another closure sharing it) is written as `-2 - id`, its id in `cells`,
+  ## which the child reads as the environment it built for that id, so a
+  ## closure that writes a captured value and one that reads it still meet.
+  if env in w.cells:
+    let id = w.cells[env]
+    if not w.envCells[id]:
+      raise newException(WireError, "a closure environment at the address " &
+                         "of a `ref` cell, which the child cannot be given")
+    w.putLen(-2 - id)
+    return
+  w.cells[env] = w.envCells.len
+  w.envCells.add true
+  w.ptrCells.add false
+  let rti = cast[ptr pointer](env)[]
+  let f = cast[ptr UncheckedArray[int]](rti)
+  let size = f[1]
+  w.putLen(size)
+  var c = cast[int64](code)
+  var t = cast[int64](rti)
+  var d = cast[int64](f[0])
+  w.putRaw(addr c, 8)
+  w.putRaw(addr t, 8)
+  w.putRaw(addr d, 8)
+  if d == 0:
+    w.putRaw(cast[pointer](cast[uint](env) + uint(sizeof(pointer))),
+             size - sizeof(pointer))
+  else:
+    put(w, env)
+
+proc getEnv(r: var WireReader; code: pointer; at: int): pointer =
+  ## RFC-0016 W3-z R10. The child's copy of a closure environment `putEnv`
+  ## wrote, or nil. The child is the same binary, loaded elsewhere: the
+  ## environment's type lies where the host's did, moved as the routine
+  ## moved (one image, one load offset), and must say what the host's said
+  ## (the same size, and a destructor moved the same way, or none), or the
+  ## witness is not the host's. RFC-0016 W3-z R11: an environment with a
+  ## destructor is filled by the slot's codec (`envGet`) in a zeroed object
+  ## of the child's type.
+  ## RFC-0016 0.10.0 review H1: `-2 - id` names the environment already built
+  ## for that id of `cells` (`putEnv`).
+  let size = r.getLen()
+  if size == -1: return nil
+  if size < -1:
+    let id = -2 - size
+    if id >= r.cells.len or not r.envCells[id]:
+      raise newException(WireError, "the replay's witness is malformed")
+    let p = r.cells[id]
+    # One more closure holds it (`wireGet` copies a closure in without
+    # counting a reference): one more reference the child keeps.
+    GC_ref(cast[ref RootObj](p))
+    return p
+  if size < sizeof(pointer) or size - sizeof(pointer) > r.data.len - r.pos:
+    raise newException(WireError, "the replay's witness is malformed")
+  var hc, ht, hd: int64
+  r.getRaw(addr hc, 8)
+  r.getRaw(addr ht, 8)
+  r.getRaw(addr hd, 8)
+  let delta = cast[uint](code) - cast[uint](hc)
+  let rti = cast[pointer](cast[uint](ht) + delta)
+  let f = cast[ptr UncheckedArray[int]](rti)
+  let dtor = if hd == 0: 0 else: cast[int](cast[uint](hd) + delta)
+  if f[0] != dtor or f[1] != size:
+    raise newException(WireError, "a closure environment whose type the " &
+                       "child does not find where the host's was")
+  if dtor != 0 and (at >= r.envGet.len or r.envGet[at] == nil):
+    raise newException(WireError, "the replay's witness is malformed")
+  var e: ref RootObj
+  unsafeNew(e, size)
+  let p = cast[pointer](e)
+  cast[ptr pointer](p)[] = rti
+  # Numbered before it is filled, as the writer numbered it before writing.
+  r.cells.add p
+  r.envCells.add true
+  r.ptrCells.add false
+  r.cellSz.add 0
+  if dtor == 0:
+    r.getRaw(cast[pointer](cast[uint](p) + uint(sizeof(pointer))),
+             size - sizeof(pointer))
+  else:
+    r.envGet[at](r, p)
+  GC_ref(e)
+  p
+
+proc patchCell(w: var WireWriter; key: pointer; id: int) =
+  ## RFC-0016 WIN-I5. A `ptr` written ahead of this cell names it now.
+  var i = 0
+  while i < w.patches.len:
+    if w.patches[i].key == key:
+      var v = int64(id)
+      copyMem(addr w.data[w.patches[i].pos], addr v, 8)
+      w.patches.del i
+    else:
+      inc i
+
+proc wirePut*[T](w: var WireWriter; x: T) =
+  w.deeper:
+    when T is distinct:
+      w.wirePut(distinctBase(T)(x))
+    elif T is (SomeNumber | bool | char | enum | set | range):
+      var v = x
+      w.putRaw(addr v, sizeof(T))
+    elif T is string:
+      w.putLen(x.len)
+      if x.len > 0:
+        w.holdSpan(unsafeAddr x[0], x.len)
+        w.putRaw(unsafeAddr x[0], x.len)
+    elif T is seq:
+      # RFC-0016 INT-30: an element that takes no bytes takes `wirePad`'s one.
+      const pad = wireEmpty(typeof(x[0]))
+      w.putLen(x.len)
+      if x.len > 0: w.holdSpan(unsafeAddr x[0], x.len * sizeof(typeof(x[0])))
+      let wasUnstable = w.unstable
+      w.unstable = true
+      for e in x:
+        when pad: w.data.add wirePad
+        w.wirePut(e)
+      w.unstable = wasUnstable
+    elif T is array:
+      for e in x: w.wirePut(e)
+    elif T is ref:
+      if x == nil:
+        w.putLen(-1)
+      else:
+        let key = cast[pointer](x)
+        if key in w.cells:
+          let id = w.cells[key]
+          if w.scout:
+            # A `ptr` met the cell first: it is a `ref` cell all the same.
+            let lo = cast[uint](key)
+            var seen = false
+            for c in w.known:
+              if c.lo == lo: seen = true
+            if not seen:
+              w.known.add (lo, lo + uint(max(1, sizeof(typeof(x[])))), -1)
+          else:
+            if w.envCells[id]:
+              raise newException(WireError, "a `ref` at the address of a " &
+                                 "closure environment, which the child cannot be given")
+            if w.ptrCells[id]:
+              raise newException(WireError, "a `ref` at the address of a " &
+                                 "`ptr`'s cell, which the child cannot be given")
+          w.putLen(id)
+        else:
+          let id = w.envCells.len
+          w.holdSpan(key, sizeof(typeof(x[])))
+          if w.scout:
+            let lo = cast[uint](key)
+            w.known.add (lo, lo + uint(max(1, sizeof(typeof(x[])))), -1)
+          w.cells[key] = id
+          w.envCells.add false
+          w.ptrCells.add false
+          w.patchCell(key, id)
+          w.putLen(id)
+          let wasUnstable = w.unstable
+          w.unstable = false
+          w.wirePut(x[])
+          w.unstable = wasUnstable
+    elif T is (tuple | object):
+      for _, v in fieldPairs(x):
+        w.wirePut(v)
+    elif T is ptr:
+      # RFC-0016 WIN-I4. A non-nil `ptr` to data crosses by value, with its
+      # identity kept as a `ref`'s is (two pointers to one cell are one cell in
+      # the child, and a cycle closes). Not carried, and declined by name: a
+      # pointee that is not data (`ptrPointeeWhy`), and memory the wire holds
+      # in another variable, `ref` cell or buffer, whose aliasing a copy would
+      # drop. A `ptr` the solver's model puts in a witness is rebuilt by the
+      # child from the model (`ChildWitness`), not carried here.
+      if x.isNil:
+        w.putLen(-1)
+      else:
+        when compiles(typeof(x[])):
+          const why = ptrPointeeWhy(typeof(x[]))
+        else:
+          const why = "an untyped pointer"
+        when why.len > 0:
+          raise newException(WireError, "a non-nil `ptr` to " & why &
+                             ", whose target the child cannot be given")
+        else:
+          let key = cast[pointer](x)
+          let lo = cast[uint](key)
+          let sp: Span = (lo, lo + uint(max(1, sizeof(typeof(x[])))), 0)
+          # RFC-0016 WIN-I5. Into a variable handed over, or a `ref` cell the
+          # wire carries: the child points at its own copy of that, at the same
+          # offset. Across the edge of one, it cannot be told.
+          var kind = -1
+          var base = 0'u
+          var which = 0
+          if not w.scout:
+            for g in w.globals:
+              if g.hi > g.lo and overlaps(sp, g):
+                if sp.lo >= g.lo and sp.hi <= g.hi:
+                  kind = 0; base = g.lo; which = g.id
+                  break
+                raise newException(WireError, "a non-nil `ptr` into memory " &
+                                   "another value the child is handed also " &
+                                   "holds, across the edge of it")
+            if kind < 0:
+              for c in w.known:
+                if overlaps(sp, c):
+                  if sp.lo >= c.lo and sp.hi <= c.hi:
+                    kind = 1; base = c.lo
+                    break
+                  raise newException(WireError, "a non-nil `ptr` into memory " &
+                                     "another value the child is handed also " &
+                                     "holds, across the edge of it")
+          if kind >= 0:
+            if w.unstable:
+              raise newException(WireError, "a non-nil `ptr` into memory " &
+                                 "another value the child is handed also " &
+                                 "holds, from inside a seq element, whose " &
+                                 "place in the child moves")
+            w.putLen(-2)
+            w.putLen(kind)
+            if kind == 0:
+              w.putLen(which)
+            else:
+              let ckey = cast[pointer](base)
+              if ckey in w.cells:
+                let cid = w.cells[ckey]
+                if w.envCells[cid] or w.ptrCells[cid]:
+                  raise newException(WireError, "a non-nil `ptr` into memory " &
+                                     "another value the child is handed " &
+                                     "also holds, at the address of a " &
+                                     "closure environment or `ptr`'s cell")
+                w.putLen(cid)
+              else:
+                w.patches.add (w.data.len, ckey)
+                w.putLen(0)
+            w.putLen(int(sp.lo - base))
+          elif w.scout:
+            if key in w.cells:
+              w.putLen(w.cells[key])
+            else:
+              let id = w.envCells.len
+              w.cells[key] = id
+              w.envCells.add false
+              w.ptrCells.add true
+              w.putLen(id)
+              let wasUnstable = w.unstable
+              w.unstable = false
+              w.wirePut(x[])
+              w.unstable = wasUnstable
+          elif key in w.cells:
+            let id = w.cells[key]
+            if not w.ptrCells[id]:
+              raise newException(WireError, "a non-nil `ptr` at the " &
+                                 "address of a `ref` cell or closure " &
+                                 "environment, which the child cannot be given")
+            for q in w.ptrSpans:
+              if q.id == id and q.hi != sp.hi:
+                raise newException(WireError, "a non-nil `ptr` into memory " &
+                                   "another `ptr` of another type addresses")
+            w.putLen(id)
+          else:
+            for h in w.holds:
+              if overlaps(sp, h):
+                raise newException(WireError, "a non-nil `ptr` into memory " &
+                                   "another value the child is handed also " &
+                                   "holds (a copy would drop the aliasing)")
+            for q in w.ptrSpans:
+              if overlaps(sp, q):
+                raise newException(WireError, "a non-nil `ptr` into memory " &
+                                   "another `ptr` addresses (a copy would " &
+                                   "drop the aliasing)")
+            let id = w.envCells.len
+            w.cells[key] = id
+            w.envCells.add false
+            w.ptrCells.add true
+            w.ptrSpans.add (sp.lo, sp.hi, id)
+            w.putLen(id)
+            let wasUnstable = w.unstable
+            w.unstable = false
+            w.wirePut(x[])
+            w.unstable = wasUnstable
+    elif T is (pointer | cstring):
+      if not x.isNil:
+        raise newException(WireError, "a non-nil `" & (when T is pointer: "pointer" else: "cstring") & "`, whose target the child cannot be given")
+    elif (T is proc):
+      # RFC-0016 PRC-02. By identity: the index of the routine in `procs`. A
+      # closure type is a code pointer and an environment; one with an
+      # environment holds the host's heap, which has no routine to name.
+      # RFC-0016 W3-z R10: one with an environment crosses when its routine is
+      # a slot allowed one (`envOk`) and the environment is its bytes alone
+      # (`envRefusal`); the child rebuilds it (`getEnv`).
+      if x.isNil:
+        w.putLen(-1)
+      else:
+        when sizeof(T) > sizeof(pointer):
+          let env = rawEnv(x)
+          let code = rawProc(x)
+        else:
+          let env: pointer = nil
+          let code = cast[pointer](x)
+        var at = -1
+        for i, p in w.procs:
+          if p == code:
+            at = i
+            break
+        # RFC-0016 W3-z R11: an environment whose destructor runs no user code
+        # (`envBenign`) is named by the settle's scratch wire (a forked child
+        # copies it) and written by its one value's codec (`envPut`) to a
+        # re-executed child.
+        var put: EnvPut = nil
+        var skip = false
+        if env != nil:
+          if at < 0:
+            raise newException(WireError, "a closure with a captured environment, whose routine the replayed code does not name (or names only inside a routine, where its address cannot be taken), which the child cannot be given")
+          let plain = at < w.envOk.len and w.envOk[at]
+          let benign = at < w.envBenign.len and w.envBenign[at]
+          let why = envRefusal(env)
+          if plain and why.len == 0:
+            discard
+          elif benign:
+            let typed = envTypedRefusal(env)
+            if typed.len > 0:
+              raise newException(WireError, typed & ", which the child cannot be given")
+            if w.scratch:
+              skip = true
+            elif at < w.envPut.len and w.envPut[at] != nil:
+              put = w.envPut[at]
+            elif at < w.envWhy.len and w.envWhy[at].len > 0:
+              raise newException(WireError, w.envWhy[at])
+            else:
+              raise newException(WireError, "a closure whose captured environment has no codec, which the child cannot be given")
+          elif not plain:
+            raise newException(WireError, "a closure with a captured environment holding a value that is not its bytes alone (an address, a buffer or a type header), which the child cannot be given")
+          else:
+            raise newException(WireError, why & ", which the child cannot be given")
+        if at < 0:
+          raise newException(WireError, "a proc value naming no routine the replayed code names, so the child could not run it")
+        w.putLen(at)
+        when sizeof(T) > sizeof(pointer):
+          if env == nil or skip: w.putLen(-1)
+          else: w.putEnv(code, env, put)
+    else:
+      raise newException(WireError, "a value of an unmarshallable type")
+
+proc wireGet*[T](r: var WireReader; x: var T) =
+  r.deeper:
+    when T is distinct:
+      var b: distinctBase(T)
+      r.wireGet(b)
+      x = T(b)
+    elif T is (SomeNumber | bool | char | enum | set | range):
+      r.getRaw(addr x, sizeof(T))
+    elif T is string:
+      let n = r.getCount()
+      x = newString(n)
+      if n > 0: r.getRaw(addr x[0], n)
+    elif T is seq:
+      # RFC-0016 INT-30. Each element is backed by at least one byte (`wirePad`
+      # for one that takes none), so `getCount` bounds the count by the bytes
+      # left. The elements are added as they are read, never allocated ahead
+      # of the bytes that back them: a count of 4 KiB elements backed by a byte
+      # each must not allocate 4 KiB per byte before the witness runs out.
+      const pad = wireEmpty(typeof(x[0]))
+      let n = r.getCount()
+      x.setLen(0)
+      for i in 0 ..< n:
+        when pad:
+          var b: char
+          r.getRaw(addr b, 1)
+          if b != wirePad:
+            raise newException(WireError, "the replay's witness is malformed")
+        var e: typeof(x[0])
+        r.wireGet(e)
+        x.add move(e)
+    elif T is array:
+      for i in low(x) .. high(x): r.wireGet(x[i])
+    elif T is ref:
+      let id = r.getLen()
+      if id < 0:
+        x = nil
+      elif id < r.cells.len:
+        if r.envCells[id] or r.ptrCells[id]:
+          raise newException(WireError, "the replay's witness is malformed")
+        x = cast[T](r.cells[id])
+      elif id == r.cells.len:
+        new(x)
+        GC_ref(x)       # the graph may hold it only through a later cycle
+        r.cells.add cast[pointer](x)
+        r.envCells.add false
+        r.ptrCells.add false
+        r.cellSz.add sizeof(typeof(x[]))
+        r.wireGet(x[])
+      else:
+        raise newException(WireError, "the replay's witness is malformed")
+    elif T is object:
+      # RFC-0016 PRC-01. A case object: `fieldPairs` yields the discriminator and
+      # then the fields of the branch it selects, so the writer's order (the
+      # discriminator first, then the active branch) is read back by assigning
+      # the discriminator before the branch is visited. `reset` first: the target
+      # may hold another branch (a global), whose fields the assignment would
+      # otherwise leave unreleased.
+      reset(x)
+      {.cast(uncheckedAssign).}:
+        for _, v in fieldPairs(x):
+          r.wireGet(v)
+    elif T is tuple:
+      for _, v in fieldPairs(x):
+        r.wireGet(v)
+    elif T is ptr:
+      # RFC-0016 WIN-I4. A cell of the child's own, holding the pointee's
+      # value, which every pointer to it shares.
+      let id = r.getLen()
+      if id == -2:
+        # RFC-0016 WIN-I5. Into another value's memory: resolved by
+        # `wireResolve`, once every variable and cell is there.
+        let kind = r.getLen()
+        let idx = r.getLen()
+        let off = r.getLen()
+        if kind < 0 or kind > 1:
+          raise newException(WireError, "the replay's witness is malformed")
+        x = nil
+        r.fixes.add (cast[pointer](addr x), kind, idx, off)
+      elif id < 0:
+        x = nil
+      elif id < r.cells.len:
+        if r.envCells[id] or not r.ptrCells[id]:
+          raise newException(WireError, "the replay's witness is malformed")
+        x = cast[T](r.cells[id])
+      elif id == r.cells.len:
+        when compiles(typeof(x[])):
+          const why = ptrPointeeWhy(typeof(x[]))
+        else:
+          const why = "an untyped pointer"
+        when why.len > 0:
+          raise newException(WireError, "the replay's witness is malformed")
+        else:
+          # Never freed: the child is a process that ends with its replay.
+          x = cast[T](alloc0(max(1, sizeof(typeof(x[])))))
+          r.cells.add cast[pointer](x)
+          r.envCells.add false
+          r.ptrCells.add true
+          r.cellSz.add max(1, sizeof(typeof(x[])))
+          r.wireGet(x[])
+      else:
+        raise newException(WireError, "the replay's witness is malformed")
+    elif T is (pointer | cstring):
+      x = nil
+    elif (T is proc):
+      let at = r.getLen()
+      if at < 0:
+        x = nil
+      elif at < r.procs.len:
+        when sizeof(T) > sizeof(pointer):
+          # A code pointer and its environment (RFC-0016 W3-z R10), or none.
+          var c: array[2, pointer]
+          c[0] = r.procs[at]
+          if c[0] == nil:
+            raise newException(WireError, "the replay's witness is malformed")
+          c[1] = r.getEnv(c[0], at)
+          copyMem(addr x, addr c[0], sizeof(T))
+        else:
+          x = cast[T](r.procs[at])
+      else:
+        raise newException(WireError, "the replay's witness is malformed")
+    else:
+      raise newException(WireError, "a value of an unmarshallable type")
+
+proc wireGetGlobal*[T](r: var WireReader; x: var T) =
+  ## RFC-0016 WIN-I4. The child's variable `x` as the host wrote it. A value
+  ## of nothing but plain data (no `ref`, `ptr` or closure: no cell of the
+  ## wire) that the child's own start-up already holds, byte for byte, is not
+  ## written again: a read-only global (a `let` array or tuple of a constant,
+  ## which the C backend places in read-only memory) cannot be, and an equal
+  ## value needs no write. What the host held that the child does not is
+  ## written as before (`wireGet`).
+  var own: WireWriter
+  var same = false
+  try:
+    own.wirePut(x)
+    let n = own.data.len
+    same = own.envCells.len == 0 and n <= r.data.len - r.pos and
+           (n == 0 or equalMem(addr own.data[0], addr r.data[r.pos], n))
+  except WireError:
+    same = false
+  if same: r.pos += own.data.len
+  else: r.wireGet(x)

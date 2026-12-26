@@ -336,25 +336,104 @@ var routineFootprints {.compileTime.}: Table[string, RoutineFootprint]
   ## RFC-0005 S8cb. Per routine (`routineKey`), so that a program's replays
   ## read each of the stdlib routines they share once.
 
-var fileHookMemo {.compileTime.}: Table[string, bool]
+type FileHooks = object
+  ## RFC-0016 WIN-I4. The hooks a module declares, by the type each is for.
+  all: bool            ## a declaration the scan could not attribute to a type
+  types: seq[string]   ## the named types whose hooks the module declares
+
+var fileHookMemo {.compileTime.}: Table[string, FileHooks]
 var typeHookMemo {.compileTime.}: Table[string, bool]
 
-proc textNamesHook(text: string): bool =
-  ## RFC-0005 S8ct. `text` holds `=destroy`, `=sink`, `=copy`, `=dup` or
-  ## `=trace`. RFC-0016 W3-z R10 follow-up: in one pass over the text, from
-  ## one `=` to the next, stopping at the first. Five whole-text searches (one
-  ## per hook, none stopping) cost the compile-time VM five iterations a byte,
-  ## and a replay's scan reads every module of the program it reaches
-  ## (`types.nim` alone is 330 kB): past the VM's default iteration limit
+proc identChar(c: char): bool =
+  c in {'a'..'z', 'A'..'Z', '0'..'9', '_'}
+
+proc skipBlanks(text: string; at: int): int =
+  result = at
+  while result < text.len and text[result] in {' ', '\t'}: inc result
+
+proc readIdent(text: string; at: int): string =
+  var j = at
+  while j < text.len and identChar(text[j]): inc j
+  text[at ..< j]
+
+proc hookTypeAt(text: string; hookAt: int; hook: string): string =
+  ## RFC-0016 WIN-I4. The type the hook declaration whose name `hook` starts at
+  ## `hookAt` (after the `=`) is for: the first parameter's type, by name; empty
+  ## when the text is not a plain `proc`/`func` declaration of a hook for one
+  ## named type (anything else is attributed to every type of the module): a
+  ## declaration nested in anything (a `when`, a template, a macro, where the
+  ## parameter's type may be the enclosing code's own parameter) is not read, and
+  ## nor is one whose type is a generic parameter of its own.
+  var pre = text[text.rfind('\n', 0, hookAt) + 1 ..< hookAt - 1]
+  if pre.len == 0 or pre[0] in {' ', '\t'}: return ""
+  pre = pre.strip()
+  if pre.endsWith('`'): pre = pre[0 ..< pre.len - 1].strip()
+  if pre != "proc" and pre != "func": return ""
+  var j = hookAt + hook.len
+  if j < text.len and text[j] == '`': inc j
+  if j < text.len and text[j] == '*': inc j
+  var generics = ""
+  if j < text.len and text[j] == '[':
+    let from0 = j
+    var depth = 0
+    while j < text.len:
+      if text[j] == '[': inc depth
+      elif text[j] == ']':
+        dec depth
+        if depth == 0:
+          inc j
+          break
+      inc j
+    generics = text[from0 ..< min(j, text.len)]
+  if j >= text.len or text[j] != '(': return ""
+  j = skipBlanks(text, j + 1)
+  let nm = readIdent(text, j)
+  if nm.len == 0: return ""
+  j = skipBlanks(text, j + nm.len)
+  if j >= text.len or text[j] != ':': return ""
+  j = skipBlanks(text, j + 1)
+  if text.continuesWith("var", j) and j + 3 < text.len and
+     text[j + 3] in {' ', '\t'}:
+    j = skipBlanks(text, j + 3)
+  let ty = readIdent(text, j)
+  if ty.len == 0 or ty in ["ref", "ptr", "seq", "array", "set", "tuple", "proc",
+                           "typedesc", "range", "sink", "lent", "distinct",
+                           "object", "openArray", "varargs", "string", "cstring",
+                           "int", "float", "bool", "char", "pointer"]:
+    return ""
+  if generics.len > 0 and
+     ty in generics.split({'[', ']', ':', ',', ' ', '\t'}): return ""
+  j = skipBlanks(text, j + ty.len)
+  if j >= text.len or text[j] notin {';', ')', ',', '['}: return ""
+  ty
+
+proc fileHooksOf(text: string): FileHooks =
+  ## RFC-0005 S8ct. The hooks `text` names: `=destroy`, `=sink`, `=copy`, `=dup`
+  ## or `=trace`. RFC-0016 W3-z R10 follow-up: in one pass over the text, from
+  ## one `=` to the next. Five whole-text searches (one per hook, none
+  ## stopping) cost the compile-time VM five iterations a byte, and a replay's
+  ## scan reads every module of the program it reaches (`types.nim` alone is
+  ## 330 kB): past the VM's default iteration limit
   ## (`tsymex_0016_w3z_r10_nestedreplay`).
+  ## RFC-0016 WIN-I4: and for which type each is declared, so a module that
+  ## declares a hook for one type does not open the footprint of a routine that
+  ## reads another. A full-line comment is not a declaration. An occurrence
+  ## that is not a plain declaration for a named type is every type's (as the
+  ## whole module was before).
   var i = text.find('=')
   while i >= 0:
     for h in ["destroy", "sink", "copy", "dup", "trace"]:
-      if text.continuesWith(h, i + 1): return true
+      if text.continuesWith(h, i + 1):
+        let ls = text.rfind('\n', 0, i) + 1
+        if text[skipBlanks(text, ls)] == '#' and skipBlanks(text, ls) < i:
+          break
+        let ty = hookTypeAt(text, i + 1, h)
+        if ty.len == 0: result.all = true
+        elif ty notin result.types: result.types.add ty
+        break
     i = text.find('=', i + 1)
-  false
 
-proc fileDeclaresHook(path: string): bool =
+proc fileHooks(path: string): FileHooks =
   ## RFC-0005 S8ct. A type's hooks must be declared in its module. The macro API
   ## cannot ask a type for its hooks, so the module's text is what is read; one
   ## it cannot read counts as declaring them.
@@ -363,13 +442,19 @@ proc fileDeclaresHook(path: string): bool =
   ## read at all: the compile-time VM's `readFile` raises past the VM, so the
   ## `try` below cannot catch it and the compiler stops ("cannot open:").
   if path in fileHookMemo: return fileHookMemo[path]
-  result = true
+  result = FileHooks(all: true)
   if path.len > 0 and fileExists(path):
     try:
-      result = textNamesHook(readFile(path))
+      result = fileHooksOf(readFile(path))
     except CatchableError:
       discard
   fileHookMemo[path] = result
+
+proc fileDeclaresHook(path, typeName: string): bool =
+  ## RFC-0016 WIN-I4. The module at `path` declares a hook for the type
+  ## `typeName` (or one it cannot attribute).
+  let h = fileHooks(path)
+  h.all or typeName in h.types
 
 proc typeMayHaveHook(t: NimNode; seen: var seq[string]): bool =
   ## RFC-0005 S8ct. A program type in `t` (a type, as `getTypeInst` gives it) may
@@ -396,7 +481,7 @@ proc typeMayHaveHook(t: NimNode; seen: var seq[string]): bool =
     if key in typeHookMemo: return typeHookMemo[key]
     if key in seen: return false
     seen.add key
-    result = fileDeclaresHook(at.filename)
+    result = fileDeclaresHook(at.filename, t.strVal)
     if not result: result = typeMayHaveHook(impl[2], seen)
     typeHookMemo[key] = result
   of nnkIdent, nnkEmpty, nnkNilLit, nnkCharLit .. nnkFloat128Lit,

@@ -54,8 +54,9 @@ proc caseGlobalA(k: int) =
   if gG == 0 and k == 3 and gOther.kind == kA and gOther.a == 41:
     symexTarget("t")
 
-# A non-nil `ptr` global: its target is unknown memory, so this keeps declining,
-# and says why.
+# A non-nil `ptr` global: since WIN-I4 the child is handed the pointee by value
+# (`gBox` itself is not named by the SUT, so nothing else holds that memory).
+# What still declines, by name, is pinned in `tsymex_0016_wini4_ptrwire`.
 var gBox = 5
 var gPtr: ptr int = addr gBox
 proc ptrGlobal(k: int) =
@@ -127,17 +128,12 @@ suite "PRC-01: case objects cross to the re-executed child":
       check r.soundness.replay == rsConfirmed
       discard pinExact(typeSyms, cellKey(faCallShape, "reexec/typeSymbolFootprint"), tLabel("t"))
 
-  test "a non-nil ptr global still declines, naming the ptr":
+  test "a non-nil ptr global is handed over by value":
     # `replayWitness` is the direct form: the walker does not model `gPtr`, so
     # no search reaches a replay of this SUT.
     let r = replayWitness(ptrGlobal, (3,), tLabel("t"), {})
     checkpoint r.detail
-    when replayReexecs:
-      check r.outcome == roDeclined
-      check "replay not marshallable" in r.detail
-      check "non-nil `ptr`" in r.detail
-    else:
-      check r.outcome == roConfirmed
+    check r.outcome == roConfirmed
 
   test "the walker's version floor":
     check parseInt(symexWalkerVersion) >= 296

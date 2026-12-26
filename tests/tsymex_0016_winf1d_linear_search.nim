@@ -30,6 +30,27 @@ proc fMissWrong(k: int) =
 proc fHitWrong(k: int) =
   if k == 1 and find(hitSubject, re"(a|b)*c") == -1: symexTarget("hit")
 
+## RFC-0016 WIN-F1f. A call on the right of a short-circuit `or`/`and` the
+## witness never evaluates: its limits and its value are both irrelevant.
+proc fMissSat(k: int) =
+  if k == 1 or find(missSubject, re"(a|b)*c") != -1: symexTarget("hit")
+proc fHitSat(k: int) =
+  if k == 1 or find(hitSubject, re"(a|b)*c") == -1: symexTarget("hit")
+## The same call evaluated on every witness: it may stop at a limit.
+proc fMissCallFirst(k: int) =
+  if find(missSubject, re"(a|b)*c") != -1 or k == 1: symexTarget("hit")
+proc fHitAndRuns(k: int) =
+  if k != 1 and find(hitSubject, re"(a|b)*c") != -1: symexTarget("hit")
+proc fMissAndRuns(k: int) =
+  if k == 1 and find(missSubject, re"(a|b)*c") == -1: symexTarget("hit")
+
+proc declinesByStack[T](r: SymexResult[T]): bool =
+  var msgs = ""
+  for e in r.errors:
+    if e.kind == beSolverUndef: msgs.add e.msg
+  checkpoint "status=" & $r.status & " trusted=" & $r.trusted & " " & msgs
+  r.status == sxUnknown and not r.trusted and "machine stack" in msgs
+
 const entries = ["contains", "find", "findBoundsFirst", "findBoundsFirstCap",
                  "findBoundsLast"]
 const patterns = ["(a|b)*c", "a+b", "b*", "^a", "a$", "(?m)^b", "a|bc",
@@ -96,3 +117,22 @@ suite "RFC-0016 WIN-F1d: the walker reads a 3000-byte search at its value":
     let r = pinFind(fHitWrong, tLabel("hit"), pinSettingsConst)
     check r.status == sxUnsat
     check r.trusted
+  test "the walker is at or past the WIN-F1f version":
+    check parseInt(symexWalkerVersion) >= 1040
+  test "WIN-F1f: k == 1 is a witness beside a find that misses (sat twin)":
+    let r = pinFind(fMissSat, tLabel("hit"), pinSettingsConst)
+    check r.status == sxSat
+    check r.trusted
+  test "WIN-F1f: k == 1 is a witness beside a find that hits (sat twin)":
+    let r = pinFind(fHitSat, tLabel("hit"), pinSettingsConst)
+    check r.status == sxSat
+    check r.trusted
+  test "WIN-F1f: the call before the or runs on the witness, so it declines":
+    check declinesByStack(pinFind(fMissCallFirst, tLabel("hit"),
+                                  pinSettingsConst))
+  test "WIN-F1f: the call after an and runs where the and holds (k != 1)":
+    check declinesByStack(pinFind(fHitAndRuns, tLabel("hit"),
+                                  pinSettingsConst))
+  test "WIN-F1f: the call after an and runs where the and holds (k == 1)":
+    check declinesByStack(pinFind(fMissAndRuns, tLabel("hit"),
+                                  pinSettingsConst))

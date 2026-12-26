@@ -49,7 +49,6 @@ import ./definedness
 import ./variant_layout as vl
 import ./abstraction
 import ./groundfold
-import ./termtable
 export groundfold
 import ./symval
 import ./walk_state

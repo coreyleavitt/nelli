@@ -268,14 +268,24 @@ suite "INT-43 NIA: an untaken arm does not move the taken one":
     ## A goal `simplify` decides, or a propositional one, is sent to `qffd`
     ## (`nelliSelectArm`), whose solver takes no `smt.string_solver` key;
     ## set anyway, the check raised, and S8bp (3)'s step was `sxUnknown`.
-    ## The endsWith run beside them: UNSAT under the sequence theory, SAT
-    ## with its memberships uninterpreted.
+    ## The endsWith run beside them: never SAT under the sequence theory
+    ## (it has no model), SAT with its memberships uninterpreted, and no
+    ## entry raises a Z3 parameter error. The sequence-theory entry is not
+    ## pinned UNSAT: the 100k bound had no source, and the verdict there is
+    ## per Z3 version. Measured (`querySolver` direct, eos): Z3 4.13.4 is
+    ## UNKNOWN at 100,000 units and still UNKNOWN at 5,000,000, at the base
+    ## 2d7e6598 as after INT-43 NIA (no sequence theory: SAT at 305); Z3
+    ## 5.1.0 is UNSAT at 387 (no sequence theory: SAT at 300). The precision
+    ## is carried at the walker level: S8bp (3)'s endsWith check
+    ## (`tsymex_rfc0005_s8bp_isolation`) decides the step on both versions.
     for (name, src, seqTheory, want) in [
-        ("false", "(assert false)", false, zsUnsat),
+        ("false", "(assert false)", false, some(zsUnsat)),
         ("propositional", "(declare-const a Bool)(declare-const b Bool)" &
-                          "(assert (and a (not b)))", false, zsSat),
-        ("endsWith run, sequence theory", endsWithRunSmt2, true, zsUnsat),
-        ("endsWith run, no sequence theory", endsWithRunSmt2, false, zsSat)]:
+                          "(assert (and a (not b)))", false, some(zsSat)),
+        ("endsWith run, sequence theory", endsWithRunSmt2, true,
+         none(Z3Status)),
+        ("endsWith run, no sequence theory", endsWithRunSmt2, false,
+         some(zsSat))]:
       let ctx = newContext()
       var r = zsUnknown
       var err = ""
@@ -284,7 +294,8 @@ suite "INT-43 NIA: an untaken arm does not move the taken one":
       except CatchableError as e: err = e.msg.splitLines()[0]
       checkpoint name & ": " & $r & " " & err
       check err == ""
-      check r == want
+      if want.isSome: check r == want.get
+      else: check r != zsSat
       setCurrentContext(nil)
 
   test "the walker version is at least 1026":

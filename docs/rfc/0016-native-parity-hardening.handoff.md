@@ -9580,7 +9580,7 @@ Disposition:
 Pinned by five tests in t0016_114q_generator_defect (RED without the flag: 3 of 5 fail; stopOnFirstCrash=false twin unchanged); c and cpp green on the 15-suite verification set.
 
 K9d-witness (in progress). `tsymex_0016_k9d_census` now also classifies every `check`/`require`/`doAssert`/`assert` line asserting `X.status == sxSat` (or `in {.., sxSat, ..}`) and fails unless the result was bound from a K9 verb or a native idiom is applied to `X` in its block, or a `# k9d-witness: <reason>` comment (12+ characters) sits on or above the line. No list, ceiling 0. At 2ba12d55 the gap was 1199 checks in 314 suites (132 suites with one, 53 with two); 8 suites are converted to `pinFind` and the rest is open. The census is therefore RED by design until the remaining suites are converted; do not loosen it.
-||||||| 38d3398a
+
 ## 2026-12-12 PRC-55f closed on `wip/w5-p55f` (walker 913, a placeholder), remainder PRC-55g
 
 An aggregate `{.cursor.}` (an object, tuple or array holding managed memory) is exact over three more sources, reusing PRC-55b's per-leaf spelling.

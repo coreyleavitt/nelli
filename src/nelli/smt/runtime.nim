@@ -2132,6 +2132,8 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
         var grownExtraPc: seq[Z3Bool]
         var grownLens: seq[Z3Int]
         var regrowPast = false
+        var regrowLens: seq[Z3Int]   # HRV-79p: the lengths that may pass it
+        var regrowEntry: Path
         for (cl, cell) in w.frame.capCells:
           if cl != stmt.iaRecvName or not p.env.hasKey(cell) or
              not vp0.env.hasKey(cell): continue
@@ -2168,6 +2170,8 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
                 if not loopArmInfeasible(w.z3, inEntry, not (l <= recvSV.seqLen), # [placeholder-audited]
                                          w.settings):
                   regrowPast = true
+                  regrowLens = replacedLens
+                  regrowEntry = inEntry
                   break
             recvNow = vp0.env[cell]
             if m in {cmReplaced, cmGrown}: replaced = true
@@ -2189,8 +2193,7 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
           # store through a temporary (`eacHooked`); a plain `dest = call` of
           # a direct call takes the address first, and on cpp a reallocating
           # call then writes the freed buffer (probed: heap-use-after-free,
-          # the store lost), which depends on a capacity a parameter copy's
-          # record does not carry: that declines by name.
+          # the store lost), which depends on the entry capacity: see below.
           let cloFirstR = stmt.iaVal.kind == iekClosureCall and
             vp0.env.hasKey(stmt.iaVal.ccCallee) and
             vp0.env[stmt.iaVal.ccCallee].kind == svClosure and
@@ -2199,8 +2202,34 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
             vp0.env[stmt.iaVal.ccCallee].closureEnv[].fieldNames.len > 0
           let eaclR = elemStoreClass(stmt.iaElemHook, recvSV.seqElemTy,
                                      buildSemantics.backend == beCpp)
-          if buildSemantics.backend notin {beC, beCpp} or
-             not (cloFirstR or eaclR == eacHooked):
+          # HRV-79p: the regrow reallocates exactly when a regrown length
+          # passes the entry capacity, which the record carries for a
+          # parameter copy (`var s = p` is `=dup`, capacity exactly `p.len`,
+          # probed; stamped at the binding, `lDupFormal`). On cpp a plain store's address was taken before the
+          # call, so that side writes the freed buffer, halted as S3 does
+          # (`ubArrayOutOfBounds`); the other side keeps the buffer and the
+          # store lands as on c (probed, h79q-pr2.log: pquh L=4 n=4 keeps the
+          # store on cpp, ASan clean; n=5 and n=10 move it, heap-use-after-
+          # free WRITE, the store lost).
+          if buildSemantics.backend notin {beC, beCpp}:
+            capDecline = true
+          elif cloFirstR or eaclR == eacHooked:
+            discard
+          elif buildSemantics.backend == beCpp and eaclR != eacUnknown and
+               seqCapacityKnown(recvSV) and regrowLens.len > 0:
+            var realloc = regrowLens[0] > recvSV.seqCap.term
+            for q in 1 ..< regrowLens.len:
+              realloc = realloc or regrowLens[q] > recvSV.seqCap.term
+            decideUndefined(regrowEntry, ubArrayOutOfBounds, realloc,
+              (if stmt.iaLoc.len > 0: stmt.iaLoc & ": " else: "") &
+              "an element store `" & displayName(stmt.iaRecvName) &
+              "[i] = v` whose value directly calls a proc whose closure " &
+              "regrows the seq past its capacity: the backend took the " &
+              "store address before the call, so the write lands in freed " &
+              "memory", w)
+            if foldedBoolValue(realloc) == Z3_L_TRUE: continue
+            grownExtraPc.add not realloc
+          else:
             capDecline = true
         if grown and not capDecline and
            buildSemantics.backend in {beC, beCpp}:
@@ -5007,7 +5036,12 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         # RFC-0016 HRV-79o: the read `setLen` makes of its receiver
         # (`parseSetLen`'s `setLenOld`) is the receiver's own buffer, not a
         # `=dup`: its capacity is the receiver's, whatever its length.
+        # HRV-79p: a `var` copy of a plain formal (`lDupFormal`) is `=dup`,
+        # its capacity exactly the formal's length.
         newEnv[stmt.lname] = (if stmt.lvalue.kind == iekVar and lv.kind == svSeq and
+                                 stmt.lDupFormal:
+                                withDupCap(lv)
+                              elif stmt.lvalue.kind == iekVar and lv.kind == svSeq and
                                  not stmt.lname.startsWith("__sym_setLenOld_"):
                                 seqCapNamed(lv, none(SymVal), false)
                               else: lv)

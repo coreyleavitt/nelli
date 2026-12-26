@@ -474,6 +474,20 @@ proc pquhd(p: seq[int]) =
   let h = proc (c: proc (): int): int = c()
   s[3] = h(g)
   if s.len == 10 and s[3] != 5: symexTarget("hit")
+proc pquk(p: seq[int]) =  # pquh with the capacity at least 10: kept on both
+  if p.len < 10: return
+  var s = p
+  let g = proc (): int = (s.setLen(1); s.setLen(10); 5)
+  let h = proc (c: proc (): int): int = c()
+  s[3] = h(g)
+  if s.len == 10 and s[3] == 5: symexTarget("hit")
+proc pqukd(p: seq[int]) =
+  if p.len < 10: return
+  var s = p
+  let g = proc (): int = (s.setLen(1); s.setLen(10); 5)
+  let h = proc (c: proc (): int): int = c()
+  s[3] = h(g)
+  if s.len != 10 or s[3] != 5: symexTarget("hit")
 suite "HRV-79o S2c: a parameter's capacity":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 1037
@@ -505,17 +519,25 @@ suite "HRV-79o S2c: a parameter's capacity":
     check pinFind(pqus, tLabel("hit")).status == sxSat
     check pinFind(pqusd, tLabel("hit")).status == sxUnsat
   test "a direct call regrowing past the entry length (HRV-79p)":
-    # Probed (same probe, `pquh`): c stores into the grown buffer; cpp loads
-    # the address before `h(g)` and, when the regrow reallocated (p.len <
-    # 10), writes the freed buffer (ASan heap-use-after-free, the store
-    # lost). Which side happens depends on the entry capacity, which a
-    # parameter copy's record does not carry: cpp declines by name.
+    # Probed (same probe, `pquh`; h79q-pr2.log adds L=4 n=4 and n=5): c
+    # stores into the grown buffer; cpp loads the address before `h(g)` and,
+    # exactly when the regrow passes the entry capacity `p.len` (n=5, n=10
+    # at L=4), writes the freed buffer (ASan heap-use-after-free, the store
+    # lost); n=4 at L=4 and L=12 keep it, the store exact. cpp halts that
+    # side as S3b does (`ubArrayOutOfBounds`).
+    let ub = symexFind(pquh, tUndefined({UbKind(ubArrayOutOfBounds)}))
+    check pinFind(pquh, tLabel("hit")).status == sxSat
     when defined(cpp):
-      pinDecline(pquh, capKey, ceCaptureByRefUnmodelled,
-                 needle = "changed the length of the captured seq or replaced it")
+      check ub.status == sxSat
+      # The halted side is unexplored, so a refuting twin is not trusted.
+      pinDecline(pquhd, capKey, ubArrayOutOfBounds, tLabel("hit"))
     else:
-      check pinFind(pquh, tLabel("hit")).status == sxSat
+      check ub.status == sxUnsat
       check pinFind(pquhd, tLabel("hit")).status == sxUnsat
+    check pinFind(pquk, tLabel("hit")).status == sxSat
+    check pinFind(pqukd, tLabel("hit")).status == sxUnsat
+    check symexFind(pquk, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
 
 # Native truth: scratchpad w7p/s3/pr.nim (run.sh, out.log), c and cpp, ASan,
 # Nim 2.2.10 orc, proc-local shape. a3 idx 3: len=3 cap=4 s[0]=0 s[2]=7, no

@@ -8980,7 +8980,10 @@ proc canonicalize(s: IRStmt, env: LocalEnv): string =
   of isLet:
     let slot = bindLocal(env, s.lname)
     # RFC-0016 PRC-05j: a `var` copy (`Lv`) and a `let` (`Lt`) walk apart.
-    (if s.lIsVarCopy: "St<Lv:$" else: "St<Lt:$") & $slot & ":" &
+    # RFC-0016 HRV-79p: a `var` copy of a plain formal (`Ld`) is stamped
+    # with its capacity.
+    (if s.lDupFormal: "St<Ld:$" elif s.lIsVarCopy: "St<Lv:$"
+     else: "St<Lt:$") & $slot & ":" &
       canonicalize(s.lty) & "=" & canonicalize(s.lvalue, env) & ">"
   of isAssign:
     # RFC-0016 K9e: no `;aty=` -- a range target's check is the value's own

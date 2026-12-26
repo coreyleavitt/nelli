@@ -1719,6 +1719,13 @@ type
         ## cursor), so it holds none of the memory it was bound from. A
         ## `let` (false) may be a cursor under orc and arc. Read by
         ## `bindsViewWholeShape`; part of the statement's cache key.
+      lDupFormal*: bool
+        ## RFC-0016 HRV-79p (walker 1039). A `var` binding whose value is a
+        ## plain (not `var`, not `sink`) formal of the routine that declares
+        ## the binding (not a capture): never moved and never a cursor, so
+        ## the copy's buffer holds exactly the formal's length (probed c and
+        ## cpp, debug, release, ASan: `var s = p`, capacity `p.len`). The
+        ## walker stamps that capacity; part of the statement's cache key.
     of isAssign:
       aname*: string
       avalue*: IRExpr
@@ -3579,9 +3586,11 @@ proc mkIf*(branches: seq[IRBranch], elseBody: IRStmt = nil,
          ifValue: value, elseEdge: elseEdge)
 
 proc mkLet*(name: string, ty: IRType, value: IRExpr,
-           isIntOffsetLocal = false, isVarCopy = false): IRStmt =
+           isIntOffsetLocal = false, isVarCopy = false,
+           dupFormal = false): IRStmt =
   IRStmt(kind: isLet, lname: name, lty: ty, lvalue: value,
-         lIsIntOffsetLocal: isIntOffsetLocal, lIsVarCopy: isVarCopy)
+         lIsIntOffsetLocal: isIntOffsetLocal, lIsVarCopy: isVarCopy,
+         lDupFormal: dupFormal)
 
 # IRType constructors — used by the parser/typebridge and by tests.
 proc tBool*(): IRType =

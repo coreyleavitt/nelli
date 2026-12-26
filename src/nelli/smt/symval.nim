@@ -887,12 +887,23 @@ proc seqCapacityKnown*(sv: SymVal): bool =
     astId(sv.seqLen.ctx, sv.seqCap.forLen.raw) ==
       astId(sv.seqLen.ctx, sv.seqLen.raw)
 
-proc withSeqCap*(sv: SymVal; cap: Z3Int): SymVal =
-  ## `sv` holding a buffer of capacity `cap`, describing its own length.
+proc stampSeqCap(sv: SymVal; cap: Option[Z3Int]): SymVal =
+  ## `sv` holding a buffer of capacity `cap` (none: its own length),
+  ## describing its own length.
   result = sv
   if sv.kind != svSeq: return
-  result.seqCap = SeqCap(kind: scKnown, term: cap,
-                         forLen: sv.seqLen)
+  let len = sv.seqLen
+  result.seqCap = SeqCap(kind: scKnown, term: cap.get(len), forLen: len)
+
+proc withSeqCap*(sv: SymVal; cap: Z3Int): SymVal =
+  ## `sv` holding a buffer of capacity `cap`, describing its own length.
+  stampSeqCap(sv, some(cap))
+
+proc withDupCap*(sv: SymVal): SymVal =
+  ## RFC-0016 HRV-79p. `sv` as a fresh `=dup` of itself: a buffer of exactly
+  ## its length (`newSeqPayload(len)`; a placeholder's capacity is never
+  ## read, every reader of one declines first).
+  stampSeqCap(sv, none(Z3Int))
 
 proc withSeqCapOf*(sv, src: SymVal): SymVal =
   ## `sv` in the buffer `src` holds (a shrink, a shift, a store): the

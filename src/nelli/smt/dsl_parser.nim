@@ -1142,7 +1142,8 @@ proc emitStmt*(s: IRStmt): NimNode =
             newLit(s.elseEdge))                    ## RFC-0016 slice 114ab8
   of isLet:
     newCall(bindSym"mkLet", newLit(s.lname), emitIRType(s.lty), emitExpr(s.lvalue),
-            newLit(s.lIsIntOffsetLocal), newLit(s.lIsVarCopy))  ## PRC-05j
+            newLit(s.lIsIntOffsetLocal), newLit(s.lIsVarCopy),  ## PRC-05j
+            newLit(s.lDupFormal))   ## RFC-0016 HRV-79p
   of isAssign:
     newCall(bindSym"mkAssign", newLit(s.aname), emitExpr(s.avalue),
             newLit(s.aMove))   ## RFC-0016 HRV-79o S4
@@ -42376,9 +42377,20 @@ proc parseStmtInner(n: NimNode,
           # Round-6 R4: symbol-identity consult (`containsSym`), not bare
           # name — see `ProcScopedCollectors.intOffsetLiteralLocals`'s own doc comment.
           # RFC-0016 PRC-05j: a `var` section's binding is a copy.
+          # RFC-0016 HRV-79p: of a plain formal of this very routine (the
+          # same owner: a capture's `env.p` may be a cursor), never moved,
+          # it is `=dup`, capacity exactly the formal's length (probed).
+          var dupFormal = false
+          if n.kind == nnkVarSection and id[j].kind == nnkSym and
+             valNode.kind == nnkSym and valNode.symKind == nskParam:
+            let fty = valNode.getTypeInst
+            if fty.kind != nnkVarTy and not cgIsSink(fty):
+              dupFormal = try: owner(valNode) == owner(id[j])
+                          except CatchableError: false
           stmts.add mkLet(id[j].strVal, classified.ty, valIR,
                           containsSym(ctx.procScoped.intOffsetLiteralLocals, id[j]),
-                          isVarCopy = n.kind == nnkVarSection)
+                          isVarCopy = n.kind == nnkVarSection,
+                          dupFormal = dupFormal)
     if stmts.len == 1: stmts[0] else: mkBlock(stmts)
   of nnkCall, nnkCommand:
     var ssaResult: IRStmt = nil   # PRC-STDROWS: `s[a .. b] = t`

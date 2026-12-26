@@ -327,6 +327,22 @@ template sat(f: untyped) =
 template unsat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxUnsat
 
+# The ASan replay of an undefined witness (`nativeRunAsanSelf`): this binary,
+# rebuilt under AddressSanitizer, runs the SUT on the witness.
+crashForms:
+  let parts = crashForm().split(':')
+  let a = parseInt(parts[1])
+  case parts[0]
+  of "d1": d1(a)
+  of "f1": f1(a)
+  of "t1": t1(a)
+  of "po1": po1(a)
+  of "ar1": ar1(a)
+  of "r24": r24(a)
+  of "r32": r32(a)
+  of "di1": di1(a)
+  else: discard
+
 suite "HRV-79i: an element store beside a closure's element write":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 664
@@ -349,9 +365,9 @@ suite "HRV-79i: a closure that grows the seq":
       # write is a heap-use-after-free. No use-after-free kind exists: the
       # write outside the live buffer is ubArrayOutOfBounds, halted.
       let r = symexFind(d1, tUndefined({UbKind(ubArrayOutOfBounds)}))
-      # k9d-witness: the witness is a write into freed memory (heap-use-after-free, probed under ASan); the model's kind for it is ubArrayOutOfBounds, and the pin is pinDecline below
       check r.status == sxSat
       check not r.trusted
+      check nativeRunAsanSelf(currentSourcePath(), "d1:" & $r.witness[0]).hit
       pinDecline(d1d, declKey, ubArrayOutOfBounds)
     else:
       # c evaluates the call first (the same probe): the store is exact.
@@ -362,9 +378,20 @@ suite "HRV-79i: a closure that grows the seq":
 template cppUb(f, g: untyped) =
   ## A hook-free element on cpp: the realloc side writes freed memory.
   let r = symexFind(f, tUndefined({UbKind(ubArrayOutOfBounds)}))
-  # k9d-witness: the witness is a write into freed memory (heap-use-after-free, probed under ASan); the model's kind for it is ubArrayOutOfBounds, and the pin is pinDecline below
   check r.status == sxSat
   check not r.trusted
+  check nativeRunAsanSelf(currentSourcePath(), astToStr(f) & ":" & $r.witness[0]).hit
+  pinDecline(g, declKey, ubArrayOutOfBounds)
+
+template cppUbClean(f, g: untyped) =
+  ## The walker halts here as undefined, but the sanitizer run of the same SUT
+  ## at the witness is clean: the halt is conservative, so the verdict is
+  ## untrusted (pinDecline) and the native run is pinned as clean.
+  let r = symexFind(f, tUndefined({UbKind(ubArrayOutOfBounds)}))
+  # k9d-witness: untrusted by design: the ASan child at this witness reports no heap error (checked next line), so no native run confirms the undefined access the model halts at
+  check r.status == sxSat
+  check not r.trusted
+  check not nativeRunAsanSelf(currentSourcePath(), astToStr(f) & ":" & $r.witness[0], quiet = true).hit
   pinDecline(g, declKey, ubArrayOutOfBounds)
 
 suite "HRV-79o S3c: growth under a non-int element":
@@ -372,7 +399,7 @@ suite "HRV-79o S3c: growth under a non-int element":
     when defined(cpp): cppUb(f1, f1d)
     else: sat(f1); unsat(f1d)
   test "a tuple of ints (hook-free, a plain assignment)":
-    when defined(cpp): cppUb(t1, t1d)
+    when defined(cpp): cppUbClean(t1, t1d)
     else: sat(t1); unsat(t1d)
   test "a string (=sink after a temporary): exact on both":
     sat(s1); unsat(s1d)
@@ -385,7 +412,7 @@ suite "HRV-79o S3c: growth under a non-int element":
 
 suite "HRV-79o S3d: the element's lifetime class decides the store":
   test "a named all-plain object: cpp writes the old buffer, c is exact":
-    when defined(cpp): cppUb(po1, po1d)
+    when defined(cpp): cppUbClean(po1, po1d)
     else: sat(po1); unsat(po1d)
   test "an object with a user =copy/=sink: exact on both":
     sat(ho1); unsat(ho1d)
@@ -396,7 +423,7 @@ suite "HRV-79o S3d: the element's lifetime class decides the store":
   test "a 24-byte record is exact on c; a 32-byte one writes the old buffer":
     # Native (w7p/s3p, ASan, orc): c m24 s0=5, m32 heap-use-after-free WRITE
     # of 32 bytes; cpp m24 s0=1 (lost store), m32 the same free write.
-    when defined(cpp): cppUb(r24, r24d)
+    when defined(cpp): cppUbClean(r24, r24d)
     else: sat(r24); unsat(r24d)
     cppUb(r32, r32d)
   test "a distinct int: cpp writes the old buffer, c is exact":

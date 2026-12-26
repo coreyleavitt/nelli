@@ -3290,6 +3290,43 @@ proc runCrashForm*(form: string): tuple[rc: int, output: string,
   ## exits 0 and prints `NELLI_CRASH_FORM_RETURNED`.
   runCrashChild(getAppFilename(), [crashFormArg & form])
 
+var asanSelfBuilds {.threadvar.}: seq[(string, string)]
+  ## (test file, ASan build of it): one child build per suite file.
+
+proc nativeRunAsanSelf*(testFile, form: string; quiet = false
+                       ): tuple[hit: bool, output: string] =
+  ## The native run of an undefined-behaviour witness under AddressSanitizer
+  ## (RFC-0016 HRV-79o). A UB witness cannot be replayed in this process (the
+  ## stale write is silent without a sanitizer), so the suite's own source
+  ## `testFile` is rebuilt in a child with `-d:useMalloc -fsanitize=address`
+  ## (the flags of `scripts/asan-slice.sh`) and run on `form` (`crashForms`),
+  ## which runs the suite's own SUT on the witness. `hit` is an
+  ## AddressSanitizer heap report on a WRITE: the sanitizer, not the walker,
+  ## says the witness reaches memory the program may not touch. A child that
+  ## returns, or dies on anything else, is no hit. Linux gcc/clang only.
+  var exe = ""
+  for (f, e) in asanSelfBuilds:
+    if f == testFile: exe = e
+  if exe.len == 0:
+    let pb = prepareProbe("nativeRunAsanSelf", testFile,
+      ["-d:useMalloc", "--passC:-fsanitize=address",
+       "--passL:-fsanitize=address", "--passC:-fno-omit-frame-pointer"])
+    let (cout, crc) = execCmdEx(pb.cmd)
+    if crc != 0:
+      pinFail("nativeRunAsanSelf: the ASan build of " & testFile &
+              " failed:\n" & cout)
+    exe = pb.exe
+    asanSelfBuilds.add (testFile, exe)
+  putEnv("ASAN_OPTIONS", "detect_leaks=0")
+  let (rc, output, timedOut) = runCrashChild(exe, [crashFormArg & form])
+  result.output = output
+  result.hit = not timedOut and rc != 0 and
+               "ERROR: AddressSanitizer: heap-" in output and
+               "WRITE of size" in output
+  if not result.hit and not quiet:
+    echo "nativeRunAsanSelf ", form, ": rc=", rc, " timedOut=", timedOut,
+         "\n", output[0 ..< min(output.len, 1500)]
+
 proc skipCell*(key: CellKey; why: string) =
   ## Not run on this build, and why. K2a's census fails a bare `skip(`.
   writePinRecord(PinRecord(testFile: appTestFile(),

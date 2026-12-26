@@ -302,6 +302,15 @@ template sat(f: untyped) =
 template unsat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxUnsat
 
+# The ASan replay of an undefined witness (`nativeRunAsanSelf`): this binary,
+# rebuilt under AddressSanitizer, runs the SUT on the witness.
+crashForms:
+  let parts = crashForm().split(':')
+  let a = parseInt(parts[1])
+  case parts[0]
+  of "d3": d3(a)
+  else: discard
+
 suite "HRV-79j: a closure that shrinks the seq beside an element store":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 669
@@ -340,11 +349,10 @@ suite "HRV-79o: a store past the new length of a replaced seq is undefined":
     check symexFind(j11, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
           sxUnsat
   test "the past-length stores do reach it":
-    # k9d-witness: the target is tUndefined; the out-of-capacity write is pinned by pinDecline in this file
     let r3 = symexFind(d3, tUndefined({UbKind(ubArrayOutOfBounds)}))
-    # k9d-witness: the witness is a write into freed memory (heap-use-after-free, probed under ASan); the model's kind for it is ubArrayOutOfBounds, and the pin is pinDecline below
     check r3.status == sxSat
     check not r3.trusted
+    check nativeRunAsanSelf(currentSourcePath(), "d3:" & $r3.witness[0]).hit
 
 suite "HRV-79j: declined by name":
   test "growth past capacity: the store lands in the grown buffer (HRV-79o S3)":

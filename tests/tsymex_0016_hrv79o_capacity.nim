@@ -235,13 +235,23 @@ proc fkd(k: bool) =
   let h = proc (c: proc (): int): int = c()
   s[0] = h(g)
   if not k and s.len == 3 and s[0] == 6: symexTarget("in")
+when defined(cpp):
+  # The ASan replay of an undefined witness (`nativeRunAsanSelf`): this
+  # binary, rebuilt under AddressSanitizer, runs the SUT on the witness.
+  crashForms:
+    let parts = crashForm().split(':')
+    let a = parseBool(parts[1])
+    case parts[0]
+    of "fk": fk(a)
+    else: discard
+
 suite "HRV-79o S3b: a direct call that may reallocate":
   test "the in-capacity side is exact, the reallocating side is undefined on cpp":
     check pinFind(fk, tLabel("in")).status == sxSat
     let ub = symexFind(fk, tUndefined({UbKind(ubArrayOutOfBounds)}))
     when defined(cpp):
-      # k9d-witness: the witness is a write into freed memory (heap-use-after-free, probed under ASan); the model's kind for it is ubArrayOutOfBounds, and the pin is pinDecline below
       check ub.status == sxSat
+      check nativeRunAsanSelf(currentSourcePath(), "fk:" & $ub.witness[0]).hit
       # The reallocating side halts as undefined: a refuting twin on either
       # side is not trusted (the halted side is unexplored) and records it.
       pinDecline(fkd, capKey, ubArrayOutOfBounds, tLabel("in"))

@@ -2131,6 +2131,7 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
         var grown = false
         var grownExtraPc: seq[Z3Bool]
         var grownLens: seq[Z3Int]
+        var regrowPast = false
         for (cl, cell) in w.frame.capCells:
           if cl != stmt.iaRecvName or not p.env.hasKey(cell) or
              not vp0.env.hasKey(cell): continue
@@ -2159,18 +2160,48 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
               # RFC-0016 HRV-79o S2c: the `setLen`s kept the entry buffer
               # only if none passed a length past the entry's (a `setLen`
               # up beyond the capacity reallocates). The path decides it.
+              # HRV-79p: one that may pass it is no decline by itself; see
+              # `regrowPast` below.
               let inEntry = forkPath(vp0, vp0.pc & @[inLoCond, inHiCond],
                                      vp0.env)
               for l in replacedLens:
                 if not loopArmInfeasible(w.z3, inEntry, not (l <= recvSV.seqLen), # [placeholder-audited]
                                          w.settings):
-                  capDecline = true
+                  regrowPast = true
                   break
             recvNow = vp0.env[cell]
             if m in {cmReplaced, cmGrown}: replaced = true
             if m == cmGrown:
               grown = true
               grownLens = replacedLens
+        if regrowPast and not capDecline:
+          # RFC-0016 HRV-79p: a shrink then a regrow that may pass the entry
+          # length, and so may reallocate (probed, scratchpad p79p.nim, c and
+          # cpp, debug, release and ASan: `var s = p` is `=dup`, capacity
+          # exactly `p.len`; `setLen(n)` past it moves the buffer, capacity
+          # `max(n, 2*cap)`). A `setLen` never lowers the capacity, so every
+          # buffer the call leaves holds at least the entry capacity, which
+          # is at least the entry length the bounds check admitted the index
+          # under: the store is inside the buffer the call left, an element
+          # below its new length or a spare slot past it, ASan clean, the
+          # same on both backends -- when that store happens after the call.
+          # It does for a capturing closure call (evaluated first) and for a
+          # store through a temporary (`eacHooked`); a plain `dest = call` of
+          # a direct call takes the address first, and on cpp a reallocating
+          # call then writes the freed buffer (probed: heap-use-after-free,
+          # the store lost), which depends on a capacity a parameter copy's
+          # record does not carry: that declines by name.
+          let cloFirstR = stmt.iaVal.kind == iekClosureCall and
+            vp0.env.hasKey(stmt.iaVal.ccCallee) and
+            vp0.env[stmt.iaVal.ccCallee].kind == svClosure and
+            vp0.env[stmt.iaVal.ccCallee].closureEnv != nil and
+            vp0.env[stmt.iaVal.ccCallee].closureEnv[].kind == svTuple and
+            vp0.env[stmt.iaVal.ccCallee].closureEnv[].fieldNames.len > 0
+          let eaclR = elemStoreClass(stmt.iaElemHook, recvSV.seqElemTy,
+                                     buildSemantics.backend == beCpp)
+          if buildSemantics.backend notin {beC, beCpp} or
+             not (cloFirstR or eaclR == eacHooked):
+            capDecline = true
         if grown and not capDecline and
            buildSemantics.backend in {beC, beCpp}:
           # RFC-0016 HRV-79o S3, native on the cpp backend (ASan probe w7p/s3

@@ -108,10 +108,69 @@ proc g1id(a: int) =
   let g = proc (): int = (var t = newSeq[int](1); t.setLen(3); s = t; 5)
   s[2] = g()
   if s.len == 3 and s[2] == 0: symexTarget("hit")
-proc g1r(a: int) =      # t read after `s = t`: `=copy` natively (capacity 4), not decided
+proc g1r(a: int) =      # t read after `s = t`: `=copy` natively, capacity 4
   if a > 100 or a < -100: return
   var s = @[a, 2, 3, 4]
   let g = proc (): int = (var t = newSeq[int](1); t.setLen(3); s = t; t.len + 2)
+  s[3] = g()
+  if s.len == 3 and s[2] == 0: symexTarget("hit")
+proc g1rd(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = newSeq[int](1); t.setLen(3); s = t; t.len + 2)
+  s[3] = g()
+  if s.len == 3 and s[2] == 5: symexTarget("hit")
+proc g1b(a: int) =      # the later read inside a branch: `=copy`, capacity 4
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = newSeq[int](1); t.setLen(3); s = t;
+                          (if a > 0: t.len + 2 else: 5))
+  s[3] = g()
+  if s.len == 3 and a > 0: symexTarget("hit")
+proc g1w(a: int) =      # the later read inside a loop: `=copy`, capacity 4
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = newSeq[int](1); t.setLen(3); s = t;
+                          var k = 0; (while k < t.len: inc k); k + 2)
+  s[3] = g()
+  if s.len == 3: symexTarget("hit")
+proc g1bd(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = newSeq[int](1); t.setLen(3); s = t;
+                          (if a > 0: t.len + 2 else: 5))
+  s[3] = g()
+  if s.len != 3 or s[2] != 0: symexTarget("hit")
+proc g1wd(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = newSeq[int](1); t.setLen(3); s = t;
+                          var k = 0; (while k < t.len: inc k); k + 2)
+  s[3] = g()
+  if s.len != 3 or s[0] != 0: symexTarget("hit")
+proc g1x(a: int) =      # t redefined before any read: `=sink`, capacity 3
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = newSeq[int](1); t.setLen(3); s = t;
+                          t = @[9]; t.len + 4)
+  s[3] = g()
+  if s.len == 3: symexTarget("hit")
+proc g1l(a: int) =      # `s = t` in a loop: `=copy` natively (the back-edge), not decided
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = newSeq[int](1); t.setLen(3);
+                          (for i in 0 ..< 1: s = t); 5)
+  s[3] = g()
+  if s.len == 3: symexTarget("hit")
+proc g1df(a: int) =     # a `defer` reading t: `=copy` natively, not decided
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int =
+    var t = newSeq[int](1)
+    t.setLen(3)
+    defer: discard t.len
+    s = t
+    result = 5
   s[3] = g()
   if s.len == 3: symexTarget("hit")
 proc p1(a: int) =       # a copy popped and assigned back keeps the capacity 4
@@ -192,10 +251,35 @@ suite "HRV-79o S2: setLen, pop and setLenUninit carry the capacity":
     pinDecline(g1, capKey, ubArrayOutOfBounds)
     check pinFind(g1i, tLabel("hit")).status == sxSat
     check pinFind(g1id, tLabel("hit")).status == sxUnsat
-  test "an owning local read after the assignment is not decided":
-    # Natively `eqcopy` (capacity 4, ASan clean at 3); the parse decides a
-    # sink only at the last read, so the readings disagree and it declines.
-    pinDecline(g1r, capKey, ceCaptureByRefUnmodelled,
+  test "an owning local read after the assignment is copied (HRV-79p)":
+    # Probed (scratchpad w7-p79probe probe/p79p.nim, log h79p-pr1.log; c and
+    # cpp, debug, release and ASan): g1r, g1b, g1w are `=copy`, capacity 4,
+    # ASan clean at 3; g1x (t redefined first) is `=sink`, capacity 3, a
+    # heap-buffer-overflow at 3. `isLastRead` reaches the later read on a
+    # path (a branch arm, a loop body), so not the last read.
+    check parseInt(symexWalkerVersion) >= 1039
+    check pinFind(g1r, tLabel("hit")).status == sxSat
+    check pinFind(g1rd, tLabel("hit")).status == sxUnsat
+    check symexFind(g1r, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
+    check pinFind(g1b, tLabel("hit")).status == sxSat
+    check pinFind(g1bd, tLabel("hit")).status == sxUnsat
+    check symexFind(g1b, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
+    check pinFind(g1w, tLabel("hit")).status == sxSat
+    check pinFind(g1wd, tLabel("hit")).status == sxUnsat
+    check symexFind(g1w, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
+    pinDecline(g1x, capKey, ubArrayOutOfBounds)
+  test "a copy decided by a loop back-edge or a defer is not decided":
+    # Natively both `=copy`, capacity 4 (same probe). The parse decides only
+    # a top-level `dst = t`: in a loop, `isLastRead` follows the back-edge
+    # to the next iteration's read unless the body rebinds `t` first, and a
+    # `defer` becomes a `finally` around the statements after it; both are
+    # left to the walker's agreement rule, which declines.
+    pinDecline(g1l, capKey, ceCaptureByRefUnmodelled,
+               needle = "depends on move analysis")
+    pinDecline(g1df, capKey, ceCaptureByRefUnmodelled,
                needle = "depends on move analysis")
   test "pop keeps the capacity":
     check pinFind(p1, tLabel("hit")).status == sxSat
@@ -271,12 +355,46 @@ proc pqxd(p: seq[int]) =
     s[3] = g()
   except IndexDefect:
     if p.len >= 4: symexTarget("hit")
-proc pqu(p: seq[int]) =  # a regrow past the entry length may reallocate: declines
+proc pqu(p: seq[int]) =  # a regrow past the entry length may reallocate
   if p.len < 4: return
   var s = p
   let g = proc (): int = (s.setLen(1); s.setLen(10); 5)
   s[3] = g()
-  if s.len == 10: symexTarget("hit")
+  if s.len == 10 and s[3] == 5 and s[1] == 0: symexTarget("hit")
+proc pqud(p: seq[int]) =
+  if p.len < 4: return
+  var s = p
+  let g = proc (): int = (s.setLen(1); s.setLen(10); 5)
+  s[3] = g()
+  if s.len == 10 and s[3] != 5: symexTarget("hit")
+proc pqus(p: seq[int]) =  # past the new length: the spare slot, zeroed by a regrow
+  if p.len < 12: return
+  var s = p
+  let g = proc (): int = (s.setLen(1); s.setLen(10); 5)
+  s[11] = g()
+  s.setLen(12)
+  if s[11] == 0 and s[3] == 0: symexTarget("hit")
+proc pqusd(p: seq[int]) =
+  if p.len < 12: return
+  var s = p
+  let g = proc (): int = (s.setLen(1); s.setLen(10); 5)
+  s[11] = g()
+  s.setLen(12)
+  if s[11] == 5: symexTarget("hit")
+proc pquh(p: seq[int]) =  # a direct call: cpp takes the address first
+  if p.len < 4: return
+  var s = p
+  let g = proc (): int = (s.setLen(1); s.setLen(10); 5)
+  let h = proc (c: proc (): int): int = c()
+  s[3] = h(g)
+  if s.len == 10 and s[3] == 5: symexTarget("hit")
+proc pquhd(p: seq[int]) =
+  if p.len < 4: return
+  var s = p
+  let g = proc (): int = (s.setLen(1); s.setLen(10); 5)
+  let h = proc (c: proc (): int): int = c()
+  s[3] = h(g)
+  if s.len == 10 and s[3] != 5: symexTarget("hit")
 suite "HRV-79o S2c: a parameter's capacity":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 1037
@@ -292,9 +410,33 @@ suite "HRV-79o S2c: a parameter's capacity":
     check pinFind(pqr, tLabel("hit")).status == sxSat
     check pinFind(pqx, tLabel("hit")).status == sxSat
     check pinFind(pqxd, tLabel("hit")).status == sxUnsat
-  test "a regrow past the entry length is not proven the same buffer":
-    pinDecline(pqu, capKey, ceCaptureByRefUnmodelled,
-               needle = "changed the length of the captured seq or replaced it")
+  test "a regrow past the entry length lands in the buffer the call left (HRV-79p)":
+    # Probed (scratchpad w7-p79probe probe/p79p.nim, log h79p-pr1.log; c and
+    # cpp, debug, release and ASan): `var s = p` has capacity `p.len`; the
+    # regrow to 10 moves the buffer when `p.len < 10` (capacity 10 or 12)
+    # and keeps it otherwise; the closure call runs first, so the store at
+    # 3 lands in the buffer it left, ASan clean; at L=12 the store at 11 is
+    # the spare slot of the kept buffer, unread. A `setLen` never lowers the
+    # capacity, so the index the entry length admitted is always inside.
+    check parseInt(symexWalkerVersion) >= 1039
+    check pinFind(pqu, tLabel("hit")).status == sxSat
+    check pinFind(pqud, tLabel("hit")).status == sxUnsat
+    check symexFind(pqu, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
+    check pinFind(pqus, tLabel("hit")).status == sxSat
+    check pinFind(pqusd, tLabel("hit")).status == sxUnsat
+  test "a direct call regrowing past the entry length (HRV-79p)":
+    # Probed (same probe, `pquh`): c stores into the grown buffer; cpp loads
+    # the address before `h(g)` and, when the regrow reallocated (p.len <
+    # 10), writes the freed buffer (ASan heap-use-after-free, the store
+    # lost). Which side happens depends on the entry capacity, which a
+    # parameter copy's record does not carry: cpp declines by name.
+    when defined(cpp):
+      pinDecline(pquh, capKey, ceCaptureByRefUnmodelled,
+                 needle = "changed the length of the captured seq or replaced it")
+    else:
+      check pinFind(pquh, tLabel("hit")).status == sxSat
+      check pinFind(pquhd, tLabel("hit")).status == sxUnsat
 
 # Native truth: scratchpad w7p/s3/pr.nim (run.sh, out.log), c and cpp, ASan,
 # Nim 2.2.10 orc, proc-local shape. a3 idx 3: len=3 cap=4 s[0]=0 s[2]=7, no

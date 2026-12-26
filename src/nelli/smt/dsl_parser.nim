@@ -6026,6 +6026,8 @@ proc parseRoutineBody(ctx: ParseCtx; n: NimNode; checkOpts: RoutineChecks;
   discard ctx.assertsOff.pop()
   withCheckDeclines(ctx, n, checkOpts, parsed)
 
+proc isNoReturnRoutine(sym: NimNode): bool
+
 proc lambdaSeqMoves(body: NimNode; captures: seq[string]):
     seq[tuple[dst, src: string; mv: AssignMove]] =
   ## RFC-0016 HRV-79o S4. The compiler's move analysis for a whole seq
@@ -6130,22 +6132,68 @@ proc lambdaSeqMoves(body: NimNode; captures: seq[string]):
     let owns = addrd or
       (val.kind in CallNodes and val.typeKind == ntySequence)
     if not owns: continue
-    # The last top-level statement mentioning `t` is `dst = t`.
+    # The one top-level `dst = t` (HRV-79p: not necessarily t's last mention).
     var j = -1
-    for k in countdown(list.len - 1, i + 1):
-      if mentions(list[k], t):
+    for k in i + 1 ..< list.len:
+      if assignFrom(list[k]).len > 0:
         j = k
         break
     if j < 0: continue
     let d = assignFrom(list[j])
-    if d.len == 0: continue
     var same = 0   # one `dst = t` in the body: the IR match is unambiguous
     for o in others:
       if o.parent.kind in {nnkAsgn, nnkFastAsgn} and o.parent[1] == o.node and
          o.parent[0].kind == nnkSym and macros.strVal(o.parent[0]) ==
            macros.strVal(list[j][0]):
         inc same
-    if same == 1: result.add (dst: d, src: strVal(t), mv: amSink)
+    if same != 1: continue
+    # RFC-0016 HRV-79p: `isLastRead` (injectdestructors) walks the CFG
+    # (`dfa`) from the use of `t` in `dst = t`: a path that reaches another
+    # use of `t` (any mention but a whole-assignment target: a read, a `var`
+    # argument under `nkHiddenAddr`, a path through it) before a whole
+    # redefinition makes it not the last read, so `=copy`; a path that meets
+    # `t = v` first, or leaves, does not. Decided only where that walk is
+    # plain: the first top-level statement after `dst = t` that mentions `t`
+    # is either `t = v` (`v` free of `t`: every path redefines first, so
+    # `=sink`), or holds no whole assignment to `t` and is reached on a
+    # path from `dst = t` (no `return`, `raise`, `break`, `continue` or
+    # `{.noreturn.}` call in it or in the statements between), so some path
+    # reaches its use: `=copy`. Inside a branch or a loop body that use is
+    # still on a path (`dfa` forks both arms and walks a loop body). Probed
+    # (c and cpp, nimcache, ASan): g1r, g1b, g1w emit `eqcopy`, capacity 4.
+    var k = -1
+    for q in j + 1 ..< list.len:
+      if mentions(list[q], t):
+        k = q
+        break
+    if k < 0:
+      result.add (dst: d, src: strVal(t), mv: amSink)
+      continue
+    proc wholeDef(x: NimNode): bool =
+      if x.kind in {nnkAsgn, nnkFastAsgn} and x[0].kind == nnkSym and x[0] == t:
+        return true
+      for c in x:
+        if wholeDef(c): return true
+      false
+    proc leaves(x: NimNode): bool =
+      if x.kind in {nnkReturnStmt, nnkRaiseStmt, nnkBreakStmt,
+                    nnkContinueStmt}:
+        return true
+      if x.kind in CallNodes and x.len > 0 and isNoReturnRoutine(x[0]):
+        return true
+      for c in x:
+        if leaves(c): return true
+      false
+    let ks = list[k]
+    if ks.kind in {nnkAsgn, nnkFastAsgn} and ks[0].kind == nnkSym and
+       ks[0] == t and not mentions(ks[1], t):
+      result.add (dst: d, src: strVal(t), mv: amSink)
+      continue
+    if wholeDef(ks): continue
+    var reached = not leaves(ks)
+    for q in j + 1 ..< k:
+      if leaves(list[q]): reached = false
+    if reached: result.add (dst: d, src: strVal(t), mv: amCopy)
 
 proc markSeqMoves(s: IRStmt;
                   moves: seq[tuple[dst, src: string; mv: AssignMove]]) =

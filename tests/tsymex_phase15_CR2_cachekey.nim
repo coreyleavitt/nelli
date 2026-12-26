@@ -2109,7 +2109,11 @@ suite "Phase 15 CR-2 — version bumps":
     ## takes the compiler's move analysis where its rule is plain: a cursor
     ## copied back keeps the buffer, the last read of an owning local sinks).
     check parseInt(symexWalkerVersion) >= 1038
-    check symexWalkerVersion == "1038"
+    ## RFC-0016 HRV-79p (1038->1039: an owning local read after `dst = t` is
+    ## `=copy`, a redefinition first `=sink`; a closure regrow past the entry
+    ## length lands in the buffer the call left).
+    check parseInt(symexWalkerVersion) >= 1039
+    check symexWalkerVersion == "1039"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

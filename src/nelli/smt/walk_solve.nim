@@ -4343,6 +4343,11 @@ proc querySolver*(ctx: Z3Context; roots: openArray[Z3Bool];
   ## and the Z3 version; `seqTheory = false` is `string_solver = none` on
   ## its `smt` stage, honoured on 5.1 and 4.13.4 alike (it replaces S8r's
   ## simple solver).
+  ## INT-43 slice 2c (arms parked in `nelli/smt/pipeline`): the qfnia
+  ## `nla2bv` SAT arm is restored (it gains a Z3 5.1 verdict); the qflia
+  ## ilp, pb, quasi-pb and bounded arms are not: restoring quasi-pb (the
+  ## only one any of the 28 inventory suites reaches) changed no verdict on
+  ## either Z3, so a restored arm would be dormant.
   ## RFC-0016 PRC-41b: `fmod` (an `fmodBits` circuit and no sequence term)
   ## runs on `fmodPipeline`.
   result = if fmod: newSolverFromTactic(ctx, fmodPipeline(ctx))

@@ -100,9 +100,47 @@ proc nelliQfbv*(ctx: Z3Context; seqTheory: bool): Z3Tactic =
                        andThen(tac(ctx, "bit-blast"), tac(ctx, "sat")), smt))
   withParams(andThen(pre, tail), main)
 
+proc nelliQfniaBv(ctx: Z3Context): Z3Tactic =
+  ## `mk_qfnia_bv_solver` (`qfnia_tactic.cpp:36-58`): the bit-blasting
+  ## solver `nla2bv` hands its goal to. Its `max_memory = 100` is dropped;
+  ## its `max_conflicts = 500` on the `sat` stage is Z3's own step bound.
+  let p = parms(ctx)
+  p.set("flat", false)
+  p.set("hi_div0", true)
+  p.set("elim_and", true)
+  p.set("blast_distinct", true)
+  let simp2 = parms(ctx)
+  simp2.set("local_ctx", true)
+  simp2.set("local_ctx_limit", 10_000_000)
+  let sat = parms(ctx)
+  sat.set("max_conflicts", 500)
+  withParams(chain(tac(ctx, "simplify"), tac(ctx, "propagate-values"),
+                   withParams(tac(ctx, "simplify"), simp2),
+                   tac(ctx, "max-bv-sharing"), tac(ctx, "bit-blast"),
+                   withParams(tac(ctx, "sat"), sat)), p)
+
+proc nelliQfniaSat(ctx: Z3Context): Z3Tactic =
+  ## `mk_qfnia_sat_solver` (`qfnia_tactic.cpp:94-106`): `nla2bv` to a
+  ## bounded bit-vector problem, then SAT; `fail-if-undecided` hands an
+  ## undecided result to the next alternative.
+  let hoist = parms(ctx)
+  hoist.set("hoist_mul", true)
+  let nla = parms(ctx)
+  nla.set("nla2bv_max_bv_size", 64)
+  chain(withParams(tac(ctx, "simplify"), hoist),
+        withParams(tac(ctx, "nla2bv"), nla),
+        orElse(nelliQfniaBv(ctx), tacticSkip(ctx)),
+        tac(ctx, "fail-if-undecided"))
+
 proc nelliQfnia*(ctx: Z3Context; seqTheory: bool): Z3Tactic =
-  ## `qfnia_tactic.cpp:61-134` without its `max_memory` stages and
-  ## `try_for` alternatives: the preamble, then `simplify [som]; smt`.
+  ## `qfnia_tactic.cpp:61-134`: the preamble, then `or_else(sat arm,
+  ## simplify [som]; smt)`. Deleted: `cofactor-term-ite` (`max_memory = 20`,
+  ## no step bound), the `max_memory = 100` on the sat arm's bit-blast and
+  ## sat, and the `try_for` stages (2000 ms smt, 3000 ms nlsat). The sat arm
+  ## (`nla2bv`, then SAT with Z3's own `max_conflicts = 500`) is restored
+  ## because it gains a verdict (INT-43 slice 2c: Z3 5.1
+  ## `s8bp_isolation` "the walks reached every step"); no bound is invented
+  ## for a deleted `try_for`, and the nlsat stage (no inventory query) stays out.
   let ctxSimp = parms(ctx)
   ctxSimp.set("max_depth", 30)
   ctxSimp.set("max_steps", 5_000_000)
@@ -112,19 +150,28 @@ proc nelliQfnia*(ctx: Z3Context; seqTheory: bool): Z3Tactic =
   simp.set("local_ctx_limit", 10_000_000)
   let som = parms(ctx)
   som.set("som", true)
-  chain(tac(ctx, "simplify"), tac(ctx, "propagate-values"),
-        tac(ctx, "solve-eqs"),
-        withParams(tac(ctx, "ctx-simplify"), ctxSimp),
-        withParams(tac(ctx, "simplify"), simp),
-        tac(ctx, "elim-uncnstr"),
-        tac(ctx, "lia2card"),
-        tac(ctx, "card2bv"),
-        withParams(tac(ctx, "simplify"), som),
-        nelliSmtStage(ctx, seqTheory))
+  andThen(
+    chain(tac(ctx, "simplify"), tac(ctx, "propagate-values"),
+          tac(ctx, "solve-eqs"),
+          withParams(tac(ctx, "ctx-simplify"), ctxSimp),
+          withParams(tac(ctx, "simplify"), simp),
+          tac(ctx, "elim-uncnstr"),
+          tac(ctx, "lia2card"),
+          tac(ctx, "card2bv")),
+    orElse(nelliQfniaSat(ctx),
+           andThen(withParams(tac(ctx, "simplify"), som),
+                   nelliSmtStage(ctx, seqTheory))))
 
 proc nelliQflia*(ctx: Z3Context; seqTheory: bool): Z3Tactic =
-  ## `qflia_tactic.cpp:211-240` without its two `try_for` alternatives:
-  ## `using_params(main, preamble; simplify [arith_lhs]; smt)`.
+  ## `qflia_tactic.cpp:211-240` without its ilp, pb, quasi-pb and bounded
+  ## arms and its `try_for` alternatives: `using_params(main, preamble;
+  ## simplify [arith_lhs]; smt)`. INT-43 slice 2c measured them (28 inventory
+  ## suites, Z3 5.1 and 4.13.4, with and without each arm restored): ilp is
+  ## reached by no query, pb by none (`is-pb` goals are `is-propositional`
+  ## and take `qffd`), quasi-pb by 2 (`s8ad_remainder`) and restoring it
+  ## moves no verdict on either Z3, and the bounded arm is reached only
+  ## after quasi-pb fails (it does not on those 2). A restored arm that
+  ## changes nothing is dormant, so none is restored.
   let main = parms(ctx)
   main.set("elim_and", true)
   main.set("som", true)

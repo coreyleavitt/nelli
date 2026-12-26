@@ -1416,14 +1416,17 @@ type ExpVerdict = object
   injects: seq[ExpDef]   ## the definitions the reached templates' bodies hold
   reached: seq[string]   ## the names of the templates the closure reached
 
-var expScopes {.compileTime.}: Table[string, ExpScope]
-var expScopeWork {.compileTime.}: Table[string, ExpScope]
+var expScopes {.compileTime.}: Table[int, ExpScope]
+  ## Keyed by `pathId(normalPath(raw))`.
+var expScopeWork {.compileTime.}: Table[int, ExpScope]
 var expScopeActive {.compileTime.}: seq[string]
 var expScopeTaint {.compileTime.}: int
   ## A lookup into a scope under construction (its own fixpoint, or an import
   ## cycle): the verdict that made it is not the final scope's.
-var expVerdicts {.compileTime.}: Table[string, ExpVerdict]
-var expActive {.compileTime.}: seq[string]
+type ExpVKey = (int, int, int, int)
+  ## (module id, root id, name id, closed flag), ids from `pathId`.
+var expVerdicts {.compileTime.}: Table[ExpVKey, ExpVerdict]
+var expActive {.compileTime.}: seq[ExpVKey]
 var expCycleTaint {.compileTime.}: int
   ## A closure met on its own cycle is judged by the cycle's other members:
   ## the truncated verdict is never cached as complete.
@@ -1431,7 +1434,7 @@ var expCycleTaint {.compileTime.}: int
 const expansionDepthCap = 16
 
 var expCapHits {.compileTime.}: int
-var expCapVerdicts {.compileTime.}: Table[string, ExpVerdict]
+var expCapVerdicts {.compileTime.}: Table[(ExpVKey, int), ExpVerdict]
   ## A verdict that rests on the read depth holds for the depth it was reached
   ## at only: keyed by it, never taken for the callee's own.
 
@@ -1857,8 +1860,8 @@ proc expScopeNow(raw: string): ExpScope =
   ## The scope of the module at `raw` as the lookups see it now: settled, or
   ## the working one under construction (the round before), or none. No
   ## taint: the lookups of the same closure take it.
-  let key = normalPath(raw)
-  if key in expScopes: expScopes[key] else: expScopeWork.getOrDefault(key)
+  let kid = pathId(normalPath(raw))
+  if kid in expScopes: expScopes[kid] else: expScopeWork.getOrDefault(kid)
 
 proc identity(eff: StackEff): bool =
   ## The effect leaves the option stack as it found it at every point: no
@@ -1942,9 +1945,10 @@ proc expClosure(name, modRaw, root: string; depth: int; at = -1): ExpVerdict =
   let rsc = expScopeNow(root)
   let pos = if at >= 0 and rsc.open.len > 0 and at < rsc.openOrd: "|closed"
             else: ""
-  let vkey = normalPath(modRaw) & "|" & normalPath(root) & "|" & name & pos
+  let vkey: ExpVKey = (pathId(normalPath(modRaw)), pathId(normalPath(root)),
+                       pathId(name), if pos.len > 0: 1 else: 0)
   if vkey in expVerdicts: return expVerdicts[vkey]
-  let ckey = vkey & "@" & $depth
+  let ckey = (vkey, depth)
   if ckey in expCapVerdicts: return expCapVerdicts[ckey]
   if vkey in expActive:
     inc expCycleTaint          # a cycle: the others on it judge it
@@ -2224,10 +2228,11 @@ proc expScopeOf(raw: string): ExpScope =
   ## read whole. Under construction, the working scope answers its own
   ## lookups, and a module that imports it in a cycle meets it open.
   let key = normalPath(raw)
-  if key in expScopes: return expScopes[key]
+  let kid = pathId(key)
+  if kid in expScopes: return expScopes[kid]
   if key in expScopeActive:
     inc expScopeTaint
-    result = expScopeWork.getOrDefault(key)
+    result = expScopeWork.getOrDefault(kid)
     if expScopeActive[^1] != key and result.open.len == 0:
       result.open = "an import cycle through `" & raw.extractFilename & "`"
     return
@@ -2237,7 +2242,7 @@ proc expScopeOf(raw: string): ExpScope =
   if ast == nil: ast = bodyAstOf(raw)
   if ast == nil:
     sc.open = "`" & raw.extractFilename & "` cannot be read"
-    expScopes[key] = sc
+    expScopes[kid] = sc
     return sc
   if m.unknown.len > 0: sc.open = m.unknown
   for ev in m.events:
@@ -2246,7 +2251,7 @@ proc expScopeOf(raw: string): ExpScope =
   expScopeActive.add key
   var rounds = 0
   while true:
-    expScopeWork[key] = sc
+    expScopeWork[kid] = sc
     var next = sc
     next.defs = initTable[string, seq[ExpDef]]()
     next.entries = @[]
@@ -2298,8 +2303,8 @@ proc expScopeOf(raw: string): ExpScope =
       sc.open = "its statement at line " & $e.first & " is " & e.why
       sc.openOrd = e.ord
   discard expScopeActive.pop()
-  expScopeWork.del key
-  expScopes[key] = sc
+  expScopeWork.del kid
+  expScopes[kid] = sc
   sc
 
 proc expJudgeStmt(n: NimNode; root: string; reached: var seq[string];
@@ -2637,19 +2642,19 @@ const expOrderKinds = {nnkCall, nnkCommand, nnkCallStrLit, nnkIdent, nnkSym,
 const expSpanBucket = 64
   ## Lines per bucket of the span index below.
 
-var expSpanBuilt {.compileTime.}: Table[string, int]
+var expSpanBuilt {.compileTime.}: Table[int, int]
   ## Per settled scope (by its module's key), the entry count its index was
   ## built from.
-var expSpanBuckets {.compileTime.}: Table[string, seq[int]]
-  ## `key|file|bucket`: the positions in the scope's `entries`, in order, of
+var expSpanBuckets {.compileTime.}: Table[(int, int, int), seq[int]]
+  ## `(key id, file id, bucket)`: the positions in the scope's `entries`, in order, of
   ## the entries of `file` whose span touches the bucket.
-var expSpanFiles {.compileTime.}: Table[string, bool]
-  ## `key|file`: the scope holds an entry of `file`.
-var expOpenerList {.compileTime.}: Table[string, seq[int]]
+var expSpanFiles {.compileTime.}: Table[(int, int), bool]
+  ## `(key id, file id)`: the scope holds an entry of `file`.
+var expOpenerList {.compileTime.}: Table[int, seq[int]]
   ## Per settled scope, the positions of its entries that are order openers
   ## (`expOrderOpener` names a reason), in order.
 
-proc expSpanIndex(key: string; sc: ExpScope) =
+proc expSpanIndex(key: int; sc: ExpScope) =
   ## Index the entries of a SETTLED scope by file and line bucket, once: the
   ## per-routine questions below ask for the entries spanning one line, and
   ## each used to walk every entry of the module, all in one compile-time VM
@@ -2657,11 +2662,11 @@ proc expSpanIndex(key: string; sc: ExpScope) =
   if expSpanBuilt.getOrDefault(key, -1) == sc.entries.len: return
   for i in 0 ..< sc.entries.len:
     let e = sc.entries[i]
-    expSpanFiles[key & "|" & e.file] = true
+    expSpanFiles[(key, pathId(e.file))] = true
     var b = e.first div expSpanBucket
     let bl = e.last div expSpanBucket
     while b <= bl:
-      expSpanBuckets.mgetOrPut(key & "|" & e.file & "|" & $b, @[]).add i
+      expSpanBuckets.mgetOrPut((key, pathId(e.file), b), @[]).add i
       inc b
   expSpanBuilt[key] = sc.entries.len
 
@@ -2669,27 +2674,27 @@ proc expSpanning(root: string; sc: ExpScope; file: string;
                  line: int): seq[int] =
   ## The positions in `sc.entries`, in order, of the entries of `file` with
   ## `first <= line <= last`: what a walk of every entry answers.
-  let key = normalPath(root)
+  let key = pathId(normalPath(root))
   if key notin expScopes:
     for i in 0 ..< sc.entries.len:
       let e = sc.entries[i]
       if e.file == file and e.first <= line and line <= e.last: result.add i
     return
   expSpanIndex(key, sc)
-  for i in expSpanBuckets.getOrDefault(key & "|" & file & "|" &
-                                       $(line div expSpanBucket)):
+  for i in expSpanBuckets.getOrDefault((key, pathId(file),
+                                        line div expSpanBucket)):
     let e = sc.entries[i]
     if e.first <= line and line <= e.last: result.add i
 
 proc expHasFile(root: string; sc: ExpScope; file: string): bool =
   ## The scope holds an entry of `file`.
-  let key = normalPath(root)
+  let key = pathId(normalPath(root))
   if key notin expScopes:
     for e in sc.entries:
       if e.file == file: return true
     return false
   expSpanIndex(key, sc)
-  key & "|" & file in expSpanFiles
+  (key, pathId(file)) in expSpanFiles
 
 proc expEntriesSpanning(root, file: string; rootScope: ExpScope;
                         line: int): seq[ExpEntry] =
@@ -2708,7 +2713,7 @@ proc expOpeners(root: string; sc: ExpScope): seq[int] =
   ## The positions of `sc`'s order openers, in order: a spine entry that is no
   ## push or pop pragma, of an order kind, for which `expOrderOpener` gives a
   ## reason. Settled scopes only are kept.
-  let key = normalPath(root)
+  let key = pathId(normalPath(root))
   if key in expOpenerList and expSpanBuilt.getOrDefault(key, -1) == sc.entries.len:
     return expOpenerList[key]
   # As `expClosure`: a lookup into a scope under construction is the taint

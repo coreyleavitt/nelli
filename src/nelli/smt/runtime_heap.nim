@@ -800,13 +800,12 @@ proc multiBadStore(ctx: Z3Context; p: Path; ty: IRType; refAst: Z3AnyAst;
   ## whose heap does not exist writes nothing (the flag is false there); one
   ## whose heap exists is overwritten (a write of a bool resets it).
   let boolTy = IRType(kind: itBool)
-  let refSort = allocRefSort(ctx, ty)
   for xi in 0 ..< ty.mvAxes.len:
     if xi >= v.mvAxes.len or ty.mvAxes[xi].parentTags.len == 0: continue
     let key = badByteKey(ty, xi)
     let b = v.mvAxes[xi].badByte
     if b.isNone and not p.heaps.hasKey(key): continue
-    let cell = heapCellArrays(ctx, p, key, refSort, boolTy)
+    let cell = heapCellArrays(ctx, p, key, allocRefSort(ctx, ty), boolTy)
     for c in heapCellStore(ctx, cell, refAst,
                            SymVal(kind: svBool, bo: (if b.isSome: b.get
                                                      else: mkBool(false))),
@@ -818,12 +817,11 @@ proc multiBadLoad(ctx: Z3Context; p: Path; ty: IRType; refAst: Z3AnyAst;
   ## `multiBadStore`'s inverse: an axis whose flag heap exists on `p` carries
   ## the cell's flag; every other has none.
   let boolTy = IRType(kind: itBool)
-  let refSort = allocRefSort(ctx, ty)
   for xi in 0 ..< ty.mvAxes.len:
     if xi >= v.mvAxes.len or ty.mvAxes[xi].parentTags.len == 0: continue
     let key = badByteKey(ty, xi)
     if not p.heaps.hasKey(key): continue
-    let cell = heapCellArrays(ctx, p, key, refSort, boolTy)
+    let cell = heapCellArrays(ctx, p, key, allocRefSort(ctx, ty), boolTy)
     let sv = heapCellSelect(ctx, cell, refAst, boolTy)
     if sv.kind == svBool: v.mvAxes[xi].badByte = some(sv.bo)
 

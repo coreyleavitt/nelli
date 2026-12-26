@@ -19,7 +19,7 @@ proc pragmaName(p: NimNode): string {.compileTime.} =
   of nnkIdent, nnkSym: p.strVal
   of nnkExprColonExpr, nnkCall:
     (if p[0].kind in {nnkIdent, nnkSym}: p[0].strVal else: "")
-  else: ""
+  else: ""  # k2: n/a: a pragma with no name matches none of the names the callers test, so it stays on the wrapper as written (a compile-time restatement, no symex verdict)
 
 const foreignKeep = ["importc", "importcpp", "dynlib", "nodecl", "header",
                      "cdecl", "stdcall", "fastcall", "noconv", "safecall",

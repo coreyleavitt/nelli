@@ -348,6 +348,12 @@ jobs:
           foreach ($row in $top) { $summary += "| $($row.Suite) | $($row.Sec) |" }
           Write-Host ($summary -join "`n")
           if ($env:GITHUB_STEP_SUMMARY) { Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ($summary -join "`n") }
+          # The universe job names these when its join fails (scripts/
+          # universe-join.sh): a suite that failed or did not run leaves cells
+          # no record evidences, and the join log alone shows only the cells.
+          if ($failed.Count -gt 0 -or $notRun.Count -gt 0) {
+            Set-Content -Path (Join-Path $pinDir "shard-$($env:SHARD_IDX).failed.txt") -Value (@($failed) + @($notRun | ForEach-Object { "$_ (not run)" }))
+          }
           $bad = $false
           if ($failed.Count -gt 0) {
             Write-Host "FAILED: $($failed -join ', ')"
@@ -564,12 +570,14 @@ jobs:
           if ($c.Code -ne 0) {
             Write-TestFailure -Name $suite -Code $c.Code -Tail $c.Tail -Phase compile
             Write-Host "FAILED: $suite (compile)"
+            Set-Content -Path (Join-Path $pinDir "scan-$suite.failed.txt") -Value "$suite (compile)"
             exit 1
           }
           $r = Invoke-WithTail { & (Join-Path (Get-Location) "tests/$suite.exe") }
           if ($r.Code -ne 0) {
             Write-TestFailure -Name $suite -Code $r.Code -Tail $r.Tail -Phase run
             Write-Host "FAILED: $suite"
+            Set-Content -Path (Join-Path $pinDir "scan-$suite.failed.txt") -Value $suite
             exit 1
           }
 

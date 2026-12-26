@@ -156,6 +156,7 @@ jobs:
         shell: bash
         env:
           REGEXES_JSON: ${{ needs.derive.outputs.regexes_json }}
+          SHARDS_JSON: ${{ needs.derive.outputs.shards_json }}
           SHARD: ${{ matrix.shard }}
           BACKEND: ${{ matrix.leg == 'cpp' && 'cpp' || 'c' }}
         run: |
@@ -173,6 +174,16 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           echo "shard $SHARD wall time: $(( SECONDS - start )) s"
+          printf '%s' "$SHARDS_JSON" | jq -r --arg s "$SHARD" '.[$s][]' > "$RUNNER_TEMP/sweep/expected-$SHARD.txt"
+          # The universe job names these when its join fails (scripts/universe-join.sh):
+          # a suite that failed or did not run leaves cells no record evidences.
+          # One name per line, "<suite> (not run)" for a suite with no result line.
+          mkdir -p "$RUNNER_TEMP/sweep/shard-$SHARD.log.pins"
+          awk 'NF >= 3 { n = $3; sub(/^.*\//, "", n); sub(/\.nim$/, "", n); print $1, n }' "$RUNNER_TEMP/sweep/shard-$SHARD.log" > "$RUNNER_TEMP/sweep/lines-$SHARD.txt"
+          awk '$1 != "0" && $1 != "skip" { print $2 }' "$RUNNER_TEMP/sweep/lines-$SHARD.txt" | LC_ALL=C sort -u > "$RUNNER_TEMP/sweep/red-$SHARD.txt"
+          awk '{ print $2 }' "$RUNNER_TEMP/sweep/lines-$SHARD.txt" | LC_ALL=C sort -u > "$RUNNER_TEMP/sweep/ran-$SHARD.txt"
+          { cat "$RUNNER_TEMP/sweep/red-$SHARD.txt"; LC_ALL=C sort -u "$RUNNER_TEMP/sweep/expected-$SHARD.txt" | LC_ALL=C comm -23 - "$RUNNER_TEMP/sweep/ran-$SHARD.txt" | sed 's/$/ (not run)/'; } > "$RUNNER_TEMP/sweep/shard-$SHARD.log.pins/shard-$SHARD.failed.txt"
+          [ -s "$RUNNER_TEMP/sweep/shard-$SHARD.log.pins/shard-$SHARD.failed.txt" ] || rm -f "$RUNNER_TEMP/sweep/shard-$SHARD.log.pins/shard-$SHARD.failed.txt"
           exit "$rc"
 
       - name: Upload the shard log and sidecars
@@ -269,6 +280,13 @@ jobs:
           $min = [math]::Round($clock.Elapsed.TotalMinutes, 1)
           $sum = @("### msvc shard $($env:SHARD_IDX): $min min, $($res.Count) of $($tests.Count) suites run", '```') + (Get-Content "$log.summary") + '```'
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ($sum -join "`n")
+          # The universe job names these when its join fails (scripts/
+          # universe-join.sh): a suite that failed or did not run leaves cells
+          # no record evidences, and the join log alone shows only the cells.
+          $failedNames = @($fail | ForEach-Object { ($_ -split ' ')[2] -replace '^tests/', '' -replace '\.nim$', '' })
+          if ($failedNames.Count -gt 0 -or $notRun.Count -gt 0) {
+            Set-Content -Path (Join-Path $pinDir "shard-$($env:SHARD_IDX).failed.txt") -Value (@($failedNames) + @($notRun | ForEach-Object { "$_ (not run)" }))
+          }
           if ($notRun.Count -gt 0) { Write-Host "NOT RUN (stopped at $stopMin min): $($notRun -join ', ')"; exit 1 }
 
       - name: Upload the shard log and sidecars

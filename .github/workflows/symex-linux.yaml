@@ -132,6 +132,15 @@ jobs:
           echo "shard $SHARD wall time: $(( SECONDS - start )) s"
           bash scripts/check-linux-allowlist.sh --self-test || exit 1
           printf '%s' "$SHARDS_JSON" | jq -r --arg s "$SHARD" '.[$s][]' > "$RUNNER_TEMP/sweep/expected-$SHARD.txt"
+          # The universe job names these when its join fails (scripts/universe-join.sh):
+          # a suite that failed or did not run leaves cells no record evidences.
+          # One name per line, "<suite> (not run)" for a suite with no result line.
+          mkdir -p "$RUNNER_TEMP/sweep/shard-$SHARD.log.pins"
+          awk 'NF >= 3 { n = $3; sub(/^.*\//, "", n); sub(/\.nim$/, "", n); print $1, n }' "$RUNNER_TEMP/sweep/shard-$SHARD.log" > "$RUNNER_TEMP/sweep/lines-$SHARD.txt"
+          awk '$1 != "0" && $1 != "skip" { print $2 }' "$RUNNER_TEMP/sweep/lines-$SHARD.txt" | LC_ALL=C sort -u > "$RUNNER_TEMP/sweep/red-$SHARD.txt"
+          awk '{ print $2 }' "$RUNNER_TEMP/sweep/lines-$SHARD.txt" | LC_ALL=C sort -u > "$RUNNER_TEMP/sweep/ran-$SHARD.txt"
+          { cat "$RUNNER_TEMP/sweep/red-$SHARD.txt"; LC_ALL=C sort -u "$RUNNER_TEMP/sweep/expected-$SHARD.txt" | LC_ALL=C comm -23 - "$RUNNER_TEMP/sweep/ran-$SHARD.txt" | sed 's/$/ (not run)/'; } > "$RUNNER_TEMP/sweep/shard-$SHARD.log.pins/shard-$SHARD.failed.txt"
+          [ -s "$RUNNER_TEMP/sweep/shard-$SHARD.log.pins/shard-$SHARD.failed.txt" ] || rm -f "$RUNNER_TEMP/sweep/shard-$SHARD.log.pins/shard-$SHARD.failed.txt"
           crc=0
           bash scripts/check-linux-allowlist.sh tests/0016-allowlist/linux-host-known-red.txt \
             "$RUNNER_TEMP/sweep/expected-$SHARD.txt" "$RUNNER_TEMP/sweep/shard-$SHARD.log" \

@@ -2138,6 +2138,12 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 1023
     # RFC-0016 WIN-F3b (1023->1026): the byte image drops the identity of a whole cell and an int2bv leaf reads back as its Int term. The same values, a different query.
     check parseInt(symexWalkerVersion) >= 1026
+    # RFC-0016 WIN-F3a (1000->1004): a refuted candidate through a `{.symexOpaque.}` call is re-solved under the replay child's samples of the call. Verdicts change (sxUnknown -> sxSat/sxRaised).
+    check parseInt(symexWalkerVersion) >= 1004
+    # RFC-0016 WIN-F3e (1004->1020): a bodiless C `{.symexOpaque.}` callee is observed in the replay child. Verdicts change (sxUnknown -> sxSat/sxRaised).
+    check parseInt(symexWalkerVersion) >= 1020
+    # RFC-0016 WIN-F3f (1020->1022): a bodiless `importcpp` or `dynlib` `{.symexOpaque.}` callee is observed too. Verdicts change (sxUnknown -> sxSat).
+    check parseInt(symexWalkerVersion) >= 1022
     # RFC-0016 WIN-F3b (1026->1028): a float or integer width is the `fmtPad:` text, whose fill count a comparison with a literal reads off the slice the body equals. The same values, a different query.
     check symexWalkerVersion == "1028"
 

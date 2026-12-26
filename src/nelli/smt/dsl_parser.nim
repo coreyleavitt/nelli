@@ -6664,7 +6664,29 @@ proc hasSymexOpaquePragma(calleeSym: NimNode): bool =
   ## Use this to bring user-defined IO procs, FFI wrappers, or
   ## intentionally-uninterpreted primitives under symex without
   ## hand-extending the registry.
-  hasSymexPragma(calleeSym, "symexOpaque")
+  hasSymexPragma(calleeSym, "symexOpaque") or
+    hasSymexPragma(calleeSym, "symexOpaqueMarker")   # RFC-0016 WIN-F3a
+
+proc opaqueScanImpl*(impl: NimNode): NimNode =
+  ## RFC-0016 WIN-F3a. `{.symexOpaque.}` wraps a routine: its own body moves
+  ## into a nested proc `symexOpaqueBody` (first statement of the wrapper),
+  ## and the wrapper's remaining statements are the observer of
+  ## `engine/opaque_observe.nim`. Every scan that reads what the callee's body
+  ## may do (effects, raises, Defects, whether a formal stays local) reads the
+  ## NESTED proc, or the observer's own global writes and arithmetic would be
+  ## the callee's. `impl` itself for any other routine.
+  if impl == nil or impl.kind != nnkProcDef or impl.len <= 6 or
+     impl[6].kind != nnkStmtList or impl[6].len < 2: return impl
+  var marked = false
+  if impl[4].kind == nnkPragma:
+    for p in impl[4]:
+      if p.kind in {nnkIdent, nnkSym} and p.strVal == "symexOpaqueMarker":
+        marked = true
+  if not marked: return impl
+  for c in impl[6]:
+    if c.kind == nnkProcDef and c[0].kind in {nnkSym, nnkIdent} and
+       c[0].strVal == "symexOpaqueBody": return c
+  impl
 
 proc hasSymexTransparentPragma(calleeSym: NimNode): bool =
   ## Issue #163 — the STRONGER sibling of `{.symexOpaque.}`. A proc marked
@@ -7299,7 +7321,7 @@ proc scanOpaqueEffects(n: NimNode; acc: var OpaqueEffects;
       seen.add n
       if declaredInMarkers(n): return   # RFC-0005 batch 11
       block:
-        let impl = resolveRoutineOrLambdaImpl(n)   # RFC-0016 W3-z R8
+        let impl = opaqueScanImpl(resolveRoutineOrLambdaImpl(n))   # RFC-0016 W3-z R8, WIN-F3a
         if impl == nil:
           acc.notInert("`" & macros.strVal(n) & "` has no body to read")
           return
@@ -7460,6 +7482,9 @@ proc opaqueRaiseTypes(calleeSym: NimNode; ctx: ParseCtx): seq[string] =
   ## arm). Before S8ax an inert opaque call never raised:
   ## `try: boom(v) except ValueError: ...` was a false `sxUnsat`, and a
   ## target after a call that always raises a false `sxSat`.
+  # RFC-0016 WIN-F3a: a wrapped routine's list is the WRAPPER's, which is its
+  # nested proc's: the observer raises nothing catchable (measured: the
+  # nested proc's own list reads `UncomputedEffects`).
   let lst =
     try: getRaisesList(calleeSym)
     except CatchableError: newEmptyNode()
@@ -8157,7 +8182,8 @@ proc runRoutineDef(sym: NimNode): NimNode =
   let impl =
     try: sym.getImpl
     except CatchableError: return nil
-  if impl.kind in RoutineNodes - {nnkTemplateDef, nnkMacroDef}: impl
+  if impl.kind in RoutineNodes - {nnkTemplateDef, nnkMacroDef}:
+    opaqueScanImpl(impl)   # RFC-0016 WIN-F3a: a wrapped routine's own body
   else: nil
 
 type FloatCheckMemo = seq[tuple[def: NimNode; on: set[CheckOption]]]
@@ -8438,7 +8464,7 @@ proc opaqueDefectScan(calleeSym: NimNode; ctx: ParseCtx): OpaqueScan =
   ## body at all is foreign code: no Defect, and "may be undefined".
   var seen = @[calleeSym]
   var memo: FloatCheckMemo
-  let impl = resolveRoutineOrLambdaImpl(calleeSym)   # RFC-0016 W3-z R8
+  let impl = opaqueScanImpl(resolveRoutineOrLambdaImpl(calleeSym))   # RFC-0016 W3-z R8, WIN-F3a
   if impl == nil or impl.len <= 6 or impl[6].kind == nnkEmpty:
     result.noteUndefined admitDefined(aoCall, ocOpaqueBody, dsOpaque), anyProfile
     return
@@ -8575,6 +8601,18 @@ proc isBodilessForeign(calleeSym: NimNode): bool =
   if calleeSym.kind != nnkSym: return false
   let impl = resolveRoutineImpl(calleeSym)  ## RFC-parser-normalization N2
   if impl == nil or impl.kind notin walkableRoutineKinds: return false
+  # RFC-0016 WIN-F3e: `{.symexOpaque.}` over a bodiless C routine wraps it
+  # (its foreign declaration is the nested proc), and it is still a body
+  # outside Nim.
+  let scan = opaqueScanImpl(impl)
+  if scan != impl:
+    if scan[6].kind != nnkEmpty or scan[4].kind != nnkPragma: return false
+    for p in scan[4]:
+      let head = if p.kind in {nnkExprColonExpr, nnkCall} and p.len > 0: p[0]
+                 else: p
+      if head.kind in {nnkIdent, nnkSym} and
+         head.strVal in foreignImportPragmas: return true
+    return false
   if impl[6].kind != nnkEmpty or hasBorrowPragma(impl): return false
   if distinctParamOf(impl).len > 0: return false
   for name in foreignImportPragmas:
@@ -11683,7 +11721,7 @@ proc ptrFormalShape(callee: NimNode; idx: int; seen: var seq[string];
   let key = macros.strVal(callee) & "@" & callee.lineInfo & "#" & $idx
   if key in seen: return true
   seen.add key
-  let impl = resolveRoutineImpl(callee)
+  let impl = opaqueScanImpl(resolveRoutineImpl(callee))   # RFC-0016 WIN-F3a
   if impl == nil or impl.len < 7: return false
   let formal = impl[3]
   if formal.kind != nnkFormalParams: return false
@@ -11738,7 +11776,7 @@ proc viewFormalShape(callee: NimNode; idx: int; seen: var seq[string];
   let key = macros.strVal(callee) & "@" & callee.lineInfo & "#v" & $idx
   if key in seen: return true
   seen.add key
-  let impl = resolveRoutineImpl(callee)
+  let impl = opaqueScanImpl(resolveRoutineImpl(callee))   # RFC-0016 WIN-F3a
   if impl == nil or impl.len < 7: return false
   let formal = impl[3]
   if formal.kind != nnkFormalParams: return false
@@ -21458,7 +21496,7 @@ proc procSeqGlobalScanWhy(sq: NimNode; why: var string): ProcSeqScan =
         return
     for c in n: scan(c, n)
   for r in walked:
-    let impl = r.getImpl
+    let impl = opaqueScanImpl(r.getImpl)   # RFC-0016 WIN-F3a: not the wrapper
     if impl.kind notin RoutineNodes or impl.len < 7: continue
     if countSymUses(impl[6], sq) == 0: continue
     if procArrayUsedInNested(impl[6], sq, false):
@@ -46862,7 +46900,10 @@ proc routeBodyOf(r: NimNode): RouteBody =
   if key in routeBodies: return routeBodies[key]
   # Not `resolveRoutineImpl`, whose walkable routines leave out an iterator and
   # a converter: they run all the same.
-  let impl = r.getImpl
+  # RFC-0016 WIN-F3a: a `{.symexOpaque.}` wrapper runs its nested body; its
+  # observer (replay child only, its own state and `OpaqueSample`) reaches no
+  # user global, so the route is the nested body's.
+  let impl = opaqueScanImpl(r.getImpl)
   if impl.kind notin RoutineNodes or impl.len <= 6 or
      (impl[6].kind == nnkEmpty and not routeHasPragma(impl, "borrow")):
     result.open = "`" & macros.strVal(r) & "` has no body to read"

@@ -43,6 +43,7 @@ import nelli
 import nelli/symex
 import nelli/smt/canonicalize
 import nelli/smt/check_options
+from nelli/smt/dsl_parser import opaqueScanImpl
 import nelli/smt/errorkind
 import ./s8cu_helpers
 
@@ -112,7 +113,9 @@ proc sutString(v: int) =
 macro stepUnreadable(fn: typed): bool =
   ## Does the opaque scan find a check push in `fn`'s typed body
   ## (`check_options.bodyCheckPragma`), the `findIt` step not read through?
-  let impl = fn.getImpl
+  # RFC-0016 WIN-F3a: `symexOpaque` wraps the body in a nested proc; the
+  # engine's scan reads that nested body (`opaqueScanImpl`), so does the probe.
+  let impl = opaqueScanImpl(fn.getImpl)
   newLit(bodyCheckPragma(impl[6], impl) != nil)
 
 template verdict(fn: untyped; trustedWant: bool; kinds: set[UbKind]) =

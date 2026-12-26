@@ -96,6 +96,8 @@ import ./thread_state
 export thread_state.releaseSymexThreadState
 
 import ./engine/markers as symexMarkers
+import ./engine/opaque_pragma   ## RFC-0016 WIN-F3a
+export opaque_pragma.symexOpaque, opaque_pragma.symexOpaqueMarker
 export symexMarkers.SymexCaptureCtx,
        symexMarkers.symexCapture,
        symexMarkers.symexCaptureBegin,
@@ -346,7 +348,9 @@ macro symexForAll*(s: typed, fn: typed,
 ## `gaps()` on the result names the call and its class, which is the lever
 ## (model the callee, or prove it irrelevant with `{.symexTransparent.}`).
 ## Outside symex the pragma is a no-op and the proc executes normally.
-template symexOpaque*() {.pragma.}
+##
+## RFC-0016 WIN-F3a. `symexOpaque` is a macro pragma (`engine/opaque_pragma.nim`)
+## that also records the call's inputs and effect inside a replay child.
 
 ## Issue #163 user-extension hook, and the one to reach for first for a
 ## logging/metrics/tracing call: attach to a VOID proc that cannot change

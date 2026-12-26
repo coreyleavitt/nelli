@@ -6918,3 +6918,39 @@ source = "WIN-F2"
 evidence = "Probe (a scratch test, not committed) on eos in `localhost/nelli-dev:z3-4.13.4-parity`, cpp: `FULLVER 4.13.4.0`, `STATUS sxUnknown`, `REPLAY rsNotNeeded`, `ERR feHostUnadmitted | no verified build row covers this build under z3=4.13.4 [field: row]`. The pins that name it are `tsymex_0016_k5a_profile` (admitHost cpp under 4.13.4 refuses with bfRow) and, new here, the `tsymex_0016_k5b_refusals` test `cpp under Z3 4.13.4 is no row (WIN-F5)`, which records the refusal through `pinAdmission` on `build:profile/unprojectable` and asserts the cpp build half and the 5.1 host half admit. Not run: the four suites on cpp under 4.13.4 (they fail by the same decline), c 5.1 audits (no product change)."
 cells = []
 pins = ["tsymex_0016_k5a_profile", "tsymex_0016_k5b_refusals"]
+
+[[row]]
+id = "WIN-F3a"
+table = "5.8c"
+title = "A hit through an opaque call's havocked cell is decided by the solver's model choice: hrv09h o1/o2 and hrv09c e1 confirm on Z3 5.1 and are refuted (`roRefuted`, `sxUnknown`) on 4.13.4"
+class = "precision (a candidate the replay refutes on one model and confirms on another; the same program, the same inputs natively)"
+state = "closed"
+note = "`ext(b) {.symexOpaque.}` writes `b.v = 7`; the walk havocs the cell (`feOpaqueEffectHavoc`, a fresh constant per occurrence and cell) and the replay must confirm the candidate, so the verdict is whichever value the model picked for the havoc. Direction (concolic sampling of the opaque function, Godefroid PLDI 2011): the replay child records each `{.symexOpaque.}` call's concrete inputs and effect, the report carries them to the host (`O<n>` record), and a refuted candidate is re-solved under the samples as hypotheses (`effect(in) = out` at every site of the callee on its path) until a model confirms, the hypotheses contradict the path, no new sample arrives, or the tainted solve's rlimit is spent. The design, its soundness rule (a hypothesis proves no `sxUnsat`), its budget and the slice plan are in the 2026-12-24 WIN-F3a handoff entry. The pin file holds the RED pins natively judged: a sat twin and a raise twin whose first model is refuted on both Z3 versions (`b.v + n == 1_000_000`), a scalar-input twin, and a refuting twin that must stay a named `feReplayRefuted` decline."
+source = "WIN-E2"
+evidence = "Base b2c2a419 (walker 1000): hrv09h (4) o1/o2 and hrv09c (3) e1 are sxRaised(OverflowDefect) on c Z3 5.1 and sxUnknown with feReplayRefuted on c Z3 4.13.4. Built (walker 1000 -> 1004): the replay child records each symexOpaque call (O record), the host re-solves a refuted candidate under the samples as hypotheses (refineOpaque, within the one taintedSolveRLimit), and only a native replay is a verdict. GREEN (eos): win_f3a_opaquesample (sat, bounded-scalar sat, raise, refuting twin stays a named sxUnknown + feReplayRefuted), win_f3a_wire, win_f3a_report, win_f3a_wire_reexec, win_f3d_scalarkey, hrv09h (4) on c Z3 5.1, c Z3 4.13.4 and cpp Z3 5.1; hrv09c (3), hrv09d, CR2_cachekey on c 4.13.4 and cpp 5.1 (aaf16b46). Pin correction: hrv09h h4o is sxRaised (natively h4o(high(int), 0) overflows inside ext3), not sxUnknown. Mutation (c 5.1): refineOpaque returning at once turns the sat twin r1 and the bounded-scalar twin r5 red; opaqueObserving never set turns the same two and the wire suite red."
+cells = []
+pins = ["tsymex_0016_win_f3a_opaquesample", "tsymex_0016_win_f3a_wire", "tsymex_0016_win_f3a_report", "tsymex_0016_win_f3a_wire_reexec"]
+
+[[row]]
+id = "WIN-F3d"
+table = "5.8c"
+title = "Opaque-call sampling enumerates a scalar-keyed effect and cannot invert the function: a 24-bit key (`ext2(b, x)` writes `b.v = x and 16_777_215`) stays an sxUnknown with feReplayRefuted"
+class = "precision (a named limit of sampling-based higher-order test generation; the hit is natively reachable at x == 4_000_005)"
+state = "open"
+note = "The refinement already is the CEGAR loop over an uninterpreted effect: solve under the observed facts `f(k_i) = v_i` (hypotheses), replay natively at the model's key, add the fact the replay observed, repeat within the one tainted solve allowance (`taintedSolveRLimit`, which bounds the replays too: each round is one counted replay under `replayReportCap`). Decidable and pinned: a sat through an effect at a key the path pins or bounds (`r6` here: a pinned wide key; `r5` of win_f3a_opaquesample: `x in 2..5`) converges to a natively confirmed sat; the refuting twin (`r6r`, the observed effect contradicts the path) is a named sxUnknown + feReplayRefuted, never sxUnsat, because finitely many observations of a black box prove nothing about the unobserved keys (an unsat needs the effect shown to be a function of a bounded projection of the key). The genuine limit is the sat side at an unconstrained wide key: inverting a black box (`r4`, `b.v = x and 16_777_215`, hit at `b.v == 4_000_005`) learns one point per round and no finite set of points generalises; closing it needs a callee summary (the effect as a formula), not more samples or budget. Measured, not deferred."
+source = "WIN-F3a"
+evidence = "eos, c Z3 5.1, c Z3 4.13.4 and cpp Z3 5.1: win_f3d_scalarkey rc=0 (the 10-bit variant of this key was model luck, sat on 4.13.4 and unknown on 5.1, hence the 24-bit pin); the pinned-key sat twin r6 and its refuting twin r6r were added at 38cbea94 (local c 5.1 green; the batch results are in the WIN-F3e handoff entry)."
+cells = []
+pins = ["tsymex_0016_win_f3d_scalarkey"]
+
+[[row]]
+id = "WIN-F3e"
+table = "5.8c"
+title = "A bodiless foreign (`importc`) opaque callee is not observed: the walk keeps the havoc (feOpaqueEffectHavoc) and the model-choice replay, so a hit through it is sxUnknown with feReplayRefuted"
+class = "precision (the sampling observer wraps a Nim body; a foreign routine has none)"
+state = "closed"
+note = "Measured before (c Z3 5.1): `ext(b: Box) {.importc: \"nelli_f3e_ext\", nodecl, cdecl, symexOpaque.}` over an `{.emit.}` C stub writing 7 into the cell was sxUnknown with feOpaqueEffectHavoc and feReplayRefuted. The `replay: rsNotNeeded` beside the `feReplayRefuted` hint is no contradiction: a refuted candidate stays an sxUnknown whose `soundness.replay` is the default (`settleCandidate` adds only the hint); only a confirmation writes rsConfirmed. Built: the macro pragma declares a bodiless `importc` routine as a nested `importc` proc (a bare importc takes the routine's name; the foreign pragmas stay on the nested proc, the rest on the wrapper) inside the same observing wrapper as a Nim body, and `isBodilessForeign` reads through the wrapper, so the callee keeps its havoc-everything effect summary and the replay child records the call. The pin reaches the native verdict: sat, replay rsConfirmed, for the hit the stub's write of 7 allows; the refuting twin (a hit needing `b.v != 7`) stays a named sxUnknown + feReplayRefuted (a sample proves no sxUnsat). Unobserved still: importcpp, importobjc, dynlib, header-less patterns, a foreign routine with a result (only arguments are observed)."
+source = "WIN-F3a"
+evidence = "Walker 1004 -> 1020. Local c Z3 5.1: win_f3e_importc (4 tests) rc=0. Batch results (c 5.1, c 4.13.4, cpp 5.1) and the mutation are in the 2026-12-24 WIN-F3e handoff entry."
+cells = []
+pins = ["tsymex_0016_win_f3e_importc"]

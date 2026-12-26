@@ -43,6 +43,7 @@ import ./types
 import ./symval
 import ./walk_state
 import ./exits
+import ../engine/opaque_observe   ## RFC-0016 WIN-F3a
 import ./concolictaxonomy
 
 type
@@ -96,6 +97,32 @@ type
     ## seq's element in its memory (`dwInPlace`, or a `view`'s sync of an
     ## element written by name): the array's term before and after it.
 
+  OpaqueSiteCell* = object
+    ## RFC-0016 WIN-F3a. One value of an opaque call the replay child may have
+    ## observed (`OpaqueCell`): the argument `arg` itself (`field` empty), or
+    ## its integer or bool field `field` through a ref. A field's array is
+    ## the walk's term when the path held one (`hasPre`/`hasPost`), else the
+    ## input or havoc constant `preName`/`postName` names (`heapInputName`),
+    ## read when a refinement needs it.
+    arg*: int
+    field*: string
+    key*: string
+    pointee*: IRType
+    fieldTy*: IRType
+    hasPre*, hasPost*: bool
+    pre*, post*: Z3AnyAst
+    preName*, postName*: string
+
+  OpaqueSite* = object
+    ## RFC-0016 WIN-F3a. One opaque call the path walked past: the callee, its
+    ## lowered arguments, the values it may have read and written, and what it
+    ## did on this path (`raised`: the exception type a raise fork raised, ""
+    ## for the path that returned).
+    callee*: string
+    args*: seq[SymVal]
+    cells*: seq[OpaqueSiteCell]
+    raised*: string
+
   Path* = ref object
     raiseBound*: bool
       ## RFC-0016 PRC-38b. The raise this path is carrying to its handler has a
@@ -109,6 +136,10 @@ type
       ## path: set by the raise, forked with the path, held across a
       ## `finally` that re-routes the raise, and taken (and cleared) where
       ## `ExnRecord.cell` is set. A re-raise carries the record's.
+    opaqueSites*: seq[OpaqueSite]
+      ## RFC-0016 WIN-F3a. The opaque calls this path walked past, in order;
+      ## inherited by every fork. A refinement reads them (`opaqueFacts`): a
+      ## site missing here costs a hypothesis, never soundness.
     raiseMsgTerm*: Option[Z3String]
       ## RFC-0016 HRV-13e. The lowered message of the EXPLICIT raise this path
       ## is carrying to its handler (`raise newException(T, s)` with a message
@@ -407,8 +438,11 @@ type
       ## PRIVATE: the solver's model of the input (the `witness` of an
       ## `sxSat` claim, the `raisedWitness` of an `sxRaised` one).
 
-  CandidateReplay* = proc (order: seq[int]; cands: seq[SatCandidate]): int
+  CandidateReplay* = proc (order: seq[int]; cands: seq[SatCandidate]):
+                         tuple[confirmed: int, samples: seq[OpaqueSample]]
                          {.closure.}
+    ## RFC-0016 WIN-F3a. `confirmed` is the answer below; `samples` are the
+    ## opaque calls the replays' children reported.
     ## RFC-0016 W4 perf. The settle's replays, handed to `runSymex` by the
     ## entry macros' replayed body (`emitRunSymexReplayed`): replays the
     ## candidates in the settle's order, `cands[k]` being the run's
@@ -479,6 +513,10 @@ type
       ## RFC-0005 S8 (§13.3, i3). `prog.annotationViolations`, copied onto
       ## every verdict branch by `runSymex`. Verdict-neutral (see
       ## `AnnotationViolation`).
+    hit*:          Path
+      ## RFC-0016 WIN-F3a. On a candidate: the path that reached the target,
+      ## kept for the refinement of a refuted one under the opaque samples.
+      ## Never serialised and never read past the run.
     candidates*:   seq[SatCandidate]
       ## RFC-0005 S1c (§2.3 "Candidate lifecycle"). Every SOLVED finding
       ## whose path carries `scSpurious` (`sxSat` at a label hit, `sxRaised`

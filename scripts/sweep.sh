@@ -100,6 +100,9 @@
 #   <outlog>.summary  the image/Z3 line, counts, and the failing set
 #   <outlog>.times    `<seconds> <backend> <file>` per test, compile plus run
 #                     (RFC-0016 CI-D; scripts/check-ceiling.sh reads it)
+#   <outlog>.rss      `<peak kB> <backend> <file>` per test: the largest
+#                     single process's peak RSS (scripts/peak-rss.py), so the tests
+#                     that need several GB are named by measurement
 #   <outlog>.env      the image and the libz3 version that actually ran, so a
 #                     baseline is self-describing. (Kept out of <outlog>
 #                     itself: sweep-diff.sh keys every line of that file.)
@@ -237,6 +240,7 @@ pin_dir="$outlog.pins"
 rm -rf "$pin_dir"; mkdir -p "$pin_dir"
 export NELLI_PIN_DIR="$pin_dir"
 : > "$outlog.times"
+: > "$outlog.rss"
 
 # ---- which Z3 ran ---------------------------------------------------------
 # Ask the environment itself (compile and run a one-line C probe against its
@@ -373,8 +377,25 @@ run_one() {
   # directory; it gets none, as before K1a-last.
   if [ "$name" = "$universe_name" ] && [ "${universe_joined:-0}" != 1 ]; then unset NELLI_PIN_DIR; fi
   local t0=$EPOCHREALTIME
-  scripts/dt-bounded.sh "$b" "$f" "$t" >"$stdout_tmp" 2>"$stderr_tmp"
-  rc=$?
+  # Peak memory of the test's largest process (the compiler or the test
+  # binary), a sidecar like .times: `<kB> <backend> <file>` in <outlog>.rss.
+  # A hosted runner has 16 GB for -j 4 concurrent builds, and a compile that
+  # holds every program of its run in memory can need several GB alone
+  # (scripts/k8a-nightly.sh BATCHING), so which tests are heavy has to be
+  # measured, not guessed: a shard whose workers sum past the runner's memory
+  # is killed with "The runner has received a shutdown signal" (exit 143) and
+  # loses every result. scripts/peak-rss.py reports the largest ru_maxrss among
+  # the waited-for descendants; without python3 the sidecar is not written.
+  if command -v python3 >/dev/null 2>&1; then
+    rss_tmp="$(mktemp)"
+    python3 -I scripts/peak-rss.py "$rss_tmp" scripts/dt-bounded.sh "$b" "$f" "$t" >"$stdout_tmp" 2>"$stderr_tmp"
+    rc=$?
+    awk -v bk="$b" -v f="$f" '$1 ~ /^[0-9]+$/ { printf "%s %s %s\n", $1, bk, f }' "$rss_tmp" >> "$outlog.rss"
+    rm -f "$rss_tmp"
+  else
+    scripts/dt-bounded.sh "$b" "$f" "$t" >"$stdout_tmp" 2>"$stderr_tmp"
+    rc=$?
+  fi
   # RFC-0016 CI-D: per-test wall time (compile + run), a sidecar so the log
   # keeps its <rc> <backend> <file> <warn> shape. One short append per test is
   # atomic across the parallel workers.

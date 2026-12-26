@@ -480,6 +480,17 @@ suite "symex N27 — permanent placeholder-field-read regression audit":
     ## the read together (kind (d)). The `walkIndexAssignArm` receiver, the
     ## `seqCapNamed`, `regrowChainLens` and loop-exit write-back reads all
     ## go through it, which drops their markers: 183 - 9 + 1 = 175.
+    ## Accounting, stated exactly: symval.nim +1 (2 -> 3, a relocation into
+    ## the single guarded chokepoint, not a new read: the new marked line is
+    ## the guard every former bare read now goes through); runtime.nim pin
+    ## -9 (50 -> 41; the file went from 60 marked lines to 41, -19 lines,
+    ## of which the pin had counted 9 over its baseline); family total
+    ## -8 (183 -> 175). The two pre-existing symval.nim marked lines (the
+    ## `sameSymVal` svSeq arm) cannot move into the helper: one compares the
+    ## `seqLen`/`seqDataRaw` handles of a PAIR for identity, placeholders
+    ## included (the helper returns none for a placeholder, which would make
+    ## two placeholders with different handles compare equal), and the other
+    ## reads the placeholder flag itself.
     check pinnedTotal == 175
     check total == pinnedTotal
 

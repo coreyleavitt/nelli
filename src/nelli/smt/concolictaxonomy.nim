@@ -1052,3 +1052,25 @@ proc flattenConcolic*[T](x: T; o: var seq[ConcolicScalar]): bool =
     true
   else:
     false
+
+# ---- RFC-0016 WIN-F3a: the opaque-call samples ---------------------------------
+#
+# The values the replay child observes at a `{.symexOpaque.}` call
+# (`engine/opaque_observe.nim` records and serialises them) and the walk's
+# refinement reads (`walk_types.CandidateReplay`, `runtime.refineOpaque`).
+# Plain data shared by the Z3-free observer and the walker, so it lives in
+# this leaf for the reason the module header gives: the observer cannot
+# import the walker's types (they `import z3`), and the walker's type leaf
+# imports only leaves (`tsymex_0016_d3_include_census`). The observer
+# re-exports both names, so its importers see them unchanged.
+
+type
+  OpaqueCell* = tuple[arg: int, field: string, val: int64]
+    ## One observed value: argument index (0-based), the field name ("" for
+    ## the argument itself), and the value as an `int64` (an unsigned 64-bit
+    ## value keeps its bits).
+  OpaqueSample* = object
+    callee*: string          ## the routine's name, as the walk names it
+    ins*: seq[OpaqueCell]    ## values before the call
+    outs*: seq[OpaqueCell]   ## values after it (empty when it raised)
+    raised*: string          ## the exception type's name; "" for a return

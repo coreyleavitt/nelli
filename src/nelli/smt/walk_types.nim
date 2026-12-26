@@ -43,8 +43,7 @@ import ./types
 import ./symval
 import ./walk_state
 import ./exits
-import ../engine/opaque_observe   ## RFC-0016 WIN-F3a
-import ./concolictaxonomy
+import ./concolictaxonomy   ## also RFC-0016 WIN-F3a: OpaqueSample
 
 type
   ElemCell* = object

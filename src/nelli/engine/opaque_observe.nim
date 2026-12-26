@@ -21,16 +21,11 @@
 
 import std/strutils
 
-type
-  OpaqueCell* = tuple[arg: int, field: string, val: int64]
-    ## One observed value: argument index (0-based), the field name ("" for
-    ## the argument itself), and the value as an `int64` (an unsigned 64-bit
-    ## value keeps its bits).
-  OpaqueSample* = object
-    callee*: string          ## the routine's name, as the walk names it
-    ins*: seq[OpaqueCell]    ## values before the call
-    outs*: seq[OpaqueCell]   ## values after it (empty when it raised)
-    raised*: string          ## the exception type's name; "" for a return
+# `OpaqueCell` and `OpaqueSample` (Z3-free data) live in that leaf so the
+# walker's type leaf (`smt/walk_types.nim`) can name them without importing
+# this observer; re-exported, so this module's importers see them unchanged.
+import ../smt/concolictaxonomy
+export concolictaxonomy.OpaqueCell, concolictaxonomy.OpaqueSample
 
 var opaqueObserving* = false
   ## Set by the replay child alone. Read by every wrapper call.

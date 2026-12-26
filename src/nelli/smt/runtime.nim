@@ -1838,6 +1838,43 @@ proc classifyCapture(before, after: SymVal; mark: int;
     dec i
   cmReject
 
+type ElemAsgnClass = enum
+  ## How Nim 2.2.10 lowers `s[i] = call()` for an element type, which fixes
+  ## when the store address is read relative to the call (cpp backend).
+  eacPlain    ## no destructor, so no `=sink`: a plain `dest = call` (below)
+  eacHooked   ## a destructor: ARC lowers the store to `=sink(dest, tmp)`
+  eacUnknown  ## not classified: the caller declines
+
+proc elemAsgnClass(t: IRType): ElemAsgnClass =
+  ## Nim 2.2.10 compiler/ccgexprs.nim `genAssignment` and ccgcalls.nim
+  ## `fixupCall`: for a type without destructor (int, bool, float, a tuple of
+  ## those) the assignment stays an `nkAsgn`; on cpp, `genAsgn`
+  ## (ccgstmts.nim:1682) renders the destination `(*s).p->data[i]` and
+  ## `fixupCall` emits ONE statement `dest = call(...)`, whose destination
+  ## address g++ reads before the call (probed, ASan: a write to the freed
+  ## buffer; the objdump of the tuple shows the address in a register across
+  ## the call and the store after it, the ASan check hoisted before the
+  ## call). A type with a destructor (string, an object or tuple holding one)
+  ## is lowered by injectdestructors to `=sink(dest, call)`; the call is an
+  ## argument, so cpp emits `auto T = call;` as its own statement and the
+  ## destination is rendered after it. A named object of plain fields may
+  ## carry a user hook the walker cannot see, so it is unclassified.
+  if t == nil: return eacUnknown
+  case t.kind
+  of itInt, itBool, itFloat32, itFloat64: eacPlain
+  of itString: eacHooked
+  of itTuple:
+    var anyHooked = false
+    for f in t.fields:
+      case elemAsgnClass(f)
+      of eacUnknown: return eacUnknown
+      of eacHooked: anyHooked = true
+      of eacPlain: discard
+    if anyHooked: eacHooked
+    elif t.objectName.len == 0: eacPlain
+    else: eacUnknown
+  else: eacUnknown
+
 proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
     w: var WalkCtx): Survivors {.noinline.} =
   ## RFC-0005 batch 6. `walkStmt`'s `isIndexAssign` arm, in a proc of its
@@ -2066,7 +2103,18 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
             vp0.env[stmt.iaVal.ccCallee].closureEnv != nil and
             vp0.env[stmt.iaVal.ccCallee].closureEnv[].kind == svTuple and
             vp0.env[stmt.iaVal.ccCallee].closureEnv[].fieldNames.len > 0
-          if not cloFirst:
+          # The store address is read before the call exactly when the store
+          # is a plain `dest = call` (see `elemAsgnClass`): a hook-free
+          # element. A hooked element (string, an object holding one) takes
+          # the call into a temporary first, so the store is exact. c always
+          # routes a raising call through a temporary (ccgcalls.nim
+          # `isHarmlessStore`), so c is exact for every element type.
+          let eacl = elemAsgnClass(recvSV.seqElemTy)
+          if eacl == eacHooked:
+            discard
+          elif eacl == eacUnknown:
+            capDecline = true
+          elif not cloFirst:
             # The call reallocates exactly when the length it left exceeds
             # the capacity the entry buffer had (`newLen > cap`). That side
             # is the freed-buffer write; the other side stores exactly.

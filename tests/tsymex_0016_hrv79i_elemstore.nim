@@ -127,6 +127,90 @@ proc d1d(a: int) =
   let h = proc (k: proc (): int): int = k()
   s[0] = h(g)
   if s[0] == a and a != 5: symexTarget("hit")
+# A grown exit over a NON-int element (HRV-79o S3c). c: a growing call lands
+# the store in the buffer the call left, for any element type (probe
+# w7p/s3n/outn.log, ASan clean; Nim routes a raising call through a temporary,
+# ccgcalls.nim `isHarmlessStore`). A grown exit is the one record that admits
+# a non-scalar element; a shrunk one declines, so f1 holds `cmGrown` apart
+# from `cmShrunk` on c. cpp: Nim 2.2.10 lowers the store of a hook-free
+# element (int, float, a tuple of those) to ONE statement `dest = call`
+# (ccgstmts.nim genAsgn, ccgcalls.nim fixupCall) and g++ reads the address
+# first (w7p/s3n/q/pt.nim: the objdump keeps the buffer pointer in a register
+# across the call and stores after it), so a growth past the capacity is a
+# write to freed memory: halted ubArrayOutOfBounds (f1, t1). An element with
+# a destructor (string, a tuple holding one) is lowered to `=sink(dest, tmp)`
+# and the call runs into a temporary first: exact (s1, o1, probe outn.log).
+proc f1(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[1.5, 2.5]
+  let g = proc (): float = (s.add 8.5; 5.0)
+  let h = proc (k: proc (): float): float = k()
+  s[0] = h(g)
+  if s[0] == 5.0 and s.len == 3 and s[2] == 8.5 and a > 0: symexTarget("hit")
+proc f1d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[1.5, 2.5]
+  let g = proc (): float = (s.add 8.5; 5.0)
+  let h = proc (k: proc (): float): float = k()
+  s[0] = h(g)
+  if s[0] == 1.5 and a > 0: symexTarget("hit")
+proc t1(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[(a, 2), (3, 4)]
+  let g = proc (): (int, int) = (s.add (8, 8); (5, 5))
+  let h = proc (k: proc (): (int, int)): (int, int) = k()
+  s[0] = h(g)
+  if s[0] == (5, 5) and s.len == 3 and s[2] == (8, 8): symexTarget("hit")
+proc t1d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[(a, 2), (3, 4)]
+  let g = proc (): (int, int) = (s.add (8, 8); (5, 5))
+  let h = proc (k: proc (): (int, int)): (int, int) = k()
+  s[0] = h(g)
+  if s[0] == (a, 2): symexTarget("hit")
+proc s1(a: int) =
+  if a > 100 or a < -100: return
+  var s = @["x", "y"]
+  let g = proc (): string = (s.add "z"; "five")
+  let h = proc (k: proc (): string): string = k()
+  s[0] = h(g)
+  if s[0] == "five" and s.len == 3 and s[2] == "z" and a > 0: symexTarget("hit")
+proc s1d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @["x", "y"]
+  let g = proc (): string = (s.add "z"; "five")
+  let h = proc (k: proc (): string): string = k()
+  s[0] = h(g)
+  if s[0] == "x" and a > 0: symexTarget("hit")
+proc o1(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[(1, "x"), (2, "y")]
+  let g = proc (): (int, string) = (s.add (8, "z"); (5, "five"))
+  let h = proc (k: proc (): (int, string)): (int, string) = k()
+  s[0] = h(g)
+  if s[0] == (5, "five") and s.len == 3 and s[2] == (8, "z") and a > 0: symexTarget("hit")
+proc o1d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[(1, "x"), (2, "y")]
+  let g = proc (): (int, string) = (s.add (8, "z"); (5, "five"))
+  let h = proc (k: proc (): (int, string)): (int, string) = k()
+  s[0] = h(g)
+  if s[0] == (1, "x") and a > 0: symexTarget("hit")
+# An element whose lowering is not classified (a seq): c exact, cpp declines.
+proc q1(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[@[1], @[2]]
+  let g = proc (): seq[int] = (s.add @[8]; @[5])
+  let h = proc (k: proc (): seq[int]): seq[int] = k()
+  s[0] = h(g)
+  if s[0] == @[5] and s.len == 3 and a > 0: symexTarget("hit")
+proc q1d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[@[1], @[2]]
+  let g = proc (): seq[int] = (s.add @[8]; @[5])
+  let h = proc (k: proc (): seq[int]): seq[int] = k()
+  s[0] = h(g)
+  if s[0] == @[1] and a > 0: symexTarget("hit")
 # d2 (shrink), d3 (replace) and d4 (pop) are exact since HRV-79j; see
 # tsymex_0016_hrv79j_elemshrink.
 
@@ -167,3 +251,30 @@ suite "HRV-79i: a closure that grows the seq":
       sat(d1); unsat(d1d)
       check symexFind(d1, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
             sxUnsat
+
+template cppUb(f, g: untyped) =
+  ## A hook-free element on cpp: the realloc side writes freed memory.
+  let r = symexFind(f, tUndefined({UbKind(ubArrayOutOfBounds)}))
+  check r.status == sxSat
+  check not r.trusted
+  pinDecline(g, declKey, ubArrayOutOfBounds)
+
+suite "HRV-79o S3c: growth under a non-int element":
+  test "a float seq grown by the closure (hook-free)":
+    when defined(cpp): cppUb(f1, f1d)
+    else: sat(f1); unsat(f1d)
+  test "a tuple of ints (hook-free, a plain assignment)":
+    when defined(cpp): cppUb(t1, t1d)
+    else: sat(t1); unsat(t1d)
+  test "a string (=sink after a temporary): exact on both":
+    sat(s1); unsat(s1d)
+    check symexFind(s1, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
+  test "a tuple holding a string (=sink): exact on both":
+    sat(o1); unsat(o1d)
+  test "an unclassified element (seq): exact on c, declined on cpp":
+    when defined(cpp):
+      pinDecline(q1, declKey, ceCaptureByRefUnmodelled,
+                 needle = "changed the length of the captured seq or replaced it")
+    else:
+      sat(q1); unsat(q1d)

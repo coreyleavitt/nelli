@@ -58,7 +58,7 @@ proc lImportc(k: int) =
   x = cint(k)
   if x == 3: symexTarget("hit")
 proc lDynlib(k: int) =
-  var x {.importc: "_environ", dynlib: "(msvcrt.dll|libc.so.6)".}: pointer
+  var x {.importc: "p1_dynlib_sym", dynlib: "(msvcrt.dll|libc.so.6)".}: pointer
   if k == 3 and x == nil: symexTarget("hit")
 proc lThreadvar(k: int) =
   var x {.threadvar.}: int

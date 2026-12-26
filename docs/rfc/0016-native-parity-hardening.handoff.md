@@ -9703,3 +9703,11 @@ Gates (eos, from a snapshot of the tree): c (h79u-g1, h79u-g3) and cpp (h79u-p3)
 S5 is not built. `ubFreedSeqBuffer` is only for a read of the buffer address before a call; F2 settled that cpp does that only for a module-level global written by a plain called proc, never for a capture (a capturing proc is always a closure and its conditional call evaluates first), and the walker's capture records come only from closures. F3: no pin in the row reaches a seq through a ref field, so no `__@cap` heap leaf. `ubFreedSeqBuffer` is absent from `src`.
 
 Row: HRV-79o closed; HRV-79p opened (source HRV-79o) for `g1r` (an owning local read after the assignment) and `pqu` (a by-value parameter regrown past its entry length), both `ceCaptureByRefUnmodelled`, pinned in `tests/tsymex_0016_hrv79o_capacity.nim`. The RFC table rows were mirrored by hand (no local build).
+
+## 2026-12-26 -- HRV-79p: whole seq assignments and by-value seq parameter regrows decided by the compiler's rule; N27 and k9d closed
+
+Closed on `wip/w7-hrv79p` (walker 1039, base 81a62792; 2328a5f6 is the tip). Both HRV-79o declines are built: `g1r`, `g1b`, `g1w`, `g1l`, `g1la`, `g1df` exact (`=copy`), `g1x`, `g1lr`, `g1dx` halted (`=sink`); `pqu`, `pqus`, `pquk` exact, `pquh` exact on c and halted on cpp, ASan-replayed.
+
+N27: the capacity model read `seqLen` bare and through extra marked lines. It now reads only through `backedSeqLen` (symval.nim), the one guarded read. Pins: runtime.nim 50 -> 41 (60 -> 41 lines), symval.nim 2 -> 3, family 183 -> 175. The +1 is a relocation into the chokepoint, accepted by the coordinator; the two older symval lines (the `sameSymVal` pair identity compare, and a read of the flag itself) cannot move into the helper. The audit's pin history states this. k9d: the cpp `pquh` SAT check in `hrv79o_capacity` had no native replay; `crashForms` gained a `pquh` arm and the replay sits on one physical line (eefa597f).
+
+Gates (eos): h79t2-c (c) and h79t2-p (cpp), n27 audit, hrv79o_capacity, k9d_census, CR2 all rc=0 failed=0; sibling suites at h79s-sc1/sp1/sc2; mutations h79s-mA2 (cpp) and h79s-mB (c) RED as wanted. Agent 22's mutations (b)(i) and (ii) were not run. No remainder row.

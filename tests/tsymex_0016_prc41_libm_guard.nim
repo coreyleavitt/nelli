@@ -63,19 +63,20 @@ suite "PRC-41b: guardLiteral over fmod circuits":
 
   test "the sign fold hands the simplifier no free fmod circuit":
     # `fpSignLeaf` asked Z3 to simplify `isNaN` over the 2047-step circuit:
-    # 58 s on Z3 4.13.4, which cannot fold it. `signLeafGuard` is the term
-    # it hands over now: a free circuit is abstracted out of it (so the
-    # fold is undecided at once), a ground one is kept and folds.
+    # 58 s on Z3 4.13.4, which cannot fold it. `abstractedGuard(isNaN(r))`
+    # is the term it hands over now (`foldedAbstractedBool`): a free circuit
+    # is abstracted out of it (so the fold is undecided at once), a ground
+    # one is kept and folds.
     let ctx = newContext()
     let x = mkFpVar[11, 53]("nsg_sx")
     let y = mkFpVar[11, 53]("nsg_sy")
     let free = fmodBits(x, y)
     check holdsFreeSite(isNaN(free))
-    check not holdsFreeSite(signLeafGuard(free))
-    check foldedBoolValue(signLeafGuard(free)) == Z3_L_UNDEF
+    check not holdsFreeSite(abstractedGuard(isNaN(free)))
+    check foldedBoolValue(abstractedGuard(isNaN(free))) == Z3_L_UNDEF
     let ground = fmodBits(mkFp[11, 53](1e22), mkFp[11, 53](7.0))
-    check not holdsFreeSite(signLeafGuard(ground))
-    check foldedBoolValue(signLeafGuard(ground)) == Z3_L_FALSE
+    check not holdsFreeSite(abstractedGuard(isNaN(ground)))
+    check foldedBoolValue(abstractedGuard(isNaN(ground))) == Z3_L_FALSE
 
 suite "PRC-41b: the binade refinement":
   test "x > 1e20 and x mod 7.0 == 1.0 is decided inside the hook":

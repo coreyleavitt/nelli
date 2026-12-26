@@ -2235,10 +2235,10 @@ proc guardLiteral*(cond: Z3Bool): GuardLiteral =
   ## simplified in full, so a ground guard folds to the same literal as
   ## before.
   ## RFC-0016 WIN-F6 read the same rewrite (314k terms; 2 s on Z3 5.1, 55
-  ## to 170 s on 4.13.4) off `signbit(a mod b)`. The simplify is WIN-F1b's
-  ## bounded one (`simplifyBounded`).
-  let s = simplifyBounded(abstractedGuard(cond))
-  case Z3_get_bool_value(s.ctx.raw, s.raw)
+  ## to 170 s on 4.13.4) off `signbit(a mod b)`. The guard is read by
+  ## `foldedAbstractedBool`, the one fold over an abstracted guard (WIN-F1b's
+  ## bounded simplify).
+  case foldedAbstractedBool(cond)
   of Z3_L_TRUE: glTrue
   of Z3_L_FALSE: glFalse
   else: glOpen

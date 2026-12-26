@@ -5,7 +5,7 @@
 ## Z3 decides that, but the walker spends 165 s (eos) to 278.7 s (local) on
 ## Z3 4.13.4 outside the solver, in `simplify` over a non-ground `fmodBits`
 ## circuit, against that suite's 70 s clock. The owner is WIN-F6's
-## integration (`simplifyAbstracted`, wip/w6-f6): this branch changes
+## integration (`simplifyAbstracted`, wip/w6-f6; now `foldedAbstractedBool`): this branch changes
 ## `fmodBits`, that one changes `fmodPipeline`, and they compose. This file
 ## pins the one thing that must hold whatever the cost: the label is never
 ## reported reachable (a wrong `sxSat`). It runs under an 8 s clock, so it

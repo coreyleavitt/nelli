@@ -5,15 +5,18 @@
 ## expands the 2047-step circuit into a 314k-term goal and then decides
 ## nothing: 2 s on Z3 5.1, 55 to 170 s per guard on Z3 4.13.4, which put
 ## `tsymex_0016_prc41_libm_tab` (a table arm builds three such guards) past
-## its 900 s bound. `simplifyAbstracted` reads a registered circuit term over
+## its 900 s bound. `abstractedGuard` reads a registered circuit term over
 ## non-ground operands as a fresh constant, so the rewrite is of the guard's
-## own few terms; a circuit over ground operands still folds.
+## own few terms; a circuit over ground operands still folds. (Integration:
+## `simplifyAbstracted` is now PRC-41b's `abstractedGuard`, read by
+## `foldedAbstractedBool`, the one mechanism for both.)
 ##
 ## The size pins below do not read a clock: they fail (a goal of hundreds of
 ## thousands of terms) on any Z3 version when the abstraction is removed.
 import std/[unittest, strutils]
 import z3
 import nelli/smt/runtime_floats
+import nelli/smt/symval   # `simplifyBounded`
 import nelli/smt/canonicalize
 
 proc exprs(b: Z3Bool): int =
@@ -30,21 +33,21 @@ suite "WIN-F6: guards over an fmod circuit fold without expanding it":
     let x = mkFpVar[11, 53]("x")
     let y = mkFpVar[11, 53]("y")
     let r = fmodBits(x, y)
-    check exprs(simplifyAbstracted(isNaN(r))) < 64
-    check exprs(simplifyAbstracted(r == mkFp[11, 53](0.5))) < 64
+    check exprs(simplifyBounded(abstractedGuard(isNaN(r)))) < 64
+    check exprs(simplifyBounded(abstractedGuard(r == mkFp[11, 53](0.5)))) < 64
     # open, as the unabstracted rewrite also leaves it
-    check foldedBoolValueAbstracted(isNaN(r)) == Z3_L_UNDEF
+    check foldedAbstractedBool(isNaN(r)) == Z3_L_UNDEF
   test "a guard true of every value of the term folds":
     let ctx = newContext()
     setCurrentContext(ctx)
     let x = mkFpVar[11, 53]("x")
     let y = mkFpVar[11, 53]("y")
     let r = fmodBits(x, y)
-    check foldedBoolValueAbstracted(isNaN(r) or not isNaN(r)) == Z3_L_TRUE
-    check foldedBoolValueAbstracted(isNaN(r) and not isNaN(r)) == Z3_L_FALSE
+    check foldedAbstractedBool(isNaN(r) or not isNaN(r)) == Z3_L_TRUE
+    check foldedAbstractedBool(isNaN(r) and not isNaN(r)) == Z3_L_FALSE
   test "ground operands: the circuit still folds to its value":
     let ctx = newContext()
     setCurrentContext(ctx)
     let r = fmodBits(mkFp[11, 53](5.5), mkFp[11, 53](2.0))
-    check foldedBoolValueAbstracted(r == mkFp[11, 53](1.5)) == Z3_L_TRUE
-    check foldedBoolValueAbstracted(r == mkFp[11, 53](1.0)) == Z3_L_FALSE
+    check foldedAbstractedBool(r == mkFp[11, 53](1.5)) == Z3_L_TRUE
+    check foldedAbstractedBool(r == mkFp[11, 53](1.0)) == Z3_L_FALSE

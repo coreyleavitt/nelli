@@ -1212,70 +1212,6 @@ proc frexpExp*[E, S: static int](x: Z3Fp[E, S]): Z3BitVec[64] =
           ite(sub, mkBitVec[64](int64(S)), mkBitVec[64](0'i64))
   ite(isZero(x) or isInf(x) or isNaN(x), mkBitVec[64](0'i64), e)
 
-proc simplifyAbstracted*(b: Z3Bool): Z3Bool =
-  ## RFC-0016 WIN-F6. `simplify(b)`, with each registered circuit term of `b`
-  ## (`abstractionSites`, no native evaluator: `fmodBits`'s loop-path
-  ## result) whose operands are not ground read as a fresh constant. A guard
-  ## that simplifies to a literal then does so for every value of that term,
-  ## so for the circuit's own; and the rewriter never expands the circuit
-  ## over free operands. That expansion is a 314k-term rewrite that Z3 5.1
-  ## does in about 2 s and Z3 4.13.4 in 55 to 170 s, per guard, and it
-  ## ended `undecided` on every guard measured (`tests/probe_f6one`:
-  ## `signbit(a mod b)`'s `isNaN` of the circuit and the arm's `if`), so
-  ## nothing is lost: only the rewrite. A circuit over ground operands
-  ## still folds (a numeral), as before. Every simplify here is WIN-F1b's
-  ## `simplifyBounded` (the walker's one bounded `Z3_simplify`; integration
-  ## of wip/w6-f6 with wip/w6-f1c).
-  if abstractionSites.len == 0: return simplifyBounded(b)
-  let ctx = b.ctx
-  var byId = initTable[int, int]()
-  for i, st in abstractionSites:
-    if st.native == nil and st.term.ctx.raw == ctx.raw:
-      byId[astId(ctx, st.term.raw)] = i
-  if byId.len == 0: return simplifyBounded(b)
-  let probe = mkIntVar(ctx, "__win_f6_uninterp_probe")
-  let uninterp = Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw,
-                                                          Z3_to_app(ctx.raw, probe.raw)))
-  proc ground(t: Z3AnyAst): bool =
-    var seen = initHashSet[int]()
-    var st = @[t]
-    while st.len > 0:
-      let u = st.pop()
-      let id = astId(ctx, u.raw)
-      if id in seen: continue
-      seen.incl id
-      if getAstKind(u) != akApp: continue
-      let app = unpackApp(u)
-      if app.args.len == 0 and
-         Z3_get_decl_kind(ctx.raw, app.decl) == uninterp: return false
-      for a in app.args: st.add a
-    true
-  var subs: seq[(Z3AnyAst, Z3AnyAst)]
-  var seen = initHashSet[int]()
-  var st = @[toAnyAst(b)]
-  while st.len > 0:
-    let u = st.pop()
-    let id = astId(ctx, u.raw)
-    if id in seen: continue
-    seen.incl id
-    if id in byId:
-      var open = false
-      for a in abstractionSites[byId[id]].args:
-        if not ground(a): open = true
-      if open:
-        subs.add (u, wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_fresh_const(ctx.raw,
-          "win_f6_fold", Z3_get_sort(ctx.raw, u.raw))))
-      continue
-    if getAstKind(u) != akApp: continue
-    for a in unpackApp(u).args: st.add a
-  if subs.len == 0: return simplifyBounded(b)
-  simplifyBounded(substitute(b, subs))
-
-proc foldedBoolValueAbstracted*(b: Z3Bool): Z3_lbool =
-  ## RFC-0016 WIN-F6. `foldedBoolValue` over `simplifyAbstracted`.
-  let s = simplifyAbstracted(b)
-  Z3_get_bool_value(s.ctx.raw, s.raw)
-
 proc fpAppIs[E, S: static int](t, like: Z3Fp[E, S]): bool =
   ## RFC-0016 SND-19b. `t` is an application of the same FP operator as
   ## `like` (built here over `t` itself), by declaration kind, as
@@ -1360,23 +1296,19 @@ proc abstractedGuard*(cond: Z3Bool): Z3Bool =
   abstractSiteTerms(cond.ctx, sites, [cond]).abstracted[0]
 
 proc foldedAbstractedBool*(b: Z3Bool): Z3_lbool =
-  ## RFC-0016 PRC-41b. `foldedBoolValue` of `b` with every non-ground
-  ## abstraction site replaced by a fresh constant (`abstractedGuard`): Z3
-  ## does not rewrite a free `fmod` circuit to learn that it cannot fold
-  ## (58 s on 4.13.4 for `signbit(a mod b)`, a 2047-step `fmodBits`). Sound:
-  ## a literal that holds for every value of the replaced subterm holds for
-  ## the real one, and anything else is `Z3_L_UNDEF`, which every caller
-  ## treats as "not decided".
+  ## RFC-0016 PRC-41b, WIN-F6. The one reader of a folded guard that may hold
+  ## an abstraction site (`guardLiteral`'s branch guard, `fpSignLeaf`'s NaN
+  ## test): `foldedBoolValue` (WIN-F1b's bounded simplify) of `b` with every
+  ## non-ground abstraction site replaced by a fresh constant
+  ## (`abstractedGuard`). Over free operands Z3's rewriter expands
+  ## `fmodBits`'s 2047-step circuit into a 314k-term goal and then decides
+  ## nothing: about 2 s on Z3 5.1, 55 to 170 s per guard on Z3 4.13.4 (58 s
+  ## for `signbit(a mod b)`; `tests/probe_f6one`), so only the rewrite is
+  ## lost. Sound: a literal that holds for every value of the replaced
+  ## subterm holds for the real one, and anything else is `Z3_L_UNDEF`,
+  ## which every caller treats as "not decided". A site over ground operands
+  ## is kept and folds to its value, as before.
   foldedBoolValue(abstractedGuard(b))
-
-proc signLeafGuard*[E, S: static int](x: Z3Fp[E, S]): Z3Bool =
-  ## RFC-0016 PRC-41b. The term `fpSignLeaf` hands the simplifier to drop
-  ## the NaN choice: `isNaN(x)` with every non-ground abstraction site in
-  ## it a fresh constant (`abstractedGuard`), so a free `fmod` circuit is
-  ## never rewritten to learn it cannot fold (58 s on Z3 4.13.4 for
-  ## `signbit(a mod b)`), and a ground one still folds. Exported for the
-  ## structural pin (`tsymex_0016_prc41_libm_guard`).
-  abstractedGuard(isNaN(x))
 
 proc fpSignLeaf[E, S: static int](x: Z3Fp[E, S]): Z3Bool =
   ## RFC-0016 SND-19. The sign bit of a float the operators below do not
@@ -1391,7 +1323,7 @@ proc fpSignLeaf[E, S: static int](x: Z3Fp[E, S]): Z3Bool =
   # non-NaN model exists; a refutation holds for both signs. Dropped
   # outright for an operand that cannot be a NaN. Outside a walk (no sink)
   # the whole read is tainted.
-  if foldedBoolValue(signLeafGuard(x)) == Z3_L_FALSE:
+  if foldedAbstractedBool(isNan) == Z3_L_FALSE:
     return neg
   if currentLowerSinks != nil:
     syncNanSignRead(isNan)

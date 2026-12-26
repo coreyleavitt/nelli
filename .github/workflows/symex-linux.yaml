@@ -122,11 +122,19 @@ jobs:
           # allowlist or an allowlisted test that now passes. The `gate` job
           # keeps the whole-suite checks (missing results, typos).
           # Memory evidence in the job log (survives a runner kill).
-          scripts/ci-mem-sampler.sh 10 &
+          bash scripts/ci-mem-sampler.sh 10 &
           sampler=$!
-          scripts/sweep.sh --host --derive -j 4 -f "$regex" "$RUNNER_TEMP/sweep/shard-$SHARD.log"
+          command -v strace >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq strace; }
+          echo "== process tree (pid ppid pgid sid user comm) =="
+          ps -eo pid,ppid,pgid,sid,user,comm | head -60
+          echo "== this step: pid $$ pgid $(ps -o pgid= -p $$) =="
+          : > "$RUNNER_TEMP/sigtrace.txt"
+          tail -n +1 -F "$RUNNER_TEMP/sigtrace.txt" 2>/dev/null | grep --line-buffered -v -E 'kill\([0-9]+, 0\)' &
+          tailer=$!
+          strace -f -qq -e trace=kill,tkill,tgkill,pidfd_send_signal -e signal=none -o "$RUNNER_TEMP/sigtrace.txt" \
+            scripts/sweep.sh --host --derive -j 4 -f "$regex" "$RUNNER_TEMP/sweep/shard-$SHARD.log"
           rc=$?
-          kill "$sampler" 2>/dev/null || true
+          kill "$sampler" "$tailer" 2>/dev/null || true
           {
             echo "### shard $SHARD: $(( (SECONDS - start) / 60 )) min $(( (SECONDS - start) % 60 )) s"
             echo '```'

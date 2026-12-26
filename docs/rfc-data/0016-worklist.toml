@@ -4131,14 +4131,26 @@ pins = ["tsymex_0016_hrv79n_shiftbind", "tsymex_0016_hrv79k_delete", "tsymex_001
 [[row]]
 id = "HRV-79o"
 table = "5.9"
-title = "A closure that shifts a captured seq: a copy shifted and assigned back, a shifted string seq, and a grow past the entry length still decline"
-state = "open"
-note = "HRV-79n's remainder, every item a named decline (no wrong verdict, no stall). (1) A copy shifted and assigned back (`var t = s; t.delete(0); s = t`) and a shift then a copy assigned back, beside an element store past the new length: c and cpp disagree natively (cpp loses the store at index 0, c writes outside the buffer at index 3, HRV-79l's probe), so no single model is Nim's; `ceCaptureByRefUnmodelled` (`past the new length`). (2) A shifted seq of `string` beside an element store: `ceCaptureByRefUnmodelled` (`changed the length of the captured seq`): the store past the new length lands in a slot the shift left behind, and what a `string` slot there does natively (its destructor at the store, a regrow over it) is not probed on c and cpp: HRV-79j modelled scalar elements only (`scalarElem` in `walkIndexAssignArm`). Next step: probe c and cpp (debug and release, ASan for a leak), then widen `scalarElem` if the slot behaves as an int's. (3) A grow past the entry length after a shift: HRV-79i's capacity decline (a reallocation, c and cpp disagree)."
+title = "A closure that shifts, shrinks or replaces a captured seq beside an element store: capacity, copy and sink decided by the compiler's rule; two named declines remain (HRV-79p)"
+state = "closed"
+note = "closed on `wip/w7-hrv79o` (walker 1038; slices S1 to S4 of `docs/rfc/0016-hrv79o-capacity-design.md`, base 28be5731). Every item HRV-79n left is exact or a decline pinned by name: a seq carries its buffer capacity (S1, S2, S3: literal, `newSeq`, `&`, slice, `add`, `insert`, `delete`, `setLen`, `pop`, `setLenUninit`, joins), a store past the new length is exact inside the capacity and `ubArrayOutOfBounds` beyond it, a shifted seq of `string` is exact like an int seq's, a growing closure lands in the buffer it left, and on cpp a direct call that reallocates is halted (the capacity fork). S4 (this slice): a whole seq assignment `dst = t` in a lambda body takes the compiler's move analysis where its rule is plain (`lambdaSeqMoves`, `isAssign.aMove`, key `;mv=c` and `;mv=s`). The cause of the first GREEN failure (labels h79t-g1, h79u-p1): the typed body of an expression lambda is a bare `Asgn(result, StmtListExpr)`, not a one-statement `StmtList`, so `lambdaSeqMoves` found nothing (probe, `moves: @[]`); it now unwraps both. `var t = c; c = t` (x2, d8) is a cursor, `=copy` of the capture's own payload, so the capacity stays (4 and 3); the last read of an owning local (g1: `var t = newSeq(1); t.setLen(3); s = t`) is `=sink`, capacity 3, a store at 3 is `ubArrayOutOfBounds` halted (nimcache `eqcopy`/`eqsink` and ASan probed on c and cpp by agent 20). S5 (`ubFreedSeqBuffer`, the `__@cap` heap leaf) is not built: F2 settled that cpp reads the address before the call only for a module-level global written by a plain called proc, a mechanism no capture record ever takes (a capturing proc is always a closure, whose conditional call evaluates first), and no pin in this row reaches a seq through a ref field (F3); `ubFreedSeqBuffer` is absent from src. Remainder: HRV-79p."
 home = "W5"
 source = "HRV-79n"
-evidence = "decline pins `tsymex_0016_hrv79k_delete` x1, x2, x4 and `tsymex_0016_hrv79l_crash` c1, measured at walker 745 on c and cpp by the HRV-79n gates (`h79n-gc`, `h79n-gp`)."
+evidence = "RED at base (h79t-red, c): capacity failed=3, hrv79j failed=1. GREEN at ff7190fe (h79u-g1, h79u-g3 c; h79u-p3 cpp): `tsymex_0016_hrv79o_capacity`, `tsymex_0016_hrv79j_elemshrink`, `tsymex_0016_hrv79k_delete`, `tsymex_0016_hrv79i_elemstore`, `tsymex_phase15_CR2_cachekey` (exact 1038), `k9d_census`, `crh07_rawhold_census`, `k2a_census`, `d3_include_census`, `s8ckr_threadstate_audit` all rc=0 failed=0 on c and cpp. Mutation (h79u-mut, c): the `markSeqMoves` call dropped, capacity failed=2 (x2 block, g1 block), hrv79k_delete failed=1 (x2), hrv79j failed=1 (d8). Pins: x2, x2d, x2u, x2ud, g1, g1i, g1id in capacity, d8, d8d in hrv79j, x2, x2d in hrv79k_delete."
+cells = []
+pins = ["tsymex_0016_hrv79o_capacity", "tsymex_0016_hrv79i_elemstore", "tsymex_0016_hrv79j_elemshrink", "tsymex_0016_hrv79k_delete", "tsymex_phase15_CR2_cachekey"]
+
+[[row]]
+id = "HRV-79p"
+table = "5.9"
+title = "A closure's whole seq assignment whose owning local is read after it, and a regrow of a by-value seq parameter past its entry length, still decline"
+state = "open"
+note = "HRV-79o's remainder, two named declines, no wrong verdict. (1) `var t = newSeq(1); t.setLen(3); s = t` with `t` read after `s = t` (`g1r`): natively `eqcopy` (capacity 4, ASan clean at index 3), but the parse decides a sink only at the last read, so the readings disagree and the store declines (`ceCaptureByRefUnmodelled`). Next step: decide `amCopy` for an owning local read after the assignment, then pin x and its twin. (2) A closure regrowing a by-value seq parameter past its entry length (`pqu`) may reallocate: the buffer is not proven the entry buffer (`ceCaptureByRefUnmodelled`); design section 10 records why a lazy parameter capacity is not built."
+home = "W5"
+source = "HRV-79o"
+evidence = "decline pins `g1r` and `pqu` in `tests/tsymex_0016_hrv79o_capacity.nim`, GREEN at ff7190fe on c (h79u-g1) and cpp (h79u-p3)."
 cells = ["errorkind:ceCaptureByRefUnmodelled"]
-pins = ["tsymex_0016_hrv79k_delete", "tsymex_0016_hrv79l_crash"]
+pins = ["tsymex_0016_hrv79o_capacity"]
 
 [[row]]
 id = "HRV-81"

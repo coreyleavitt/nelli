@@ -1664,9 +1664,13 @@ proc definedSeqWrite(wv: SymVal;
   some(withSeqArrsOf(wv, arrs))
 
 type InPlaceRec = tuple[res, base: SymVal; replaced: bool; grown: bool;
-                        lens: seq[Z3Int]]
+                        lens: seq[Z3Int]; regrown: bool; chain: seq[Z3Int]]
   ## `lens`: the length term of every exit's value (what a `replaced` store
-  ## must fit inside).
+  ## must fit inside). `regrown` (RFC-0016 HRV-79o S2c): some exit is the entry
+  ## buffer after a chain of `setLen`s on the captured name (a regrow's value
+  ## is a `lambda` over the shrunk arrays, so no `store` chain shows it);
+  ## `chain` is every length the chain passed through, which the store site
+  ## must prove no longer than the entry (a longer one may reallocate).
 var elemOnlyWrites {.threadvar.}: seq[InPlaceRec]
   ## RFC-0016 HRV-79i, widened by HRV-79j. What the calls made while an
   ## element store (`walkIndexAssignArm`) lowers its value left the captured
@@ -1684,14 +1688,19 @@ var shrinkRecs {.threadvar.}: seq[SymVal]
   ## element store lowers its value. Only such a value is the captured
   ## buffer shrunk in place: `var t = s; t.setLen(1); s = t` has the same
   ## value but natively `t` is a copy, so `s` is another buffer.
-var shiftRecs {.threadvar.}: seq[tuple[res, src: SymVal]]
+var shiftRecs {.threadvar.}: seq[tuple[res, src: SymVal; regrow: bool]]
   ## RFC-0016 HRV-79k. The seqs an order-keeping `delete(s, i)` of a
   ## CAPTURED name left, with the value each was taken from. The elements
   ## after `i` move down one inside the same buffer (`movingCopy`, then
   ## `setLen(len - 1)`), so the result is the entry buffer shrunk; but its
   ## arrays are a `lambda` over the source's, not `store`s over them, which
   ## `seqInPlaceOver` cannot see. Cleared by a plain assignment to a
-  ## captured name, as `shrinkRecs`.
+  ## captured name, as `shrinkRecs`. RFC-0016 HRV-79o S2c: a `regrow` link is
+  ## a `setLen` of the captured name whose result is a `lambda` over the
+  ## source's arrays (a regrow, or a shrink the path does not fold): the same
+  ## buffer while its length stays within the entry's, which `regrowChainLens`
+  ## collects and the store site proves. `classifyCapture`'s shift loop skips
+  ## it (a shift's length is the source's less one; a link's is unproven).
 var pendingShrink {.threadvar.}: seq[SymVal]
   ## RFC-0016 HRV-79j. `setLen` lowers to `old := x; new := setLen(old, n);
   ## x := new`: the seq `setLen` just made, until the write-back (the next
@@ -1731,6 +1740,7 @@ type CaptureMode = enum
   cmShrunk    ## the same buffer, no longer (`setLen` down, `pop`, `del`)
   cmReplaced  ## another buffer, no longer than the entry
   cmGrown     ## every exit at least as long as the entry (HRV-79o S3)
+  cmRegrown   ## the same buffer through `setLen`s; lengths unproven (HRV-79o S2c)
 
 proc sameLenTerm(a, b: SymVal): bool =
   let ctx0 = requireCurrentContext()
@@ -1802,6 +1812,9 @@ proc classifyCapture(before, after: SymVal; mark: int;
   var j = min(sh, shiftRecs.len) - 1
   while j >= 0:
     let r = shiftRecs[j]
+    if r.regrow:
+      dec j
+      continue
     # The shift's own result, or (RFC-0016 HRV-79l) that buffer after the
     # captured name stored into it (`s[0] = 9`: `store`s over the shifted
     # arrays, the same length term) or shrank it in place (`setLen` down,
@@ -1826,7 +1839,10 @@ proc classifyCapture(before, after: SymVal; mark: int;
     if seqInPlaceOver(after, e.res):
       let m = classifyCapture(before, e.base, mark, i)
       # A base that is itself a grown record says nothing of `after`'s length.
-      if m != cmReject and m != cmGrown:
+      if m notin {cmReject, cmGrown, cmRegrown}:
+        if e.regrown:
+          replacedLens = e.chain
+          return cmRegrown
         if e.grown:
           replacedLens = e.lens
           return cmGrown
@@ -1837,6 +1853,33 @@ proc classifyCapture(before, after: SymVal; mark: int;
         return (if sameLenTerm(after, before): cmElems else: cmShrunk)
     dec i
   cmReject
+
+proc regrowChainLens(entry, ev: SymVal): Option[seq[Z3Int]] =
+  ## RFC-0016 HRV-79o S2c. `ev` is the entry buffer after `setLen`s on the
+  ## captured name: a chain of `regrow` links from `ev` back to a value in
+  ## place over `entry`. Every length the chain passed through, or none.
+  ## Only the chain is shown here; that the lengths stay within the entry's
+  ## (so no `setLen` reallocated) is the store site's proof.
+  if entry.kind != svSeq or ev.kind != svSeq or
+     entry.isUnsupportedFieldPlaceholder or   # [placeholder-audited]
+     ev.isUnsupportedFieldPlaceholder or   # [placeholder-audited]
+     entry.seqElemTy != ev.seqElemTy: return none(seq[Z3Int])
+  var cur = ev
+  var lens: seq[Z3Int]
+  for _ in 0 .. shiftRecs.len:
+    var hit = -1
+    for j in countdown(shiftRecs.high, 0):
+      if shiftRecs[j].regrow and sameSymVal(cur, shiftRecs[j].res):
+        hit = j
+        break
+    if hit < 0: return none(seq[Z3Int])
+    lens.add shiftRecs[hit].res.seqLen   # [placeholder-audited]
+    cur = shiftRecs[hit].src
+    if cur.kind != svSeq or cur.isUnsupportedFieldPlaceholder:   # [placeholder-audited]
+      return none(seq[Z3Int])
+    if classifyCapture(entry, cur, 0) in {cmElems, cmShrunk}:
+      return some(lens)
+  none(seq[Z3Int])
 
 type ElemAsgnClass = enum
   ## How Nim 2.2.10 lowers `s[i] = call()` for an element type, which fixes
@@ -2102,9 +2145,20 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
           replacedLens.setLen(0)
           let m = classifyCapture(recvSV, vp0.env[cell], wMark)
           let scalarElem = recvSV.seqElemTy.kind in {itInt, itBool, itString}
-          if m == cmReject or (m == cmShrunk and not scalarElem):
+          if m == cmReject or (m in {cmShrunk, cmRegrown} and not scalarElem):
             capDecline = true
           else:
+            if m == cmRegrown:
+              # RFC-0016 HRV-79o S2c: the `setLen`s kept the entry buffer
+              # only if none passed a length past the entry's (a `setLen`
+              # up beyond the capacity reallocates). The path decides it.
+              let inEntry = forkPath(vp0, vp0.pc & @[inLoCond, inHiCond],
+                                     vp0.env)
+              for l in replacedLens:
+                if not loopArmInfeasible(w.z3, inEntry, not (l <= recvSV.seqLen), # [placeholder-audited]
+                                         w.settings):
+                  capDecline = true
+                  break
             recvNow = vp0.env[cell]
             if m in {cmReplaced, cmGrown}: replaced = true
             if m == cmGrown:
@@ -2687,6 +2741,9 @@ proc walkSetLenArm(stmt: IRStmt, paths: seq[Path],
         arrs.add lambdaOver(ctx, iVar, body)
       env2[stmt.slRetName] = mkSeqSV(newLen, arrs,
         baseSV.seqElemTy).withSeqCapGrown(baseSV)   # RFC-0016 HRV-79o
+      if elemOnlyArmDepth > 0:   # RFC-0016 HRV-79o S2c: a regrow link, see isAssign
+        pendingShrink.setLen(0)
+        pendingShrink.add env2[stmt.slRetName]
       survivors.add forkPath(p, p.pc, env2)
     elif baseSV.kind == svString and lenOk:
       let newLen = toZ3Int(lenSV0)
@@ -4926,6 +4983,7 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
     var pend = pendingShrink
     pendingShrink.setLen(0)
     var pendTaken = false
+    var pendLink = false
     for p in paths:
       ## CR-9 Stage 2: encapsulate seed→reset→lower→drain via wrapper.
       ## drainParseIntRaises is a FORK — NOT inside the wrapper; called on pb.
@@ -4948,6 +5006,13 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         if elemOnlyArmDepth > 0 and capCellOf(w, stmt.aname).len > 0:
           if pend.len == 1 and not capAssigned and sameSymVal(av, pend[0]):
             pendTaken = true
+            # RFC-0016 HRV-79o S2c: a `setLen` result that is not a shrink
+            # over the source's own arrays (a `lambda`) is a regrow link.
+            if av.kind == svSeq and p.env.hasKey(stmt.aname) and
+               p.env[stmt.aname].kind == svSeq and
+               not seqInPlaceOver(av, p.env[stmt.aname]):
+              pendLink = true
+              shiftRecs.add (res: av, src: p.env[stmt.aname], regrow: true)
           elif not capAssigned and stmt.avalue.kind == iekSeqDel and
                stmt.avalue.delSeq.kind == iekVar and
                stmt.avalue.delSeq.vname == stmt.aname and
@@ -4957,7 +5022,7 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
             # shrink. `delete` (order-keeping) shifts them through a
             # lambda: a shift record, with the value it shifted.
             if stmt.avalue.delShift:
-              shiftRecs.add (res: av, src: p.env[stmt.aname])   # RFC-0016 HRV-79k
+              shiftRecs.add (res: av, src: p.env[stmt.aname], regrow: false)   # RFC-0016 HRV-79k
             else:
               pend = @[av]
               pendTaken = true
@@ -4965,7 +5030,7 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
             capAssigned = true
             shrinkRecs.setLen(0)
             shiftRecs.setLen(0)
-    if pendTaken and not capAssigned: shrinkRecs.add pend[0]
+    if pendTaken and not capAssigned and not pendLink: shrinkRecs.add pend[0]
     exact(out2)
   of isWhile:
     case w.mode
@@ -9192,6 +9257,8 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
         var recordable = exits.len > 0
         var anyReplaced = false
         var anyGrown = false
+        var anyRegrown = false
+        var chainLens: seq[Z3Int]
         var exitLens: seq[Z3Int]
         let entrySV = byRefEntry[nm]
         for (_, ev) in exits:
@@ -9215,14 +9282,26 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
               # index the entry length admitted is inside it.
               anyGrown = true
             else:
-              recordable = false
+              # RFC-0016 HRV-79o S2c: the entry buffer through `setLen`s,
+              # lengths unproven here (the path condition is the store site's).
+              let rl = regrowChainLens(entrySV, ev)
+              if rl.isSome:
+                anyRegrown = true
+                chainLens.add rl.get
+              else:
+                recordable = false
           elif m == cmReplaced:
             anyReplaced = true
           elif m == cmGrown:
             anyGrown = true
+          elif m == cmRegrown:
+            anyRegrown = true
+            chainLens.add replacedLens
+        if anyRegrown and (anyReplaced or anyGrown): recordable = false
         if recordable:
           elemOnlyWrites.add (res: wv, base: entrySV, replaced: anyReplaced,
-                              grown: anyGrown, lens: exitLens)
+                              grown: anyGrown, lens: exitLens,
+                              regrown: anyRegrown, chain: chainLens)
       for (pc, ev) in exits:
         let eq =
           retBindEq(wv, ev, lenOnly)

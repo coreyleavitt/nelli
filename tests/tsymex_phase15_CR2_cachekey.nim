@@ -2102,7 +2102,10 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 994
     # RFC-0016 HRV-79o (994->1029): a string seq shifted beside an element store is exact; a shifting call hoisted out of an operator operand of the stored value declines instead of raising; a seq carries a buffer capacity, so a store past the new length of a replaced seq is exact inside it.
     check parseInt(symexWalkerVersion) >= 1029
-    check symexWalkerVersion == "1029"
+    ## RFC-0016 HRV-79o S2c: 1029 -> 1037 (a parameter copy regrown by a
+    ## closure under an element store is exact; see the doc comment).
+    check parseInt(symexWalkerVersion) >= 1037
+    check symexWalkerVersion == "1037"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

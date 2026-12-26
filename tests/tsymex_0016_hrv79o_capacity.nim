@@ -188,13 +188,58 @@ proc pq(p: seq[int]) =   # a by-value param copied into a local, regrown in the 
   let g = proc (): int = (s.setLen(1); s.setLen(2); 5)
   s[3] = g()
   if s.len == 2 and s[1] == 0: symexTarget("hit")
+proc pqd(p: seq[int]) =
+  if p.len < 4: return
+  var s = p
+  let g = proc (): int = (s.setLen(1); s.setLen(2); 5)
+  s[3] = g()
+  if s.len == 2 and s[1] == 1: symexTarget("hit")
+proc pqr(p: seq[int]) =  # the spare store at 3 is erased by a regrow past it
+  if p.len < 4: return
+  var s = p
+  let g = proc (): int = (s.setLen(1); s.setLen(2); 5)
+  s[3] = g()
+  s.setLen(4)
+  if s.len == 4 and s[3] == 0: symexTarget("hit")
+proc pqx(p: seq[int]) =  # the entry length decides the bounds check: 2 and 3 raise
+  if p.len < 2: return
+  var s = p
+  let g = proc (): int = (s.setLen(1); s.setLen(2); 5)
+  try:
+    s[3] = g()
+  except IndexDefect:
+    if p.len < 4: symexTarget("hit")
+proc pqxd(p: seq[int]) =
+  if p.len < 2: return
+  var s = p
+  let g = proc (): int = (s.setLen(1); s.setLen(2); 5)
+  try:
+    s[3] = g()
+  except IndexDefect:
+    if p.len >= 4: symexTarget("hit")
+proc pqu(p: seq[int]) =  # a regrow past the entry length may reallocate: declines
+  if p.len < 4: return
+  var s = p
+  let g = proc (): int = (s.setLen(1); s.setLen(10); 5)
+  s[3] = g()
+  if s.len == 10: symexTarget("hit")
 suite "HRV-79o S2c: a parameter's capacity":
-  test "a by-value param copied into a local declines by name":
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 1037
+  test "a by-value param copied into a local, shrunk and regrown in the closure":
     # A `var` param cannot be captured (Nim: memory safety), so a closure
-    # reaches a param's buffer only through a local copy. The decline is
-    # the symbolic entry length (`2 <= p.len` is not folded under the path)
-    # and the copy's unknown capacity, never a free capacity read.
-    pinDecline(pq, capKey, ceCaptureByRefUnmodelled,
+    # reaches a param's buffer only through a local copy. Every `setLen` the
+    # closure ran stays within the entry length (the path proves
+    # `2 <= p.len`), so no call reallocated: the store at an index the entry
+    # length admitted lands in the entry buffer's spare slot (unread, a
+    # regrow zeroes it), and the entry length still decides the check.
+    check pinFind(pq, tLabel("hit")).status == sxSat
+    check pinFind(pqd, tLabel("hit")).status == sxUnsat
+    check pinFind(pqr, tLabel("hit")).status == sxSat
+    check pinFind(pqx, tLabel("hit")).status == sxSat
+    check pinFind(pqxd, tLabel("hit")).status == sxUnsat
+  test "a regrow past the entry length is not proven the same buffer":
+    pinDecline(pqu, capKey, ceCaptureByRefUnmodelled,
                needle = "changed the length of the captured seq or replaced it")
 
 # Native truth: scratchpad w7p/s3/pr.nim (run.sh, out.log), c and cpp, ASan,

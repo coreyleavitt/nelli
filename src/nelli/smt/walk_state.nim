@@ -650,6 +650,20 @@ type
     ## running the routine in this binary, which is the platform's truth;
     ## none when an operand is not a value it reads. `family` is the site's
     ## (`libm.<op>`), so one evaluator serves a table of routines.
+  AbstractionRefinement* = object
+    ## RFC-0016 PRC-41b (binade refinement). A cheaper exact term for a
+    ## site in a neighbourhood of a refuted operand point: `term` equals
+    ## the site's term for every operand value satisfying `under`
+    ## (`fmod` with the operands' exponent fields fixed to the model's,
+    ## which leaves `d` restoring-division steps of the `2^E - 1`).
+    term*: Z3AnyAst
+    under*: seq[Z3Bool]
+  AbstractionRefine* = proc (ctx: Z3Context; args: seq[Z3AnyAst];
+                             m: Z3Model): Option[AbstractionRefinement] {.nimcall.}
+    ## RFC-0016 PRC-41b (binade refinement). A family's refinement at the
+    ## operand point the abstract model `m` chose: none when the point
+    ## is off the term's defined path (`|x| < |y|`, a non-finite operand)
+    ## or an operand's value is not read.
   AbstractionSite* = object
     ## RFC-0016 PRC-41b. One term of a family the solve may abstract
     ## (`familyAbstractionCheck`): `term`, the exact term (a circuit), whose
@@ -664,6 +678,9 @@ type
     args*: seq[Z3AnyAst]
     lemmas*: AbstractionLemmas
     native*: NativeEval
+    refine*: AbstractionRefine
+      ## RFC-0016 PRC-41b (binade refinement): the family's refinement at a
+      ## refuted point, or nil (a libm family: nothing cheaper is exact).
 
 var abstractionSites* {.threadvar.}: seq[AbstractionSite]
   ## RFC-0016 PRC-41b. Every abstractable term built in this walk's context,

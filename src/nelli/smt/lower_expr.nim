@@ -56,6 +56,7 @@ import ./walk_types
 import ./walk_path
 import ./stdlib_rows
 import ./runtime_floats
+export runtime_floats.groundTerm, runtime_floats.abstractSiteTerms   ## `walk_solve`'s `familyAbstractionCheck`
 import ./runtime_exceptions
 import ./z3check
 import ./heap_model
@@ -2221,7 +2222,22 @@ proc guardLiteral*(cond: Z3Bool): GuardLiteral =
   ## RFC-0005 S8bv: read off the term, not its printed form: printing a guard
   ## over a builtin set's unrolled counter (an `ite` chain sharing each step
   ## twice) did not finish in 400 s.
-  let s = simplifyAbstracted(cond)
+  ## RFC-0016 PRC-41b: the guard is simplified with each abstraction site
+  ## whose operands are not ground (`abstractionSites`, the family
+  ## `familyAbstractionCheck` abstracts) replaced by a fresh constant of its
+  ## sort. Such a term is a function of free operands: it cannot fold, yet
+  ## Z3 rewrites its whole circuit to find that out (58 s on 4.13.4 for
+  ## `signbit(a mod b)`, a 2047-step `fmodBits`). Soundness: a literal the
+  ## abstraction folds to holds for EVERY value of the replaced subterm, the
+  ## real one included, so it is the real guard's verdict; a guard that does
+  ## not fold under the abstraction is `glOpen`, which is always sound (the
+  ## solver decides it). A site whose operands are all ground is kept and
+  ## simplified in full, so a ground guard folds to the same literal as
+  ## before.
+  ## RFC-0016 WIN-F6 read the same rewrite (314k terms; 2 s on Z3 5.1, 55
+  ## to 170 s on 4.13.4) off `signbit(a mod b)`. The simplify is WIN-F1b's
+  ## bounded one (`simplifyBounded`).
+  let s = simplifyBounded(abstractedGuard(cond))
   case Z3_get_bool_value(s.ctx.raw, s.raw)
   of Z3_L_TRUE: glTrue
   of Z3_L_FALSE: glFalse

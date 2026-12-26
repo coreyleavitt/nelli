@@ -12,6 +12,7 @@
 import std/options
 import std/[tables, sets]
 import std/math
+import std/[sets, tables]
 from std/strutils import parseBiggestUInt, startsWith
 import z3
 import ./types
@@ -19,6 +20,7 @@ import ./symval
 import ./walk_state
 from ./heap_model import containerCard   ## RFC-0016 W-41m: the per-run `floatCircuitSymbolic`
 import ./z3check       # `foldedBoolValue`
+import ./termtable     # `abstractedGuard`: a z3-only leaf
 import ./definedness
 import ./stdlib_rows  ## RFC-0016 W-41h: `fmtPow10`, `fmtFloatPrecCap`
 import ./heap_model   ## R2-4: `iteSV`, the SymVal merge
@@ -158,6 +160,138 @@ proc fmodLoopLemmas[E, S: static int](r: Z3AnyAst; args: seq[Z3AnyAst]): seq[Z3B
     implies(loop, extract(toIeeeBv(v), W - 1, W - 1) ==
                   extract(toIeeeBv(x), W - 1, W - 1))]
 
+proc fmodLoopPath[E, S: static int](x, y: Z3Fp[E, S]; steps: int): Z3Fp[E, S] =
+  ## RFC-0016 PRC-41b. The loop-path result of `fmodBits` (the circuit it
+  ## documents): `|x| mod |y|` by restoring division of the aligned
+  ## significands, with `x`'s sign, exact where the selects take it (`x`
+  ## and `y` finite, `y` non-zero, `|x| >= |y|`). `steps < 0` builds the
+  ## general circuit, `2^E - 1` steps selected by the bits of `d = ex - ey`;
+  ## `steps >= 0` builds exactly `steps` steps and no select, the general
+  ## circuit's value at every `x` and `y` whose exponent fields put
+  ## `d == steps` (the binade refinement, `fmodRefine`). Either result is
+  ## recorded in `fmodTermIds`, so a query holding it runs on the bit-level
+  ## pipeline (`querySolver`).
+  const W = E + S
+  const F = S - 1
+  const bias = (1 shl (E - 1)) - 1
+  let bx = toIeeeBv(x)
+  let by = toIeeeBv(y)
+  proc unpack(b: Z3BitVec[W]): (Z3BitVec[S], Z3BitVec[W]) =
+    let e = extract(b, W - 2, F)
+    let f = extract(b, F - 1, 0)
+    let sub = e == mkBitVec[E](0'u)
+    let m = ite(sub, concat(mkBitVec[1](0'u), f), concat(mkBitVec[1](1'u), f))
+    let ex = ite(sub, mkBitVec[W](int64(1 - bias - F)),
+                 zeroExtend(e, W - E) - mkBitVec[W](int64(bias + F)))
+    (m, ex)
+  let (mx, ex) = unpack(bx)
+  let (my, ey) = unpack(by)
+  let d = ex - ey
+  proc step(rb: Z3BitVec[S]): Z3BitVec[S] =
+    ## `r -> (2r) mod my` for `r < my`: one compare-and-subtract.
+    let s = concat(rb, mkBitVec[1](0'u))            # 2r, S+1 bits
+    let t = zeroExtend(s, 1) - zeroExtend(my, 2)    # 2r - my, S+2 bits
+    let borrow = extract(t, S + 1, S + 1) == mkBitVec[1](1'u)
+    ite(borrow, extract(s, S - 1, 0), extract(t, S - 1, 0))
+  var r = bvurem(mx, my)
+  if steps < 0:
+    # RFC-0016 WIN-F3b. A ground divisor whose odd part has an order of 2
+    # below `2^E - 1` (`fmodDivisor`) takes the exponent gap `d` in two
+    # ranges. With `my = odd * 2^tz`:
+    #  * `d >= tz`: `mx * 2^d = 2^tz * (mx * 2^(d - tz))`, and for every
+    #    integer `A`, `(2^tz * A) mod (2^tz * odd) = 2^tz * (A mod odd)`, so
+    #    `R = 2^tz * (((mx mod odd) * (2^(d - tz) mod odd)) mod odd)`; and
+    #    `2^k mod odd` is `pow[k mod n]`, `n` the order (`2^n = 1 mod odd`),
+    #    a ground residue selected by `k mod n` before the one multiply and
+    #    reduction. This is the same integer `R` the steps compute, so the
+    #    result is unchanged.
+    #  * `d < tz`: the steps run as below, but only the blocks for the bits
+    #    of `d` below `tz` (`d < tz` sets no higher one), so the circuit
+    #    holds `tz - 1` steps or fewer, not `2^E - 1`.
+    # Measured (eos, c, Z3 4.13.4): `x > 1e20 and x mod 7.0 == 1.0` (`7.0 =
+    # 7 * 2^50`, order 3) was `unknown` at the 60 s clock with the 2047
+    # steps; with `E` square-and-multiply steps for `2^k mod odd` in their
+    # place (no table) it was sat in 58.0 s, one 106-bit multiply and
+    # reduction a step.
+    var gd = none(FmodDivisor)
+    block:
+      let yb = fpNumeralBits[E, S](y.ctx, toAnyAst(y))
+      if yb.isSome: gd = fmodDivisor(yb.get, E, S)
+    var blocks = E
+    if gd.isSome:
+      blocks = 0
+      while blocks < E and (1 shl blocks) < gd.get.tz: inc blocks
+    for i in 0 ..< blocks:
+      var rb = r
+      for k in 0 ..< (1 shl i): rb = step(rb)
+      let dbit = (lshr(d, mkBitVec[W](uint(i))) and mkBitVec[W](1'u)) ==
+                 mkBitVec[W](1'u)
+      r = ite(dbit, rb, r)
+    if gd.isSome:
+      let g = gd.get
+      let n = g.pow.len
+      let k = bvurem(d - mkBitVec[W](int64(g.tz)), mkBitVec[W](uint64(n)))
+      var pk = mkBitVec[2 * S](g.pow[n - 1])
+      for j in countdown(n - 2, 0):
+        pk = ite(k == mkBitVec[W](uint64(j)), mkBitVec[2 * S](g.pow[j]), pk)
+      let mr = zeroExtend(bvurem(mx, mkBitVec[S](g.odd)), S)   # 2S bits
+      let rr = bvurem(mr * pk, mkBitVec[2 * S](g.odd))
+      let fast = extract(rr, S - 1, 0) shl mkBitVec[S](uint64(g.tz))
+      r = ite(bvsge(d, mkBitVec[W](int64(g.tz))), fast, r)
+  else:
+    for k in 0 ..< steps: r = step(r)
+  let rw = zeroExtend(r, W - S)
+  let fRb = toIeeeBv(toFpFromUnsigned(rw, Z3Fp[E, S]))
+  let eR = zeroExtend(extract(fRb, W - 2, F), W - E)
+  let normalBits = fRb + (ey shl mkBitVec[W](uint(F)))
+  let subBits = rw shl (ey + mkBitVec[W](int64(bias + F - 1)))
+  let mag = ite(r == mkBitVec[S](0'u), mkBitVec[W](0'u),
+                ite(bvsge(eR + ey, mkBitVec[W](1'u)), normalBits, subBits))
+  let sgn = extract(bx, W - 1, W - 1)
+  result = bvToFpBits(concat(sgn, extract(mag, W - 2, 0)), Z3Fp[E, S])
+  fmodTermIds.add astId(result.ctx, result.raw)
+
+proc fmodRefine[E, S: static int](ctx: Z3Context; args: seq[Z3AnyAst];
+                                  m: Z3Model): Option[AbstractionRefinement] =
+  ## RFC-0016 PRC-41b (binade refinement). The `fmod` family's refinement
+  ## (`AbstractionRefine`) at the operand point `m` chose: the loop-path
+  ## circuit with exactly the `d = ex - ey` steps that point's exponent
+  ## fields fix, under `x` and `y` keeping those fields. On that binade pair
+  ## the general circuit selects just those steps, so the two terms agree
+  ## at every `x` and `y` there, and a model of the query with the cheaper
+  ## one is a model of the query. The lemmas say nothing that steers `x`
+  ## towards a value with a given remainder (`x > 1e20 and x mod 7.0 ==
+  ## 1.0`: one point in seven), so a round that only blocked the point
+  ## bought nothing; the binade holds the solution whenever the model's
+  ## exponent does, and a `d`-step circuit (64 at `1e20 mod 7.0`) is
+  ## decided where the `2^E - 1`-step one spent the clock rewriting
+  ## (Z3 4.13.4). None off the loop path: a non-finite operand or
+  ## `ex < ey` (`|x| < |y|`), where the selects do not take the result.
+  const W = E + S
+  const F = S - 1
+  const bias = (1 shl (E - 1)) - 1
+  proc expField(a: Z3AnyAst): Option[uint64] =
+    let v = wrap[Z3Fp[E, S]](ctx, m.eval(a, modelCompletion = true).raw)
+    let e = simplifyBounded(extract(toIeeeBv(v), W - 2, F))
+    var u: uint64
+    if not Z3_is_numeral_ast(ctx.raw, e.raw) or
+       not Z3_get_numeral_uint64(ctx.raw, e.raw, addr u): return
+    some(u)
+  let exo = expField(args[0])
+  let eyo = expField(args[1])
+  if exo.isNone or eyo.isNone: return
+  const allOnes = uint64((1 shl E) - 1)
+  if exo.get == allOnes or eyo.get == allOnes: return   # infinite or NaN
+  proc ulpExp(e: uint64): int =
+    if e == 0: 1 - bias - F else: int(e) - bias - F
+  let d = ulpExp(exo.get) - ulpExp(eyo.get)
+  if d < 0: return                                      # `|x| < |y|`
+  let x = wrap[Z3Fp[E, S]](ctx, args[0].raw)
+  let y = wrap[Z3Fp[E, S]](ctx, args[1].raw)
+  some(AbstractionRefinement(term: toAnyAst(fmodLoopPath(x, y, d)),
+    under: @[extract(toIeeeBv(x), W - 2, F) == mkBitVec[E](exo.get),
+             extract(toIeeeBv(y), W - 2, F) == mkBitVec[E](eyo.get)]))
+
 proc fmodBits*[E, S: static int](x, y: Z3Fp[E, S]): Z3Fp[E, S] =
   ## RFC-0016 PRC-41. C `fmod` (`math.mod` on floats, math.nim:788-789): the
   ## remainder of the TRUNCATED quotient, `x - trunc(x/y) * y`, with `x`'s
@@ -188,79 +322,7 @@ proc fmodBits*[E, S: static int](x, y: Z3Fp[E, S]): Z3Fp[E, S] =
   ## wide `bvurem` of `(mx << d)` by `my` (about 2100 bits) bit-blasts to the
   ## full `n^2` restoring divider, ten times this circuit; the step loop is
   ## the divider with only the `S + 2` live columns.
-  const W = E + S
-  const F = S - 1
-  const bias = (1 shl (E - 1)) - 1
-  let bx = toIeeeBv(x)
-  let by = toIeeeBv(y)
-  proc unpack(b: Z3BitVec[W]): (Z3BitVec[S], Z3BitVec[W]) =
-    let e = extract(b, W - 2, F)
-    let f = extract(b, F - 1, 0)
-    let sub = e == mkBitVec[E](0'u)
-    let m = ite(sub, concat(mkBitVec[1](0'u), f), concat(mkBitVec[1](1'u), f))
-    let ex = ite(sub, mkBitVec[W](int64(1 - bias - F)),
-                 zeroExtend(e, W - E) - mkBitVec[W](int64(bias + F)))
-    (m, ex)
-  let (mx, ex) = unpack(bx)
-  let (my, ey) = unpack(by)
-  let d = ex - ey
-  # RFC-0016 WIN-F3b. A ground divisor whose odd part has an order of 2
-  # below `2^E - 1` (`fmodDivisor`) takes the exponent gap `d` in two
-  # ranges. With `my = odd * 2^tz`:
-  #  * `d >= tz`: `mx * 2^d = 2^tz * (mx * 2^(d - tz))`, and for every
-  #    integer `A`, `(2^tz * A) mod (2^tz * odd) = 2^tz * (A mod odd)`, so
-  #    `R = 2^tz * (((mx mod odd) * (2^(d - tz) mod odd)) mod odd)`; and
-  #    `2^k mod odd` is `pow[k mod n]`, `n` the order (`2^n = 1 mod odd`),
-  #    a ground residue selected by `k mod n` before the one multiply and
-  #    reduction. This is the same integer `R` the steps compute, so the
-  #    result is unchanged.
-  #  * `d < tz`: the steps run as below, but only the blocks for the bits
-  #    of `d` below `tz` (`d < tz` sets no higher one), so the circuit
-  #    holds `tz - 1` steps or fewer, not `2^E - 1`.
-  # Measured (eos, c, Z3 4.13.4): `x > 1e20 and x mod 7.0 == 1.0` (`7.0 =
-  # 7 * 2^50`, order 3) was `unknown` at the 60 s clock with the 2047
-  # steps; with `E` square-and-multiply steps for `2^k mod odd` in their
-  # place (no table) it was sat in 58.0 s, one 106-bit multiply and
-  # reduction a step.
-  var gd = none(FmodDivisor)
-  block:
-    let yb = fpNumeralBits[E, S](y.ctx, toAnyAst(y))
-    if yb.isSome: gd = fmodDivisor(yb.get, E, S)
-  var blocks = E
-  if gd.isSome:
-    blocks = 0
-    while blocks < E and (1 shl blocks) < gd.get.tz: inc blocks
-  var r = bvurem(mx, my)
-  for i in 0 ..< blocks:
-    var rb = r
-    for k in 0 ..< (1 shl i):
-      let s = concat(rb, mkBitVec[1](0'u))            # 2r, S+1 bits
-      let t = zeroExtend(s, 1) - zeroExtend(my, 2)    # 2r - my, S+2 bits
-      let borrow = extract(t, S + 1, S + 1) == mkBitVec[1](1'u)
-      rb = ite(borrow, extract(s, S - 1, 0), extract(t, S - 1, 0))
-    let dbit = (lshr(d, mkBitVec[W](uint(i))) and mkBitVec[W](1'u)) ==
-               mkBitVec[W](1'u)
-    r = ite(dbit, rb, r)
-  if gd.isSome:
-    let g = gd.get
-    let n = g.pow.len
-    let k = bvurem(d - mkBitVec[W](int64(g.tz)), mkBitVec[W](uint64(n)))
-    var pk = mkBitVec[2 * S](g.pow[n - 1])
-    for j in countdown(n - 2, 0):
-      pk = ite(k == mkBitVec[W](uint64(j)), mkBitVec[2 * S](g.pow[j]), pk)
-    let mr = zeroExtend(bvurem(mx, mkBitVec[S](g.odd)), S)   # 2S bits
-    let rr = bvurem(mr * pk, mkBitVec[2 * S](g.odd))
-    let fast = extract(rr, S - 1, 0) shl mkBitVec[S](uint64(g.tz))
-    r = ite(bvsge(d, mkBitVec[W](int64(g.tz))), fast, r)
-  let rw = zeroExtend(r, W - S)
-  let fRb = toIeeeBv(toFpFromUnsigned(rw, Z3Fp[E, S]))
-  let eR = zeroExtend(extract(fRb, W - 2, F), W - E)
-  let normalBits = fRb + (ey shl mkBitVec[W](uint(F)))
-  let subBits = rw shl (ey + mkBitVec[W](int64(bias + F - 1)))
-  let mag = ite(r == mkBitVec[S](0'u), mkBitVec[W](0'u),
-                ite(bvsge(eR + ey, mkBitVec[W](1'u)), normalBits, subBits))
-  let sgn = extract(bx, W - 1, W - 1)
-  let res = bvToFpBits(concat(sgn, extract(mag, W - 2, 0)), Z3Fp[E, S])
+  let res = fmodLoopPath(x, y, -1)
   result = ite(isNaN(x) or isNaN(y) or isInf(x) or isZero(y), mkFpNaN[E, S](),
                 ite(isInf(y) or (abs(x) < abs(y)), x, res))
   # RFC-0016 PRC-41b: the loop-path result `res` is the circuit, and every
@@ -268,10 +330,11 @@ proc fmodBits*[E, S: static int](x, y: Z3Fp[E, S]): Z3Fp[E, S] =
   # to it, so `signbit(a mod b)` holds `res` and not `result`). A query
   # holding it is solved by the bit-level pipeline (`querySolver`), and
   # the solve may first ask the query with it a fresh constant under
-  # `fmodLoopLemmas` (`familyAbstractionCheck`), the selects kept exact.
-  fmodTermIds.add astId(res.ctx, res.raw)
+  # `fmodLoopLemmas` (`familyAbstractionCheck`), the selects kept exact,
+  # and refine a refuted point to its binade pair (`fmodRefine`).
   abstractionSites.add AbstractionSite(family: "fmod", term: toAnyAst(res),
-    args: @[toAnyAst(x), toAnyAst(y)], lemmas: fmodLoopLemmas[E, S])
+    args: @[toAnyAst(x), toAnyAst(y)], lemmas: fmodLoopLemmas[E, S],
+    refine: fmodRefine[E, S])
 
 proc noLibmLemmas(r: Z3AnyAst; args: seq[Z3AnyAst]): seq[Z3Bool] =
   ## RFC-0016 PRC-41b part 2. A libm family's lemmas over its free value:
@@ -1238,6 +1301,83 @@ const signTrackDepth = 24
   ## before it reads the sign as a leaf (a choice on a NaN): a bound on the
   ## walk over a shared `ite` DAG, never a verdict.
 
+proc groundTerm*(ctx: Z3Context; t: Z3AnyAst): bool =
+  ## `t` has no uninterpreted constant: a value.
+  # the wrapper's decl-kind enum has no uninterpreted member: read the kind
+  # off a probe constant, as `seqCapKinds` does
+  let probe = mkIntVar(ctx, "__groundTerm_probe")
+  let uninterp = ord(Z3_get_decl_kind(ctx.raw,
+    Z3_get_app_decl(ctx.raw, Z3_to_app(ctx.raw, probe.raw))))
+  var st = @[t]
+  var seen = initHashSet[int]()
+  while st.len > 0:
+    let u = st.pop()
+    if getAstKind(u) != akApp: continue
+    if not seen.containsOrIncl(astId(ctx, u.raw)):
+      let app = unpackApp(u)
+      if ord(Z3_get_decl_kind(ctx.raw, app.decl)) == uninterp: return false
+      for a in app.args: st.add a
+  true
+
+proc abstractSiteTerms*(ctx: Z3Context; sites: seq[int];
+                        roots: openArray[Z3Bool]):
+    tuple[held: seq[Z3AnyAst], subs: seq[(Z3AnyAst, Z3AnyAst)],
+          abstracted: seq[Z3Bool]] =
+  ## RFC-0016 PRC-41b. Each of `sites` (indices into `abstractionSites`)
+  ## replaced in `roots` by a fresh constant of its sort (`Z3_substitute`
+  ## replaces a site nested in another's operands too). `held` are the
+  ## constants, `subs` the (term, constant) pairs, `abstracted` the roots
+  ## with the substitution applied.
+  for i in sites:
+    let term = abstractionSites[i].term
+    result.held.add wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_fresh_const(ctx.raw,
+      "prc41b_abs", Z3_get_sort(ctx.raw, term.raw)))
+    result.subs.add (term, result.held[^1])
+  for r in roots: result.abstracted.add substitute(r, result.subs)
+
+proc abstractedGuard*(cond: Z3Bool): Z3Bool =
+  ## `cond` with every non-ground abstraction site in it replaced by a fresh
+  ## constant (`abstractSiteTerms`); `cond` itself when it holds none.
+  if abstractionSites.len == 0: return cond
+  var byId = initTable[int, int]()
+  for i, st in abstractionSites:
+    if st.term.ctx.raw == cond.ctx.raw: byId[astId(cond.ctx, st.term.raw)] = i
+  if byId.len == 0: return cond
+  let tt = termTableFor(cond.ctx)
+  var w = tt.beginWalk([cond])
+  var sites: seq[int]
+  while true:
+    let ix = tt.next(w)
+    if ix < 0: break
+    let id = tt.nodes[ix].id
+    if id notin byId: continue
+    let i = byId[id]
+    var ground = true
+    for a in abstractionSites[i].args:
+      if not groundTerm(cond.ctx, a): ground = false; break
+    if not ground: sites.add i
+  if sites.len == 0: return cond
+  abstractSiteTerms(cond.ctx, sites, [cond]).abstracted[0]
+
+proc foldedAbstractedBool*(b: Z3Bool): Z3_lbool =
+  ## RFC-0016 PRC-41b. `foldedBoolValue` of `b` with every non-ground
+  ## abstraction site replaced by a fresh constant (`abstractedGuard`): Z3
+  ## does not rewrite a free `fmod` circuit to learn that it cannot fold
+  ## (58 s on 4.13.4 for `signbit(a mod b)`, a 2047-step `fmodBits`). Sound:
+  ## a literal that holds for every value of the replaced subterm holds for
+  ## the real one, and anything else is `Z3_L_UNDEF`, which every caller
+  ## treats as "not decided".
+  foldedBoolValue(abstractedGuard(b))
+
+proc signLeafGuard*[E, S: static int](x: Z3Fp[E, S]): Z3Bool =
+  ## RFC-0016 PRC-41b. The term `fpSignLeaf` hands the simplifier to drop
+  ## the NaN choice: `isNaN(x)` with every non-ground abstraction site in
+  ## it a fresh constant (`abstractedGuard`), so a free `fmod` circuit is
+  ## never rewritten to learn it cannot fold (58 s on Z3 4.13.4 for
+  ## `signbit(a mod b)`), and a ground one still folds. Exported for the
+  ## structural pin (`tsymex_0016_prc41_libm_guard`).
+  abstractedGuard(isNaN(x))
+
 proc fpSignLeaf[E, S: static int](x: Z3Fp[E, S]): Z3Bool =
   ## RFC-0016 SND-19. The sign bit of a float the operators below do not
   ## determine: `isNegative` for every value but a NaN, whose sign is a
@@ -1251,7 +1391,7 @@ proc fpSignLeaf[E, S: static int](x: Z3Fp[E, S]): Z3Bool =
   # non-NaN model exists; a refutation holds for both signs. Dropped
   # outright for an operand that cannot be a NaN. Outside a walk (no sink)
   # the whole read is tainted.
-  if foldedBoolValueAbstracted(isNan) == Z3_L_FALSE:
+  if foldedBoolValue(signLeafGuard(x)) == Z3_L_FALSE:
     return neg
   if currentLowerSinks != nil:
     syncNanSignRead(isNan)

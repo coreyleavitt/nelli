@@ -2572,8 +2572,9 @@ task test, "Run the test suite":
             # RFC-0016 PRC-LIBM1 (PRC-41): the `math` composition routines (fmod, frexp, round places, divmod, ...).
             "tsymex_0016_prc_libm1",
             "tsymex_0016_prc41_libm",
-            "tsymex_0016_prc41_libm_sym",
+            "tsymex_0016_prc41_libm_sym",   # RFC-0016 PRC-41b: symbolic fmod shapes; x mod 7.0 == 1.0 by the binade refinement. Walker 1036 (placeholder)
             "tsymex_0016_prc41_libm_tab",
+            "tsymex_0016_prc41_libm_guard",   # RFC-0016 PRC-41b: guardLiteral and the sign fold abstract non-ground fmod sites, ground circuits still fold; the binade refinement decides inside the hook. Walker 1036 (placeholder)
             "tsymex_0016_prc41_libm_exp",   # RFC-0016 PRC-41b part 2: exp and ln at their Annex F points, other SAT models confirmed natively. Walker 781 (placeholder)
             "tsymex_0016_prc41_libm_unary",   # RFC-0016 PRC-41b part 2: the one-operand libm table (cbrt .. lgamma), an Annex F unsat and a native sat each. Walker 781 (placeholder)
             "tsymex_0016_prc41_libm_binary",  # RFC-0016 PRC-41b part 2: arctan2, hypot, pow (Annex F cells, the NaN-propagation exceptions, the pow odd-integer signs) and the reciprocal compositions as std/math bodies. Walker 781 (placeholder)

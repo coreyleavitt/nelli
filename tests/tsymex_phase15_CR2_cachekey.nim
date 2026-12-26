@@ -2155,7 +2155,9 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 1034
     # RFC-0016 W-71h (994->1033; a `case` over an enum with no arm for the byte is an indeterminate read only where the scrutinee is no tag): a bool nested discriminator holding a byte other than 0 and 1 is exact on the write; a read of it forks to `ubIndeterminateRead` on a bad byte (`VariantAxisSym.badByte`); the `$` of an object whose nested enum discriminator holds no tag's byte is the same indeterminate read.
     check parseInt(symexWalkerVersion) >= 1033
-    check symexWalkerVersion == "1034"
+    # RFC-0016 PRC-41b, the binade refinement (994->1036): a refuted abstraction point is refined to its binade pair, where fmod is a d-step circuit, and the exact query asked there before the point is blocked; x > 1e20 and x mod 7.0 == 1.0 is decided in the hook's first round. Verdicts change (sxUnknown -> trusted sxSat).
+    check parseInt(symexWalkerVersion) >= 1036
+    check symexWalkerVersion == "1036"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

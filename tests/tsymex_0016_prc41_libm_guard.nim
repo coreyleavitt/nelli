@@ -93,8 +93,12 @@ suite "PRC-41b: the binade refinement":
     let fam = familyAbstractionCheck(ctx, [q], 0'u, 0'u)
     check fam.decided
     check fam.status == zsSat
-    check fam.m != nil
-    if fam.m != nil:
+    # bind first: unittest renders the operands of a failed `check`, and
+    # `$` on a nil Z3Model (nim-z3 model.nim) segfaults, which aborted the
+    # suite and hid every later pin
+    let haveModel = fam.m != nil
+    check haveModel
+    if haveModel:
       # the model is a genuine one: the exact circuit agrees at it
       let xv = fam.m.eval(x, modelCompletion = true)
       check foldedBoolValue(fmodBits(xv, mkFp[11, 53](7.0)) ==

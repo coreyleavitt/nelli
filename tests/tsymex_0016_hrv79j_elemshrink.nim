@@ -342,6 +342,7 @@ suite "HRV-79o: a store past the new length of a replaced seq is undefined":
   test "the past-length stores do reach it":
     # k9d-witness: the target is tUndefined; the out-of-capacity write is pinned by pinDecline in this file
     let r3 = symexFind(d3, tUndefined({UbKind(ubArrayOutOfBounds)}))
+    # k9d-witness: the witness is a write into freed memory (heap-use-after-free, probed under ASan); the model's kind for it is ubArrayOutOfBounds, and the pin is pinDecline below
     check r3.status == sxSat
     check not r3.trusted
 

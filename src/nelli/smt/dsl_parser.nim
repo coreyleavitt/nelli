@@ -49317,13 +49317,11 @@ proc distinctBaseOf(t: NimNode): NimNode =
   ## `distinct` written in place is an `nnkDistinctTy`; the compiler's own
   ## `skipTypes(abstractInst)` resolves either to the base.
   let impl = t.getTypeImpl
-  case impl.kind
-  of nnkDistinctTy:
+  if impl.kind == nnkDistinctTy:
     if impl.len == 1: return impl[0]
-  of nnkBracketExpr:
+  elif impl.kind == nnkBracketExpr:
     if impl.len == 2 and impl[0].kind in {nnkSym, nnkIdent} and
        macros.strVal(impl[0]) == "distinct": return impl[1]
-  else: discard
   nil
 
 proc plainShapeRead(t: NimNode; depth = 0): bool =

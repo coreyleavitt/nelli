@@ -349,6 +349,7 @@ suite "HRV-79i: a closure that grows the seq":
       # write is a heap-use-after-free. No use-after-free kind exists: the
       # write outside the live buffer is ubArrayOutOfBounds, halted.
       let r = symexFind(d1, tUndefined({UbKind(ubArrayOutOfBounds)}))
+      # k9d-witness: the witness is a write into freed memory (heap-use-after-free, probed under ASan); the model's kind for it is ubArrayOutOfBounds, and the pin is pinDecline below
       check r.status == sxSat
       check not r.trusted
       pinDecline(d1d, declKey, ubArrayOutOfBounds)
@@ -361,6 +362,7 @@ suite "HRV-79i: a closure that grows the seq":
 template cppUb(f, g: untyped) =
   ## A hook-free element on cpp: the realloc side writes freed memory.
   let r = symexFind(f, tUndefined({UbKind(ubArrayOutOfBounds)}))
+  # k9d-witness: the witness is a write into freed memory (heap-use-after-free, probed under ASan); the model's kind for it is ubArrayOutOfBounds, and the pin is pinDecline below
   check r.status == sxSat
   check not r.trusted
   pinDecline(g, declKey, ubArrayOutOfBounds)

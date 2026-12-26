@@ -189,7 +189,8 @@ type
     ## RFC-0016 HRV-79o. A seq's buffer capacity, held beside its length.
     kind*: SeqCapKind
     term*: Z3Int
-    forLen*: pointer   ## the `seqLen` term `term` describes
+    forLen*: Z3Int     ## the `seqLen` term `term` describes (held, so its id
+                       ## is not reused while the capacity is believed)
 
   SymVal* = object
     ## `signed` is only meaningful when `kind in {svBV8,svBV16,svBV32,svBV64}`.
@@ -883,14 +884,15 @@ proc seqCapacityKnown*(sv: SymVal): bool =
   ## `scKnown` and was written for THIS length term, so a site that rebuilt
   ## the length without carrying the capacity is not believed.
   sv.kind == svSeq and sv.seqCap.kind == scKnown and
-    sv.seqCap.forLen == cast[pointer](sv.seqLen.raw)
+    astId(sv.seqLen.ctx, sv.seqCap.forLen.raw) ==
+      astId(sv.seqLen.ctx, sv.seqLen.raw)
 
 proc withSeqCap*(sv: SymVal; cap: Z3Int): SymVal =
   ## `sv` holding a buffer of capacity `cap`, describing its own length.
   result = sv
   if sv.kind != svSeq: return
   result.seqCap = SeqCap(kind: scKnown, term: cap,
-                         forLen: cast[pointer](sv.seqLen.raw))
+                         forLen: sv.seqLen)
 
 proc withSeqCapOf*(sv, src: SymVal): SymVal =
   ## `sv` in the buffer `src` holds (a shrink, a shift, a store): the

@@ -240,6 +240,7 @@ suite "HRV-79o S3b: a direct call that may reallocate":
     check pinFind(fk, tLabel("in")).status == sxSat
     let ub = symexFind(fk, tUndefined({UbKind(ubArrayOutOfBounds)}))
     when defined(cpp):
+      # k9d-witness: the witness is a write into freed memory (heap-use-after-free, probed under ASan); the model's kind for it is ubArrayOutOfBounds, and the pin is pinDecline below
       check ub.status == sxSat
       # The reallocating side halts as undefined: a refuting twin on either
       # side is not trusted (the halted side is unexplored) and records it.

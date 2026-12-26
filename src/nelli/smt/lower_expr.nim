@@ -1932,6 +1932,49 @@ proc retBindSeqSkips*(a, b: SymVal): bool =
   ## (`definedSeqWrite`) shares the guard instead of reading the flag.
   a.isUnsupportedFieldPlaceholder or b.isUnsupportedFieldPlaceholder # [placeholder-audited]
 
+proc intBridgeEq(retSym, retVal: SymVal): Option[Z3Bool] =
+  ## RFC-0016 WIN-F6. A call's result symbol that is a bit-vector constant
+  ## (`freshCallRet`, an `int` return) met by an Int value (a Table's value
+  ## array, a `len`): `lo <= v <= hi and c == int2bv(v)`, `lo .. hi` the
+  ## window of `c`'s width and signedness. The same relation as the bridge
+  ## `reconcileInt` builds, `bv2int(c) == v`: that read lies in the window,
+  ## and inside it `int2bv` is its inverse. On Z3 4.13.4 the signed
+  ## `bv2int` form cost 6M to 12.6M units per tail check of
+  ## `tsymex_0016_prc05l_tableview`'s loop pins, which spent the run's tail
+  ## budget. `none` for anything else (an Int that is a bit-vector's own
+  ## read meets it unconverted, `bvOfInt`; a non-constant bit-vector keeps
+  ## the read-back of `bvTermToZ3Int`).
+  if retVal.kind != svInt or retSym.kind notin {svBV8, svBV16, svBV32, svBV64}:
+    return none(Z3Bool)
+  let bv = bvOfInt(retVal)
+  if bv.isSome and bv.get.kind == retSym.kind and bv.get.signed == retSym.signed:
+    return none(Z3Bool)
+  let raw = case retSym.kind
+            of svBV8: retSym.bv8.raw
+            of svBV16: retSym.bv16.raw
+            of svBV32: retSym.bv32.raw
+            else: retSym.bv64.raw
+  let ctx = retVal.zi.ctx
+  if Z3_get_ast_kind(ctx.raw, raw) != Z3_APP_AST: return none(Z3Bool)
+  if Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, raw)) != 0:   # a constant (a numeral is no app)
+    return none(Z3Bool)
+  let W = bvKindWidth(retSym.kind)
+  let (lo, hi) =
+    if retSym.signed: ("-" & $(1'u64 shl (W - 1)), $((1'u64 shl (W - 1)) - 1))
+    elif W == 64: ("0", $high(uint64))
+    else: ("0", $((1'u64 shl W) - 1))
+  let loT = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw, lo.cstring,
+                                                      ctx.checkErr Z3_mk_int_sort(ctx.raw)))
+  let hiT = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw, hi.cstring,
+                                                      ctx.checkErr Z3_mk_int_sort(ctx.raw)))
+  let asBV = svIntToBV(retVal, retSym.kind)
+  let same = case retSym.kind
+             of svBV8: retSym.bv8 == asBV.bv8
+             of svBV16: retSym.bv16 == asBV.bv16
+             of svBV32: retSym.bv32 == asBV.bv32
+             else: retSym.bv64 == asBV.bv64
+  some((retVal.zi >= loT) and (retVal.zi <= hiT) and same)
+
 proc retBindEq*(retSym, retVal: SymVal; lenOnly = false): Z3Bool =
   ## Phase 15 G3: the binding constraint linking a call's fresh `retSym`
   ## placeholder to the value the callee actually returns (used by the
@@ -1978,6 +2021,8 @@ proc retBindEq*(retSym, retVal: SymVal; lenOnly = false): Z3Bool =
     # base-kinded value: the kind-mismatch raise below, reported as
     # `weInternalWalkerFault`.
     return retBindEq(ejectBase(retSym), ejectBase(retVal), lenOnly)
+  let bridged = intBridgeEq(retSym, retVal)   # RFC-0016 WIN-F6
+  if bridged.isSome: return bridged.get
   let (retSym, retVal) = reconcileInt(retSym, retVal)
   if retSym.kind != retVal.kind:
     # N3: a classified decline (mirrors the `svSeq`/final-`else` arms below),

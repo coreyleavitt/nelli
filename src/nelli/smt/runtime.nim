@@ -4641,8 +4641,9 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
                 let d = w.degrade(uninitReadKind, uninitReturnMsg)
                 fallThrough.add forkPathTainted(cp, cp.pc, cp.env, d)
               else:
-                let (rSym, rVal) = reconcileInt(retSym, retVal)
-                fallThrough.add forkPath(cp, cp.pc & @[retBindCallEq(rSym, rVal)],
+                # RFC-0016 WIN-F6: `retBindEq` reconciles the pair itself,
+                # after its Int-bridge form (`intBridgeEq`).
+                fallThrough.add forkPath(cp, cp.pc & @[retBindCallEq(retSym, retVal)],
                                          cp.env)
             else:
               # R2 (walker v90): a fallthrough path that never touched
@@ -4666,8 +4667,7 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
               # never bind a value the walker cannot back soundly.
               try:
                 let zeroVal = defaultZero(stmt.retTy, stmt.retName & ".zerodefault")
-                let (rSym, rVal) = reconcileInt(retSym, zeroVal)
-                fallThrough.add forkPath(cp, cp.pc & @[retBindCallEq(rSym, rVal)],
+                fallThrough.add forkPath(cp, cp.pc & @[retBindCallEq(retSym, zeroVal)],
                                          cp.env)
               except ValueError:
                 # RFC-0005 S6b: `feUnsupportedOpHavoc` -- the free per-call

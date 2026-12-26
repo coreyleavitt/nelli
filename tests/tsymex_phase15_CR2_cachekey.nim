@@ -2181,7 +2181,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 INT-138 (1032->1033: the rest of a naQfnia search past the
     ## S8ci first share is a truncated Luby restart over fresh own contexts).
     check parseInt(symexWalkerVersion) >= 1033
-    check symexWalkerVersion == "1033"
+    ## RFC-0016 WIN-F6 (1033->1034: a call's int result binds an Int by
+    ## `int2bv`'s inverse, `intBridgeEq`).
+    check parseInt(symexWalkerVersion) >= 1034
+    check symexWalkerVersion == "1034"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

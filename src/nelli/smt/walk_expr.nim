@@ -2915,7 +2915,9 @@ proc completeReturn*(p: Path, w: var WalkCtx) =
     let d = w.degrade(uninitReadKind, uninitReturnMsg)
     w.callStack[frameIx].exits.returnedPaths.park(forkPathTainted(p, p.pc, p.env, d))
     return
-  let (rSym, rVal) = reconcileInt(retSym, retVal)
+  # RFC-0016 WIN-F6: `retBindEq` reconciles the pair itself, after its
+  # Int-bridge form (`intBridgeEq`).
+  let (rSym, rVal) = (retSym, retVal)
   # Phase 15 G3: same-kind structural binding (BV-wrap semantics
   # preserved; Z3Int = Z3Int when both are Int after reconcileInt;
   # float uses a NaN-safe structural eq so a NaN-returning callee

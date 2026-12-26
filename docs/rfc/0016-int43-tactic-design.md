@@ -3,7 +3,10 @@
 Design only; no source change. Base `474dcd8a` (`wip/w7-int43`, slice 1
 landed: the per-thread context leak is fixed, `s8by_remainder` lines 219 and
 290 are exact on Z3 5.1; on 4.13.4 line 290 still reads 5,992,405 against
-the pin 786,490, which is the smt-core regime at 7.6x, not the leak).
+the pin 786,490; the 7.6x is the HANG-1 `seqSearchUnitWeight` = 16 charge on
+347,061 raw sequence-search units, not a memory regime and not the leak: the
+pin predates HANG-1 (dacf81aa), eos A/B i43g-prehang1 passes 786,490,
+i43g-hang1 gives 5,992,405; the pipeline's figure is 5,875,054).
 Decision taken by the operator's delegate, overriding S8cj conclusion 2:
 every own-context solver is built from an explicit tactic with no `memory`
 condition and no `try_for`, so a unit count is a function of the query and
@@ -380,7 +383,7 @@ Inventory (grep of `units`, `rlimitDelta`, `rawDelta`, `z3Version()` /
 
 | Test | units | rlimitDelta | rawDelta | version branch | Expected |
 |---|---|---|---|---|---|
-| `tsymex_rfc0005_s8by_remainder` | 11 | 2 | 0 | `z351` | `:289-290` exact `3_062_336` / `786_490` move (QFNIA/else mix of `lastNl`); `:219` stays exact |
+| `tsymex_rfc0005_s8by_remainder` | 11 | 2 | 0 | `z351` | `:289-290` exact `3_062_336` / `786_490` move; `lastNl` is a sequence query that takes the `preamble; smt` arm in both pipelines, so the move is 2b's, not a QFNIA/else mix (re-pinned `3_057_125` / `5_875_054`, session 5); `:219` stays exact |
 | `tsymex_rfc0005_s8bm_stability` | 4 | 5 | 2 | yes | moves (Int queries) |
 | `tsymex_rfc0005_s8bp_isolation` | 6 | 3 | 0 | | moves |
 | `tsymex_rfc0005_s8ba_remainder_c` | 2 | 1 | 2 | yes | may move |
@@ -415,8 +418,10 @@ the current behaviour (`pinFind` with the `sxUnknown` recorded and the
 decided twin kept as the target) and a remainder row is opened with both
 measured figures. The 4.13.4 theory-free counts (section 2.3) and
 `lastNl`'s 4.13.4 count (`:290`) are the two re-pins known in advance;
-the latter is re-recorded in the single regime the new pipeline has, so
-the 786,490 against 5,992,405 question closes by construction.
+the latter is re-recorded as the pipeline's deterministic figure. The
+786,490 against 5,992,405 question is closed by the HANG-1 A/B (the 16x
+charge on 347,061 raw units), not by a regime: 786,490 is a pre-HANG-1
+count that HANG-1 left stale on 4.13.4.
 
 ## 5. Slices (TDD, at most 2-3 modules each)
 

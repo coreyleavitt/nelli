@@ -147,7 +147,7 @@ on:
     paths-ignore: *docs-only
 
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.ref || github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.ref || github.ref }}-${{ inputs.tests_regex }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/rfc-') }}
 
 jobs:

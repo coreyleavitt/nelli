@@ -144,7 +144,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.ref || github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.ref || github.ref }}-${{ inputs.tests_regex }}-${{ inputs.tests_glob }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/rfc-') }}
 
 

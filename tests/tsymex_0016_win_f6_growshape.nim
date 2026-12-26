@@ -12,13 +12,23 @@
 ## 2N deep) and no array is an `ite` of two arrays (was one per slot), and
 ## both infeasible twins decide with no flip timing out, under the
 ## unchanged flip limit.
+##
+## Minimal growth: a SAT flip that grows a container lowers its count to the
+## least the same query allows (`minimalGrowthCount`, a binary search of
+## bounded re-checks). Z3 5.1 answered `t.len == 3` from two recorded entries
+## with two more (one a repeated key), so the seed answered to the solver's
+## model choice. Pins: the search returns the least SAT count and has asked
+## the one below it (UNSAT), an UNKNOWN probe keeps the best count proven so
+## far, and a flip that needs one more entry or element draws exactly one
+## under a maxSize that leaves room for more.
 
 import std/[unittest, tables, sets]
 import z3
 import nelli
 import nelli/concolic
 import nelli/symex
-import nelli/smt/[types, symval, lower_expr, heap_model]
+import nelli/smt/[types, symval, lower_expr, heap_model, runtime]
+import nelli/choice
 
 proc opName(a: Z3AnyAst): string =
   if getAstKind(a) != akApp: return ""
@@ -116,3 +126,76 @@ suite "RFC-0016 WIN-F6 hrv13h: the growth twins decide with no flip timing out":
     check r.coverageHits == 1
     check r.stats.concolicYield.intendedCovered == 0
     check r.stats.concolicYield.flip.byOutcome[cfoTimedOut] == 0
+
+proc lenThree(t: Table[int, int]) =
+  if t.len == 3: discard "a"
+  else: discard "b"
+
+proc setThree(s: HashSet[int]) =
+  if s.len == 3: discard "a"
+  else: discard "b"
+
+proc domLeaf(lo, hi: int64): ConcolicLayout =
+  ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[],
+                 lHasDom: true, lLo: lo, lHi: hi)
+
+proc entries(t: seq[ChoiceNode]; width: int): int =
+  ## How many `(continue, part...)` groups precede the final `false`.
+  var i = 0
+  while t[i].boolVal:
+    inc result
+    i += 1 + width
+
+suite "RFC-0016 WIN-F6 hrv13h: a grown container's count is the least SAT one":
+  test "the search returns the least SAT count and asked the one below it":
+    for least in 2 .. 9:
+      var asked: seq[int]
+      let probe = proc (bound: int): tuple[status: Z3Status, at: int] =
+        asked.add bound
+        if bound >= least: (zsSat, bound)   # a model at the bound: the worst case
+        else: (zsUnsat, 0)
+      let r = minimalGrowthCount(2, 18, probe)
+      check r.count == least
+      if least > 2: check (least - 1) in asked
+      check r.probes == asked.len
+      check r.probes <= 5                    # ceil(log2(18 - 2 + 1))
+
+  test "a SAT model below the bound moves the top to its count":
+    let probe = proc (bound: int): tuple[status: Z3Status, at: int] =
+      if bound >= 4: (zsSat, 4) else: (zsUnsat, 0)
+    check minimalGrowthCount(2, 18, probe).count == 4
+
+  test "an UNKNOWN probe ends the search with the best count proven so far":
+    let probe = proc (bound: int): tuple[status: Z3Status, at: int] =
+      if bound >= 10: (zsSat, bound) else: (zsUnknown, 0)
+    let r = minimalGrowthCount(2, 18, probe)
+    check r.count == 10
+    check r.count <= 18                      # never worse than the first model
+
+  test "no growth to lower asks nothing":
+    let probe = proc (bound: int): tuple[status: Z3Status, at: int] =
+      (zsSat, bound)
+    check minimalGrowthCount(5, 5, probe).probes == 0
+
+  test "t.len == 3 from a recorded 2 under maxSize 16: exactly one more entry":
+    let b = @[ConcolicParamBinding(kind: cbLayout, layout: ConcolicLayout(
+      kind: clTable, parts: @[domLeaf(0, 100000), domLeaf(0, 100000)], listMax: 16))]
+    let tr = @[booleanChoice(true, 0.9), integerChoice(5, 0, 100000, 0),
+      integerChoice(6, 0, 100000, 0), booleanChoice(true, 0.9),
+      integerChoice(7, 0, 100000, 0), integerChoice(8, 0, 100000, 0),
+      booleanChoice(false, 0.9)]
+    let r = concolicFlip(lenThree, tr, b, 0)
+    check r.coverage == ccoIntendedCovered
+    check entries(r.materialized, 2) == 3
+    check r.flipCounters.growthProbes >= 1   # the count 2 was asked: UNSAT
+
+  test "s.len == 3 from a recorded 2 under maxSize 14: exactly one more element":
+    let b = @[ConcolicParamBinding(kind: cbLayout, layout: ConcolicLayout(
+      kind: clSet, parts: @[domLeaf(0, 100000)], listMax: 14))]
+    let tr = @[booleanChoice(true, 0.9), integerChoice(5, 0, 100000, 0),
+      booleanChoice(true, 0.9), integerChoice(6, 0, 100000, 0),
+      booleanChoice(false, 0.9)]
+    let r = concolicFlip(setThree, tr, b, 0)
+    check r.coverage == ccoIntendedCovered
+    check entries(r.materialized, 1) == 3
+    check r.flipCounters.growthProbes >= 1

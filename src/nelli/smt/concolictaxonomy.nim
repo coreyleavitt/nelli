@@ -324,6 +324,10 @@ type
       ## query (an alternative arm of a guarded `flatMap`, tried only after
       ## the recorded arm's exact query was UNSAT). `0` when the recorded
       ## arm already reached the target.
+    growthProbes*: int
+      ## RFC-0016 WIN-F6 (hrv13h). How many of `solvesRun` lowered a grown
+      ## container's count toward the least the flip's query allows
+      ## (`minimalGrowthCount`). `0` when the solved model grew nothing.
     memoHits*: int
       ## RFC-0016 HRV-13h (flip memo). `1` when this call was answered from
       ## the memo of an identical earlier flip (same trace, same target, same
@@ -503,6 +507,7 @@ proc foldFlipResult*(y: var ConcolicYield, r: ConcolicFlipResult,
   y.flip.undefinedReached += r.flipCounters.undefinedReached
   y.flip.solvesRun += r.flipCounters.solvesRun
   y.flip.crossArmSolves += r.flipCounters.crossArmSolves
+  y.flip.growthProbes += r.flipCounters.growthProbes
   y.flip.memoHits += r.flipCounters.memoHits
   y.flip.clockCuts += r.flipCounters.clockCuts
   for o in ConcolicFlipOutcome:

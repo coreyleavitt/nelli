@@ -386,6 +386,7 @@ suite "tsymex_0016_prc05l_tableview":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 754
     check parseInt(symexWalkerVersion) >= 759   ## RFC-0016 PRC-05l-b
+    check parseInt(symexWalkerVersion) >= 1050  ## RFC-0016 WIN-F6: the int-result bridge
 
   test "a record of at most three words is copied at the call":
     pin(pSm, "sm_w", false, sxUnsat)

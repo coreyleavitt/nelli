@@ -957,3 +957,24 @@ proc wireGetGlobal*[T](r: var WireReader; x: var T) =
     same = false
   if same: r.pos += own.data.len
   else: r.wireGet(x)
+
+proc wireGetLet*[T](r: var WireReader; x: var T) =
+  ## RFC-0016 WIN-E. As `wireGet`, for a module-level `let` the re-executed
+  ## child holds: the host's value is applied to `x` only where it differs
+  ## from the one the child's own initialiser made. A `let` of a by-value type
+  ## with a constant initialiser (an array, a tuple, a plain object) is emitted
+  ## as read-only data, and a write through its address ends the process
+  ## (SIGSEGV, access violation): the child died before the target and the
+  ## replay never confirmed. A fork inherits the value and writes nothing, so
+  ## this is what the re-exec child does to match it. A `let` the
+  ## initialiser made differently from the host (read-only data cannot
+  ## differ: its value is the compiler's) is written as before. Only a type
+  ## with no pointer in it is compared: a `ref` or closure it holds has an
+  ## identity the wire gives the child's other globals (`cells`), which
+  ## keeping the child's own cell would split.
+  ## The comparison is WIN-I4's (`wireGetGlobal`), made in place against the
+  ## host's bytes: no value is read into a temporary, so a by-value `ptr` the
+  ## let holds is fixed up (`wireResolve`) at the child's own variable, and the
+  ## pointer-free test is the wire's own (no cell written), which a `ptr`
+  ## fails as a `ref` or closure does.
+  r.wireGetGlobal(x)

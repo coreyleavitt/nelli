@@ -198,7 +198,7 @@ proc fpNumeralBits[E, S: static int](ctx: Z3Context;
                 else: 0x7ff8_0000_0000_0000'u64)
   of Z3_L_FALSE: discard
   else: return none(uint64)
-  let b = simplify(toIeeeBv(fp))
+  let b = simplifyBounded(toIeeeBv(fp))
   if not isNumeralAst(ctx, b.raw): return none(uint64)
   some(parseBiggestUInt(getNumeralString(b)))
 

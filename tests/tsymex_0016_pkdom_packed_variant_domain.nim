@@ -15,8 +15,10 @@
 ## The defect is gcc/clang's: they emit `__attribute__((packed))` on the
 ## struct only. MSVC emits `#pragma pack(push, 1)`, which packs the union too,
 ## so under vcc C's `sizeof` is Nim's 6 and there is no defect to pin (MSVC
-## run 51565190527 printed `C sizeof = 6`). The expected C size is therefore
-## keyed on the C compiler family, not on the platform.
+## runs 51565190527 and 51493468108 printed `C sizeof = 6`). The expected C
+## size is therefore keyed on the C compiler family, not on the platform.
+## That branch pins the agreement, so a vcc codegen that stops packing the
+## union fails here as well.
 ##
 ## This suite is a tripwire. When it fails, Nim and C agree on the size: the
 ## patched toolchain has shipped, and the prc53c/d/e declines must be

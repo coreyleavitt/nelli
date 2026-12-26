@@ -2089,6 +2089,12 @@ task test, "Run the test suite":
             "tsymex_0016_crh09_harvest",
             # RFC-0016 CRH-10: the integer form of a nonlinear bit-vector query (bvIntForm), op by op and against native.
             "tsymex_0016_crh10_bvintform",
+            # RFC-0016 WIN-F1: a regex call on a literal subject past the safe length ends on Z3 4.13.4 (the simplifier ran 600 s on its str.in_re).
+            "tsymex_0016_winf1_literal_past_safe",
+            # RFC-0016 WIN-F1c: the overflow side of x * x + k is decided inside the integer form's budget on both pinned Z3s.
+            "tsymex_0016_winf1c_square_overflow",
+            # RFC-0016 WIN-F1e: a chain of x * x + k steps is decided inside the integer form's budget on both pinned Z3s.
+            "tsymex_0016_winf1e_two_step_chain",
             # RFC-0016 CRH-11: a call in the index of an assignment target is evaluated once, in order (a[abs(x) mod 4] = v, a[f(x)][g(x)] = v, inc / += through one).
             "tsymex_0016_crh11_indexcall",
             # RFC-0016 W1-b: local pragmas outside the allowlist decline (W-02).
@@ -2303,6 +2309,8 @@ task test, "Run the test suite":
             "tsymex_0016_hrv86c_replace",
             "tsymex_0016_hrv86c_z3gate",
             "tsymex_0016_hrv86_knowngaps_reexec",
+            "tsymex_0016_k9d_let_global_reexec",
+            "tsymex_0016_win_e_allocfault",
             "tsymex_0016_hrv81b_rest",
             "tsymex_0016_hrv81c",
             "tsymex_0016_hrv81d_floatset",

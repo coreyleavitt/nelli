@@ -15,6 +15,7 @@
 import z3
 import ./types
 import ./symval
+export symval.simplifyBounded, symval.simplifyTimeoutMs   # RFC-0016 WIN-F1b
 
 proc sortFault*(ctx: Z3Context; op: string; want, got: RawZ3Sort): bool =
   ## RFC-0005 S8m. True, after recording the walker fault, when `got` is not
@@ -297,13 +298,13 @@ proc foldedBoolValue*(b: Z3Bool): Z3_lbool =
   ## simplified term whenever it was not a literal, and a term sharing its
   ## subterms (the nested `split` overflow, a folded index chain) prints in
   ## time exponential in its depth (RFC-0005 S8bv: 400 s on one guard).
-  let s = simplify(b)
+  let s = simplifyBounded(b)
   Z3_get_bool_value(s.ctx.raw, s.raw)
 
 proc foldedIsZero*(i: Z3Int): bool =
   ## RFC-0016 CRH-09 (HRV-50). `i` simplifies to the numeral 0, read off the
   ## term and not off its printed form (see `foldedBoolValue`).
-  let s = simplify(i)
+  let s = simplifyBounded(i)
   let ctx = s.ctx
   if not Z3_is_numeral_ast(ctx.raw, s.raw): return false
   var v: int64

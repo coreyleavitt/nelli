@@ -48,6 +48,7 @@
 ## S8ay declined them (a fresh value). `match` and `startsWith` with an
 ## anchor away from a top-level edge use the same automaton.
 
+import ./z3check   # RFC-0016 WIN-F1b: simplifyBounded
 import std/[strutils, tables]
 import z3
 import ./pcre_syntax
@@ -74,12 +75,12 @@ proc epsRe(): Z3Regex[Z3String] = mkRegex(mkString(""))
 proc findMarker*(): Z3String =
   ## RFC-0005 S8ay. The one-character string of code 256: outside every
   ## subject's byte alphabet, so it marks a position unambiguously.
-  simplify(fromCode(mkInt(256)))
+  simplifyBounded(fromCode(mkInt(256)))
 
 proc findMarker2*(): Z3String =
   ## RFC-0005 S8bb. The one-character string of code 257: a second marker
   ## (a capture's end, `pcre_select.captureLang`).
-  simplify(fromCode(mkInt(257)))
+  simplifyBounded(fromCode(mkInt(257)))
 
 proc byteSetRe*(cs: set[char]): Z3Regex[Z3String] =
   ## `cs` as a union of byte ranges; the empty set is the empty language.
@@ -1008,6 +1009,28 @@ proc concreteEntry*(sp: RegexSpec; pr: PcreParse; s: string; start: int;
   of "findBoundsLast": RegexPoint(ok: true, i: (if hit: r.b - 1 else: 0))
   else: RegexPoint()
 
+proc concreteAttempts*(sp: RegexSpec; pr: PcreParse; s: string;
+                       start: int): int =
+  ## RFC-0016 WIN-F1b. How many `match()` attempts `concreteEntry` makes at
+  ## most for this call on `s`: one for an anchored call or pattern, else
+  ## one per start position the search's first-byte filter admits
+  ## (`created`), the end included. An attempt costs up to the subject's
+  ## length, and a search that fails every attempt over a long subject
+  ## (`find` of `(a|b)*c` over 3000 bytes: 141 s on Z3 5.1's host, the
+  ## attempts' deep frames) is quadratic work no caller can wait for;
+  ## `high(int)` where the automaton is not read.
+  if pr.status != psOk or sp.entry.startsWith("capture"): return high(int)
+  let anch = sp.entry in ["match", "matchLen", "startsWith", "endsWith"]
+  let n = pointNfa(sp, pr, (if anch: peInterp else: pcreSearchEngine()))
+  if not n.ok: return high(int)
+  if sp.entry == "endsWith": return s.len + 1
+  if anch or n.anchoredPat: return 1
+  if n.noStartOpt: return max(0, s.len - start) + 1
+  for x in max(start, 0) .. s.len:
+    if created(n, s, x, start):
+      inc result
+  max(result, 1)
+
 proc lowerRegexEntry*(sp: RegexSpec; pr: PcreParse; s: Z3String;
                       start: Z3Int; fresh: FreshName;
                       arrLen = mkInt(0); old = mkString("");
@@ -1297,7 +1320,7 @@ proc replaceRunZ3*(s, by: Z3String; t: RunTable; nl: NlConv;
 
 # ---- RFC-0005 S8bj: `replace` by the agenda's step table ---------------------
 
-proc codeStr(c: int): Z3String = simplify(fromCode(mkInt(c)))
+proc codeStr(c: int): Z3String = simplifyBounded(fromCode(mkInt(c)))
 
 proc replaceStepZ3*(s, by: Z3String; n: Nfa; t: StepTable;
                     fresh: FreshName): Z3String =
@@ -1666,7 +1689,7 @@ proc replaceLemmas*(s, by, r: Z3String; f: ReplaceFacts;
   result.add c >= k * mkInt(f.mn)
   if f.mx >= 0: result.add c <= k * mkInt(f.mx)
   if f.mn == 0: result.add k <= mkInt(2) * len(s) + mkInt(1)
-  let lenBy = simplify(len(by))
+  let lenBy = simplifyBounded(len(by))
   if isNumeralAst(lenBy.ctx, lenBy.raw):
     result.add kb == k * mkInt(parseInt(getNumeralString(lenBy)))
   else:
@@ -1696,7 +1719,7 @@ proc replaceLemmas*(s, by, r: Z3String; f: ReplaceFacts;
   if f.sure.card == 0 and f.pairs.len == 0: return
   template holds(b: Z3Bool): Z3Bool =
     (if f.utf: implies(matches(s, utf8ValidRe()), b) else: b)
-  let byS = simplify(by)
+  let byS = simplifyBounded(by)
   let literal = Z3_is_string(byS.ctx.raw, byS.raw)
   if literal:
     if f.sure.card > 0:

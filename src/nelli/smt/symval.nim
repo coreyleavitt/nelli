@@ -987,6 +987,38 @@ proc sameSymVal*(a, b: SymVal): bool =
     true
 
 
+## RFC-0016 WIN-F1b. The walker's `simplify`, under a bound Z3 honours.
+##
+## `Z3_simplify` has no bound of its own. Z3 4.13.4's simplifier took over
+## 600 s on `str.in_re(<100000-byte literal>, (a|b)*c)` (the derivative loop
+## of the sequence rewriter), and it polls neither `rlimit` (probed: the same
+## term is still running at 60 s under `rlimit = 1_000_000`) nor the stall
+## backstop, which covers solver checks only. What it does poll is its
+## cancel flag, which `Z3_simplify_ex`'s `timeout` parameter sets from a
+## timer: under `timeout` the same term returns in the time given, as the
+## term it had reached (not folded).
+##
+## A simplifier that gave up is not a wrong answer: `simplify` only ever
+## rewrites to an equivalent term, so the term unsimplified is the same
+## claim. The callers read a literal off the result (`guardLiteral`,
+## `literalStringBytes`, `foldedBoolValue`, ...) and all of them take "not a
+## literal" as the open case. Every `simplify` the walker makes goes through
+## here; `tsymex_0016_winf1_literal_past_safe` pins that none is called
+## directly.
+const simplifyTimeoutMs* = 10_000'u
+  ## The most wall-clock time one `simplify` runs, in milliseconds. Not a
+  ## figure a term is meant to approach: the walker's guard, index and length
+  ## terms fold in microseconds, and a term past it is one the simplifier is
+  ## not going to finish (the 4.13.4 case above ran for over ten minutes).
+
+proc simplifyBounded*[T: Z3Term](a: T): T =
+  ## `simplify(a)` under `simplifyTimeoutMs`: `a`, as far as the simplifier
+  ## had rewritten it, when the bound is reached.
+  let p = newParams(a.ctx)
+  p.set("timeout", simplifyTimeoutMs)
+  simplify(a, p)
+
+
 # RFC-0016 S8ck-r (INF-04): this module's per-thread state goes back to
 # default on `releaseSymexThreadState` (src/nelli/thread_state.nim), so
 # a thread that exits leaks none of it. A threadvar added to this module

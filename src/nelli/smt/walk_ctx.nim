@@ -768,16 +768,16 @@ proc groundedLike*(sym, val: SymVal): SymVal =
   case sym.kind
   of svInt:
     let ctx = sym.zi.ctx
-    let f = ctx.checkErr Z3_simplify(ctx.raw, val.zi.raw)
-    if Z3_is_numeral_ast(ctx.raw, f): result.zi = wrap[Z3Int](ctx, f)
+    let f = simplifyBounded(val.zi)
+    if Z3_is_numeral_ast(ctx.raw, f.raw): result.zi = f
   of svBV64:
     let ctx = sym.bv64.ctx
-    let f = ctx.checkErr Z3_simplify(ctx.raw, val.bv64.raw)
-    if Z3_is_numeral_ast(ctx.raw, f): result.bv64 = wrap[Z3BitVec[64]](ctx, f)
+    let f = simplifyBounded(val.bv64)
+    if Z3_is_numeral_ast(ctx.raw, f.raw): result.bv64 = f
   of svString:
     let ctx = sym.str.ctx
-    let f = ctx.checkErr Z3_simplify(ctx.raw, val.str.raw)
-    if Z3_is_string(ctx.raw, f): result.str = wrap[Z3String](ctx, f)
+    let f = simplifyBounded(val.str)
+    if Z3_is_string(ctx.raw, f.raw): result.str = f
   of svTuple:
     if sym.fields.len != val.fields.len: return
     for i in 0 ..< sym.fields.len:
@@ -1301,7 +1301,7 @@ proc elemStrOwned(gv, ix: SymVal; proven: proc (t: Z3Bool): bool): bool =
     return strOwnedOrProven(seqElemOwned(gv, toZ3Int(ix)), proven)
   if gv.kind != svArray or gv.arrElems.len == 0: return false
   if ix.kind in {svInt, svBV8, svBV16, svBV32, svBV64}:
-    let folded = simplify(toZ3Int(ix))
+    let folded = simplifyBounded(toZ3Int(ix))
     if getAstKind(folded) == akNumeral:
       try:
         let k = parseInt(getNumeralString(folded))

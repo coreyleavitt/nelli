@@ -849,6 +849,19 @@ func accessViolationFromOutside*(c: ReplayChild; useMalloc: bool): bool =
   ## `signalledFromOutside`. A function of its inputs, so a Linux test pins it.
   useMalloc and c.ending == reSignalled and c.code == statusAccessViolation
 
+func windowsAllocFailure*(c: ReplayChild; useMalloc: bool): bool =
+  ## RFC-0016 WIN-E (INT-23 on Windows). Under `-d:useMalloc` an allocation
+  ## the job's memory limit refuses returns nil, Nim writes through it, and
+  ## the child ends with `STATUS_ACCESS_VIOLATION` (0xC0000005): the same
+  ## fault a SUT's own nil dereference ends it with, so it is run-dependent
+  ## there as `SIGSEGV` is on POSIX. Any other system exception code is the
+  ## program's. Never run-dependent in a build with Nim's allocator, whose
+  ## `outOfMemHook` reports the limit. Platform-neutral so a Linux run pins it.
+  ## WIN-I reached the same reading independently as
+  ## `accessViolationFromOutside`, which `signalledFromOutside` calls; this
+  ## name is that predicate, kept for the WIN-E pin.
+  accessViolationFromOutside(c, useMalloc)
+
 func signalledFromOutside*(c: ReplayChild): bool =
   ## RFC-0016 INT-32 (R1-33). The child was ended by a signal the SUT's own
   ## run does not raise: one sent from outside it (`SIGKILL` from the OOM
@@ -859,7 +872,8 @@ func signalledFromOutside*(c: ReplayChild): bool =
   ## program's, and the same on every run. A signal the SUT sends itself
   ## with `kill` cannot be told from one sent from outside, so it is
   ## run-dependent too: conservative, a verdict not stored is only re-derived.
-  ## Windows reports a system exception code, always the program's.
+  ## Windows reports a system exception code, the program's but for the
+  ## allocation failure `windowsAllocFailure` names.
   ## RFC-0016 INT-23. Under `-d:useMalloc` an allocation that fails at the
   ## replay's memory limit raises nothing and runs no `outOfMemHook`: Nim
   ## writes through the nil the allocator returned, and the child dies of

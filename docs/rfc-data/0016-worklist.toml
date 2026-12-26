@@ -6786,3 +6786,75 @@ home = "W5"
 moves = "w52_hostfacts `sDivU16`/`sDivU8` pinExact hits natively under MSVC, and k9c_kinds_c `extractBoth` declines `feExtractionFailed` there"
 cells = []
 pins = ["tsymex_0016_w52_hostfacts", "tsymex_0016_k9c_kinds_c", "tsymex_0016_hrv09d_hof", "tsymex_0016_snd19_nansign", "tsymex_0016_strlit_view_g"]
+
+[[row]]
+id = "WIN-E"
+table = "5.8c"
+title = "Windows replay divergences (cluster C3): a re-executed child never confirmed an ambient read of a `let` array or tuple, and an access violation at the job's memory limit under `-d:useMalloc` was cached as the program's own crash"
+class = "precision (k9d: an undecided verdict a fork decides) and soundness (replay3_oom_malloc: a run-dependent ending stored)"
+state = "closed"
+note = "Two of the seven suites reproduce on Linux under `-d:nelliReplayReexec` and are fixed (walker 997, a placeholder). (1) `tsymex_0016_k9d_let_global`: `replayFootprint` lists a user `let` global and the wire wrote the host's value into the child's copy through its address; a `let` array or tuple with a constant initialiser is read-only data (probed natively: SIGSEGV on Linux, an access violation on Windows), so the child died before the target and the replay stayed unconfirmed (`sxUnknown`, `rsNotNeeded`) where a fork gives `sxSat`/`rsAmbient`. `wireGetLet` writes the host's value only where the child's own initialiser made a different one, for a type with no pointer in it. (2) `tsymex_0016_replay3_oom_malloc` (msvc): `signalledFromOutside` was `false` on Windows, so a child ended by 0xC0000005 under `-d:useMalloc` (the failed allocation returns nil, Nim writes through it) was cached; `windowsAllocFailure` makes it run-dependent exactly as `SIGSEGV` is on POSIX. The other five do not reproduce under the define: see WIN-E2."
+source = "msvc-triage C3"
+evidence = "RED (base f2b854d9, scratch `-d:nelliReplayReexec` twin of k9d_let_global, c): `r.status was sxUnknown`, `replay was rsNotNeeded` at lines 118-119 and 125-126, the Windows failure exactly. GREEN c: k9d_let_global_reexec, k9d_let_global, win_e_allocfault, replay3_oom, replay3_oom_malloc, CR2_cachekey, n36_raise_class_audit, d3b_walklog, k9d_census, crh07_rawhold_census, d3_include_census, universe, and every test naming `replayproc` or `nelliReplayReexec` (52 files, rc=0 failed=0); cpp: k9d_let_global_reexec, k9d_let_global, win_e_allocfault, replay3_oom, replay3_oom_malloc, CR2_cachekey, all rc=0; universe re-run green after the WIN-E2 pins. Mutation: `wireGetLet` back to `wireGet` makes k9d_let_global_reexec RED (1 failed); `windowsAllocFailure` forced false makes win_e_allocfault RED (1 failed). Not run: a Windows host (the `replay3_oom_malloc` Windows arm is pinned through its platform-neutral predicate only)."
+cells = []
+pins = ["tsymex_0016_k9d_let_global_reexec", "tsymex_0016_win_e_allocfault", "tsymex_0016_k9d_let_global", "tsymex_0016_replay3_oom_malloc"]
+
+[[row]]
+id = "WIN-E2"
+table = "5.8c"
+title = "Windows-only verdicts that no Linux run reproduces, re-exec included: prc05l_tableview, k9c_kinds_c (feExtractionFailed), hrv09d_hof (o1r), hrv09h_havocmap, w52_hostfacts (int16/int8 unchecked div)"
+class = "unclassified until a Windows run names the cause"
+state = "open"
+note = "Each passes on Linux c with `-d:nelliReplayReexec` (eos, `w6win-e1.log`), so none is the re-exec protocol itself. msvc only: hrv09d_hof (the walker says `sxRaised(OverflowDefect)` for `o1r`, which the pin refutes; the walk is Z3-only, so the cause is the msvc build profile or the Windows Z3, not replay), k9c_kinds_c (`extractBoth` trusted `sxSat` where Linux declines `feExtractionFailed`), w52_hostfacts (`sDivU16`/`sDivU8` unchecked: the witness does not hit natively, a vcc codegen or promotion difference). Both Windows legs: prc05l_tableview (`feTableIterOrder` verdicts untrusted, the replay does not confirm), hrv09h_havocmap (`sxRaised` expected, C5 solver class). These five suites are the pins: green on Linux in both replay paths, red on the Windows legs, and they stay the evidence until a Windows run names the cause. Next step needs a Windows host or the run's `--passC` and Z3 version in the log, not a Linux guess."
+source = "WIN-E"
+evidence = "Linux c, `-d:nelliReplayReexec`, eos: prc05l_tableview, k9c_kinds_c, hrv09d_hof, hrv09h_havocmap, w52_hostfacts all rc=0 failed=0. Windows: msvc-win-a.log (hrv09d o1r, k9c line 212, w52 line 134 `div/int16Min/minusOne/unchecked`), mw-failed.log (prc05l, hrv09h)."
+cells = []
+pins = ["tsymex_0016_prc05l_tableview", "tsymex_0016_k9c_kinds_c", "tsymex_0016_hrv09d_hof", "tsymex_0016_hrv09h_havocmap", "tsymex_0016_w52_hostfacts"]
+
+[[row]]
+id = "WIN-F1"
+table = "5.8c"
+title = "tsymex_0016_crh09_harvest ran to the 900 s kill on Z3 4.13.4 (21 minutes then beSolverUndef on Windows): a regex call on a literal subject past the safe length was a str.in_re over the whole literal, which 4.13.4's simplifier took over 600 s on"
+class = "liveness (a non-terminating Z3 call that polls no rlimit) on the supported Z3 4.13.4"
+state = "closed"
+note = "Root cause, by a SIGALRM stack trace of the hung run on 4.13.4: `guardLiteral` (`lower_expr.nim`) calls `Z3_simplify` on the guard `k == 1 or <str.in_re over the 100000-byte literal>` of `rxBigHit`, and the simplifier on 4.13.4 does not return (it polls no rlimit, and the stall backstop covers only solver checks); Z3 5.1 folds the same term at once. No solver query was outstanding (the walk's only prior query had returned). Fix (walker 1001, a placeholder): `literalPastSafe` (`runtime_strings.nim`) reads a non-capture call whose subject is a literal past `limitReach`'s safe length at its no-limit value (`concreteEntry`, the automaton the Z3 encoding is verified against) as a fresh constant `__regexLitCall` with its defining fact; the call stays one `regexLimitSite`, so the limit world and the `machine stack` decline are the same, and the term holds no membership over the literal. match, startsWith, contains-shaped bool entries and matchLen-shaped int entries take it; find stays open (WIN-F1b)."
+source = "windows-ci parity"
+evidence = "RED (Z3 4.13.4, eos image z3-4.13.4-parity, c): with `literalPastSafe` disabled, `tsymex_0016_winf1_literal_past_safe` fails the hit, miss, startsWith and refuted-path shapes (each child still running at its 100 s cap, `hung=true`). A probe copy of the pin shape was still running at 240 s locally on 4.13.4 and its SIGALRM trace ends in `guardLiteral` > `simplify` > `Z3_simplify`. GREEN: the probe ends in 19.6 s with the `machine stack` decline; `tsymex_0016_winf1_literal_past_safe` c 4.13.4 rc=0 failed=0 (254 s with the build); the crh09 pcre stack-depth pin passes on 4.13.4 (the first test of the file). Mutation: `literalPastSafe` made to return at once makes the four shapes RED (hung at the cap). Remainders: WIN-F1b, WIN-F1c."
+cells = []
+pins = ["tsymex_0016_winf1_literal_past_safe", "tsymex_0016_crh09_harvest"]
+
+[[row]]
+id = "WIN-F1b"
+table = "5.8c"
+title = "find on a literal subject past the safe length did not end within 45 s on any Z3 (4.13.4 and 5.1): the automaton `concreteEntry` ran for it is quadratic, and the walker's simplify calls had no bound"
+class = "liveness (a non-terminating Z3 call that polls no rlimit)"
+state = "closed"
+note = "Root cause, corrected from the row as opened (it said `concreteEntry` is not ok for the unanchored call): after WIN-F1 `literalPastSafe` DID run the automaton for `find`, and a search that fails at every start position is quadratic in the subject (probed: `find(<3000 bytes>, re\"(a|b)*c\")` took 141 s in `concreteEntry`, 1000 bytes 0.05 s; 100000 bytes never ends). So the hang was in the Nim engine, not in Z3. Fix (walker 1007, a placeholder): `concreteAttempts` (`regex_parser.nim`) counts the `match()` attempts a call makes (1 for an anchored call or pattern, else the start positions the first-byte filter admits); `literalPastSafe` runs the automaton for at most `pastSafeAttempts` = 2 of them. A call past that is a bare fresh constant `__regexLitCall` under the same limit site (past the safe length and the pattern can reach a limit, both checked there), so the path declines by name like `match`, and an unsat that does not rest on the call stays a trusted unsat. The deeper hole, closed: every `simplify` the walker makes goes through `simplifyBounded` (`symval.nim`, `Z3_simplify_ex` with `timeout` = 10 s): 4.13.4's simplifier polls no rlimit (probed on a 100000-byte `str.in_re`: still running at 60 s under `rlimit = 1000000`), polls its cancel flag, and under `timeout` returns the term it had reached in the time given (2.03 s at 2000 ms, no exception). A simplifier that gives up is the open case every caller already reads. The 16 raw `Z3_simplify` sites became typed calls, so their 11 rawhold allowlist lines are gone. Remaining unbounded Z3 calls the walker does not make itself: nim-z3's own `toInt`/`eval` helpers (`bitvec.nim`, `model.nim`), listed in the handoff."
+source = "WIN-F1"
+evidence = "RED (before the fix, WIN-F1's tree): the findpos child `hung=true` at 100 s on Z3 5.1 and on 4.13.4. GREEN (c, eos, Z3 5.1 and 4.13.4; cpp 5.1): `tsymex_0016_winf1_literal_past_safe` find, contains (many attempts), find of an anchored pattern (one attempt, read) all decline with `machineStack=true`, a refuted find path is a trusted `sxUnsat`, and no source calls `simplify(` or `Z3_simplify(` outside `simplifyBounded`. Mutation: see the handoff."
+cells = []
+pins = ["tsymex_0016_winf1_literal_past_safe"]
+
+[[row]]
+id = "WIN-F1c"
+table = "5.8c"
+title = "tsymex_0016_crh09_harvest CRH-10 (four x = x * x + k steps) does not end inside its 40 s child cap on Z3 4.13.4"
+class = "liveness (a nonlinear bit-vector walk) on the supported Z3 4.13.4"
+state = "closed"
+note = "Root cause (2026-12-24, probed with symexStepStats and Z3_eval_smtlib2_string on both pinned Z3s): the overflow side of one `x = x * x + k` step, with `k * k` known not to overflow, is `unknown` at `bvIntFormRLimit` (1M) in the integer form's exact form on Z3 4.13.4 AND 5.1: nonlinear arithmetic does not derive the root bound |k| <= 3037000499 from k*k <= 2^63-1. On 5.1 the wrapped form happened to be refuted in 5,872 units; on 4.13.4 neither form decided, so the bit-vector query spent the whole 250M queryRLimit (about 85 s) and ended canceled. Fix: `bvIntForm` states, once per squared operand and width (`squareLemmas`), `0 <= x*x` and `x*x <= hi(w) => |x| <= isqrt(hi(w))`, theorems of the integers; the exact form is then decided on both versions (about 0.1 s in a standalone probe on each). The four-step chain still fails on 4.13.4: WIN-F1e."
+source = "WIN-F1"
+evidence = "Before (c, 4.13.4, probe of the one-step shape): 85.0 s, beSolverUndef, steps plain 181k, bvIntForm unknown 1M, bvIntForm unknown 1M, plain unknown 250M. After (c, 4.13.4): the same shape ends with the worst query at 181,346 units and no error (`tsymex_0016_winf1c_square_overflow`, the one-step cost pin, the refuting twins). On 5.1 the same pin passes. crh09_harvest stays rc=0 on 5.1; on 4.13.4 the four-step chain was completed by WIN-F1e, after which crh09_harvest passes. Mutation: see the handoff."
+cells = []
+pins = ["tsymex_0016_winf1c_square_overflow"]
+
+[[row]]
+id = "WIN-F1e"
+table = "5.8c"
+title = "tsymex_0016_crh09_harvest CRH-10 (two or more x = x * x + k steps) ended canceled at the 250M queryRLimit on Z3 4.13.4"
+class = "liveness (a nonlinear bit-vector walk) on the supported Z3 4.13.4"
+state = "closed"
+note = "Root cause (2026-12-24; the factoring theory in the row as opened is refuted): Z3 4.13.4 does not settle nonlinear arithmetic over the degree-4 expansion of the second step's square within budget, and the search is order-dependent, so the overflow side of the second add (exact and wrapped forms, 1M each: unknown) fell through to the bit-vector query, which spent its whole 250M queryRLimit. Fix in `bvIntForm` (`walk_solve.nim`, walker 1013): `prodAtom` names each nonlinear product of two non-numeral terms as a fresh integer m with m == a * b, so the no-overflow facts bound m linearly; `squareBounds` adds the unconditional |x| <= isqrt(hi(w)), x*x <= isqrt(hi(w))^2 and 0 <= x*x whenever the roots assert x*x does not wrap. The overflow side of each add is then a linear consequence of the bounds. crh09_harvest passes on 4.13.4 (no further row needed)."
+source = "WIN-F1c"
+evidence = "Before (c, 4.13.4): `tsymex_0016_winf1e_two_step_chain` RED, worst query 252,000,000, errors 1, a two-step probe 102.7 s; crh09_harvest rc=1 failed=2 (CRH-10). After (eos, a source tree at 2fd2c702): c 4.13.4 winf1e, winf1c, crh10_bvintform, crh09_harvest rc=0 (crh09: all CRH-10 tests OK, including four steps inside the cap); c 5.1 winf1e, winf1c, crh10_bvintform, crh09_harvest, CR2_cachekey rc=0; cpp 5.1 winf1e, winf1c rc=0. Mutation (c 4.13.4: `prodAtom` returns the inline product and `squareBounds` is a no-op): winf1e rc=1 failed=2, `two steps, SAT` and `two steps, the overflow is reachable` fail with errors.len 1 and worst 252,000,000 (twoUnsat stays 5,874); restored."
+cells = []
+pins = ["tsymex_0016_winf1e_two_step_chain", "tsymex_0016_crh09_harvest"]

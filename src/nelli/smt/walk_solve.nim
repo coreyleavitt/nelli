@@ -2758,7 +2758,7 @@ proc fpIntervalRefutes*(ctx: Z3Context; roots: openArray[Z3Bool]): bool =
         if Z3_is_numeral_ast(c, t) and not Z3_fpa_is_numeral_nan(c, t) and
            not Z3_fpa_is_numeral_inf(c, t):
           let real = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_fpa_to_real(c, t))
-          let r = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_simplify(c, real.raw))
+          let r = simplifyBounded(real)
           if Z3_get_ast_kind(c, r.raw) == Z3_NUMERAL_AST:
             let v = float64(Z3_get_numeral_double(c, r.raw))
             if v == 0.0:
@@ -3289,7 +3289,7 @@ proc seqRangeFacts*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3Bool] =
     if id notin simpOf:
       simpOf[id] =
         if getAstKind(a) == akApp and unpackApp(a).args.len > 0:
-          wrap[Z3AnyAst](ctx, ctx.checkErr Z3_simplify(ctx.raw, a.raw))
+          simplifyBounded(a)
         else: a
     simpOf[id]
   proc cls(a: Z3AnyAst): int =
@@ -3326,7 +3326,7 @@ proc seqRangeFacts*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3Bool] =
       of lrContains: ctx.checkErr Z3_mk_seq_contains(ctx.raw, x.raw, y.raw)
       of lrPrefix: ctx.checkErr Z3_mk_seq_prefix(ctx.raw, x.raw, y.raw)
       of lrSuffix: ctx.checkErr Z3_mk_seq_suffix(ctx.raw, x.raw, y.raw)
-    let v = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_simplify(ctx.raw, term))
+    let v = simplifyBounded(wrap[Z3AnyAst](ctx, term))
     case $Z3_ast_to_string(ctx.raw, v.raw)
     of "true": 1
     of "false": 0
@@ -5388,23 +5388,87 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
                           cast[ptr UncheckedArray[RawZ3Ast]](a2[0].addr)))
   proc le(a, b: RawZ3Ast): RawZ3Ast = keep(ctx.checkErr Z3_mk_le(r, a, b))
   proc lt(a, b: RawZ3Ast): RawZ3Ast = keep(ctx.checkErr Z3_mk_lt(r, a, b))
-  var side: seq[RawZ3Ast]
+  var side: seq[Z3Bool]
   proc fresh(w: int): RawZ3Ast =
     ## A fresh integer in the signed range of width `w`.
     result = keep(ctx.checkErr Z3_mk_fresh_const(r, "__bvi_v", intSort))
-    side.add le(lo(w), result)
-    side.add le(result, hi(w))
+    let v = wrap[Z3Int](ctx, result)
+    side.add wrap[Z3Bool](ctx, le(lo(w), v.raw))
+    side.add wrap[Z3Bool](ctx, le(v.raw, hi(w)))
   proc wrapW(e: RawZ3Ast; w: int): RawZ3Ast =
     ## `e` wrapped into the signed range of width `w`: `r == e - 2^w * q`,
     ## and `q == 0` when `e` is in the range (a theorem: `r` and `e` both in
     ## it differ by less than `2^w`).
     result = fresh(w)
     let q = keep(ctx.checkErr Z3_mk_fresh_const(r, "__bvi_q", intSort))
-    side.add keep(checkedEq(ctx, result,
+    side.add wrap[Z3Bool](ctx, checkedEq(ctx, result,
       nary(Z3_mk_sub, @[e, nary(Z3_mk_mul, @[pow2(w), q])])))
-    side.add keep(ctx.checkErr Z3_mk_implies(r,
+    side.add wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_implies(r,
       nary(Z3_mk_and, @[le(lo(w), e), le(e, hi(w))]),
       keep(checkedEq(ctx, q, lit(0)))))
+  var prodAtoms: Table[(int, int), Z3Int]
+  proc prodAtom(a, b: Z3Int): Z3Int =
+    ## RFC-0016 WIN-F1e. `a * b` over the integers, a nonlinear product of
+    ## two terms, as a fresh integer `m` with `m == a * b` (a definition, so
+    ## every model keeps its value). Every bound the form states about the
+    ## product (the no-overflow facts, `squareLemmas`, `squareBounds`) is
+    ## then over `m`, so a contradiction among them is linear: Z3's
+    ## simplifier otherwise expands `(k * k + k) * (k * k + k)` into
+    ## monomials and nonlinear arithmetic searches them, which 4.13.4 did
+    ## not finish for two chained steps (the printed facts are about the
+    ## unexpanded product). A product with a numeral factor stays inline.
+    if Z3_get_ast_kind(r, a.raw) == Z3_NUMERAL_AST or
+       Z3_get_ast_kind(r, b.raw) == Z3_NUMERAL_AST:
+      return a * b
+    let key = (astId(ctx, a.raw), astId(ctx, b.raw))
+    if key in prodAtoms: return prodAtoms[key]
+    let m = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_fresh_const(r, "__bvi_m",
+      intSort))
+    side.add wrap[Z3Bool](ctx, checkedEq(ctx, m.raw, (a * b).raw))
+    prodAtoms[key] = m
+    m
+  var squared: HashSet[int]
+  proc squareLemmas(x: Z3Int; w: int) =
+    ## RFC-0016 WIN-F1c. `x * x` over the integers is never negative, and a
+    ## square no larger than `hi(w)` has a root no larger than the integer
+    ## square root of `hi(w)`: both theorems of the integers, asserted once
+    ## per operand and width. Z3's nonlinear arithmetic does not derive that
+    ## root bound from the square's, so without it the exact form of the
+    ## add side of `x * x + k` (the product known not to overflow) was
+    ## undecided at `bvIntFormRLimit` on Z3 4.13.4 and on 5.1, and the
+    ## wrapped form on 4.13.4 alone: the bit-vector query then spent its
+    ## whole `queryRLimit` (CRH-10 on 4.13.4).
+    let key = astId(ctx, x.raw) * 128 + w
+    if key in squared: return
+    squared.incl key
+    let p = prodAtom(x, x)
+    let h = if w < 64: (1'u64 shl (w - 1)) - 1 else: uint64(high(int64))
+    var s = uint64(sqrt(float64(h)))
+    while s * s > h: dec s
+    while (s + 1) * (s + 1) <= h: inc s
+    side.add wrap[Z3Bool](ctx, le(lit(0), p.raw))
+    side.add wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_implies(r, le(p.raw, hi(w)),
+      nary(Z3_mk_and, @[le(lit(-int64(s)), x.raw), le(x.raw, lit(int64(s)))])))
+  var squareBounded: HashSet[int]
+  proc squareBounds(x: Z3Int; w: int) =
+    ## RFC-0016 WIN-F1e. `x * x` is asserted not to wrap (both no-overflow
+    ## facts hold in every model of the roots), so in every model it lies in
+    ## `[0, hi(w)]`, and `|x|` is at most `isqrt(hi(w)) = s` and `x * x` at
+    ## most `s * s`: stated as unconditional bounds, not as the implication
+    ## `squareLemmas` states, so a chain of such steps (`x = x * x + k`,
+    ## each square over the last step's value) needs no case split on
+    ## nonlinear arithmetic: the overflow side of the next add is a linear
+    ## consequence of the bounds.
+    let key = astId(ctx, x.raw) * 128 + w
+    if key in squareBounded: return
+    squareBounded.incl key
+    let h = if w < 64: (1'u64 shl (w - 1)) - 1 else: uint64(high(int64))
+    var s = uint64(sqrt(float64(h)))
+    while s * s > h: dec s
+    while (s + 1) * (s + 1) <= h: inc s
+    side.add wrap[Z3Bool](ctx, le(lit(-int64(s)), x.raw))
+    side.add wrap[Z3Bool](ctx, le(x.raw, lit(int64(s))))
+    side.add wrap[Z3Bool](ctx, le(prodAtom(x, x).raw, lit(int64(s * s))))
   proc unsignedOf(v: RawZ3Ast; w: int): RawZ3Ast =
     keep(checkedIte(ctx, lt(v, lit(0)),
                                 nary(Z3_mk_add, @[v, pow2(w)]), v))
@@ -5534,12 +5598,19 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
       let e = if n == 1: args[0]
               elif k == K.add: nary(Z3_mk_add, args)
               elif k == K.sub: nary(Z3_mk_sub, args)
+              elif n == 2: keep(prodAtom(wrap[Z3Int](ctx, args[0]),
+                                         wrap[Z3Int](ctx, args[1])).raw)
               else: nary(Z3_mk_mul, args)
+      if k == K.mul and n == 2 and astId(ctx, args[0]) == astId(ctx, args[1]):
+        squareLemmas(wrap[Z3Int](ctx, args[0]), w)
       let unwrapped =
         if k == K.add: id in addPos and id in addNeg
         elif k == K.mul and n == 2: id in mulOv and id in mulUd
         else: false
       if unwrapped: usedFacts = true
+      if unwrapped and k == K.mul and n == 2 and
+         astId(ctx, args[0]) == astId(ctx, args[1]):
+        squareBounds(wrap[Z3Int](ctx, args[0]), w)
       result = if unwrapped: e else: wrapW(e, w)
     elif k == K.neg:
       result = wrapW(keep(ctx.checkErr Z3_mk_unary_minus(r, args[0])), w)
@@ -5559,8 +5630,12 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
         let p = nary(Z3_mk_mul, @[unsignedOf(args[0], aw), unsignedOf(args[1], aw)])
         result = lt(p, pow2(aw))
       else:
-        let p = nary(Z3_mk_mul, @[args[0], args[1]])
-        result = if k == K.smulNoOvfl: le(p, hi(aw)) else: le(lo(aw), p)
+        if astId(ctx, args[0]) == astId(ctx, args[1]):
+          squareLemmas(wrap[Z3Int](ctx, args[0]), aw)
+        let p = prodAtom(wrap[Z3Int](ctx, args[0]), wrap[Z3Int](ctx, args[1]))
+        result = if k == K.smulNoOvfl:
+                   keep((p <= wrap[Z3Int](ctx, hi(aw))).raw)
+                 else: keep((wrap[Z3Int](ctx, lo(aw)) <= p).raw)
     elif k == K.sext:
       result = args[0]
     elif k == K.zext or k == K.bv2nat:
@@ -5609,7 +5684,8 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
     if budget < 0: return
     if not t.isNil: outs.add t
   if not nonlinear or outs.len == 0: return
-  for t in outs & side: result.roots.add wrap[Z3Bool](ctx, t)
+  for t in outs: result.roots.add wrap[Z3Bool](ctx, t)
+  for t in side: result.roots.add t
   result.complete = outs.len == roots.len
   result.vars = vars
   result.usedFacts = usedFacts
@@ -6803,7 +6879,7 @@ proc foldPinnedPoints*(ctx: Z3Context; roots: seq[Z3Bool]): seq[Z3Bool] =
     let id = astId(ctx, st.subject.raw)
     if id notin lits: continue
     let lit = literalStringBytes(wrap[Z3String](ctx, lits[id]))
-    let startS = simplify(st.start)
+    let startS = simplifyBounded(st.start)
     if not lit.ok or not isNumeralAst(ctx, startS.raw): continue
     var by = ""
     if st.sp.entry == "replace":
@@ -6935,7 +7011,7 @@ proc pointCheck*(ctx: Z3Context; query: openArray[Z3Bool];
       let id = astId(ctx, st.subject.raw)
       if id notin lits: break pinned
       let lit = literalStringBytes(wrap[Z3String](ctx, lits[id]))
-      let startS = simplify(st.start)
+      let startS = simplifyBounded(st.start)
       if not lit.ok or not isNumeralAst(ctx, startS.raw): break pinned
       var by = ""
       if st.sp.entry == "replace":
@@ -6969,7 +7045,7 @@ proc pointCheck*(ctx: Z3Context; query: openArray[Z3Bool];
       let id = astId(ctx, st.subject.raw)
       if id notin lits: continue
       let lit = literalStringBytes(wrap[Z3String](ctx, lits[id]))
-      let startS = simplify(st.start)
+      let startS = simplifyBounded(st.start)
       if not lit.ok or not isNumeralAst(ctx, startS.raw): continue
       let p = pointValue(st, lit.s, "",
                          int(parseBiggestInt(getNumeralString(startS))))
@@ -7011,7 +7087,7 @@ proc pointCheck*(ctx: Z3Context; query: openArray[Z3Bool];
       pins = @[]
       for r in query:
         if astId(ctx, r.raw) in gone: continue
-        pins.add simplify(subst(subst(r.raw, fs, ts).raw, ff, tt))
+        pins.add simplifyBounded(subst(subst(r.raw, fs, ts).raw, ff, tt))
       var live: HashSet[string]
       for r in pins: live = live + constsOf(toAnyAst(r))
       var keep: seq[Lifted]
@@ -7091,7 +7167,7 @@ proc pointCheck*(ctx: Z3Context; query: openArray[Z3Bool];
   var opts: seq[Z3Bool]
   let isReplace = st0.sp.entry == "replace"
   let byLit = literalStringBytes(st0.by)
-  let startSimp = simplify(st0.start)
+  let startSimp = simplifyBounded(st0.start)
   if isNumeralAst(ctx, startSimp.raw) and (byLit.ok or not isReplace):
     let start = int(parseBiggestInt(getNumeralString(startSimp)))
     for w in words:
@@ -8041,7 +8117,7 @@ proc flatFreshAny[T](ctx: Z3Context; like: T): Z3AnyAst =
 proc flatCellNumeral(ctx: Z3Context; c: Z3BitVec[64]): Option[uint64] =
   ## RFC-0016 INT-06e. The value of a 64-bit cell that simplifies to a
   ## numeral, else none.
-  let f = wrap[Z3BitVec[64]](ctx, ctx.checkErr Z3_simplify(ctx.raw, c.raw))
+  let f = simplifyBounded(c)
   var u: uint64
   if Z3_is_numeral_ast(ctx.raw, f.raw) and
      Z3_get_numeral_uint64(ctx.raw, f.raw, addr u):

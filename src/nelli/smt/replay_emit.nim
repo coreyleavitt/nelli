@@ -460,8 +460,13 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
       for g in fp.globals:
         noteGlobals.add quote do:
           wireNoteGlobal(`rd`, unsafeAddr `g`, sizeof(`g`))
-        getGlobals.add quote do:
-          wireGetGlobal(`rd`, cast[ptr typeof(`g`)](unsafeAddr `g`)[])
+        if g.symKind == nskLet:
+          # RFC-0016 WIN-E: read-only data is not written (`wireGetLet`).
+          getGlobals.add quote do:
+            wireGetLet(`rd`, cast[ptr typeof(`g`)](unsafeAddr `g`)[])
+        else:
+          getGlobals.add quote do:
+            wireGetGlobal(`rd`, cast[ptr typeof(`g`)](unsafeAddr `g`)[])
       let scoutPut = putAllInto(sw)
       let realPut = putAllInto(wr)
       getGlobals = newStmtList(noteGlobals, getGlobals,

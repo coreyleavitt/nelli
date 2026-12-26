@@ -2325,6 +2325,7 @@ task test, "Run the test suite":
             "tsymex_0016_win_f3d_modsign",
             "tsymex_0016_win_f6_padbound",
             "tsymex_0016_win_f6_foldcircuit",
+            "tsymex_0016_win_f6_retbridge",
             "tsymex_0016_win_f3a_opaquesample",
             "tsymex_0016_win_f3d_scalarkey",
             "tsymex_0016_win_f3e_importc",

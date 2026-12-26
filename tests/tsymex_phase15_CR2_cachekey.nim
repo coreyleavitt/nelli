@@ -2178,7 +2178,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## `=copy`, a redefinition first `=sink`; a closure regrow past the entry
     ## length lands in the buffer the call left).
     check parseInt(symexWalkerVersion) >= 1032
-    check symexWalkerVersion == "1032"
+    ## RFC-0016 WIN-F6 (1032->1050, a placeholder: a call's int result binds an
+    ## Int by `int2bv`'s inverse, `intBridgeEq`).
+    check parseInt(symexWalkerVersion) >= 1050
+    check symexWalkerVersion == "1050"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

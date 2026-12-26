@@ -176,9 +176,9 @@ const
   ## `isUnsupportedFieldPlaceholder` of both values, or reads the length
   ## of a write-back value the closure itself built (never a placeholder);
   ## category (a).
-  markerPins = [("runtime.nim", 50), ("runtime_strings.nim", 4),
+  markerPins = [("runtime.nim", 41), ("runtime_strings.nim", 4),
                 ("heap_model.nim", 23), ("runtime_heap.nim", 11),
-                ("symval.nim", 2), ("lower_expr.nim", 60),
+                ("symval.nim", 3), ("lower_expr.nim", 60),
                 ("walk_solve.nim", 27), ("walk_ctx.nim", 1),
                 ("walk_expr.nim", 5)]
 
@@ -469,7 +469,18 @@ suite "symex N27 — permanent placeholder-field-read regression audit":
     ## `sv.seqLen` only after that gate has returned on it (kind (a)). It
     ## evaluates a model value for the native-value prediction, lowering
     ## nothing. 181 + 2 = 183.
-    check pinnedTotal == 183
+    ## RFC-0016 HRV-79p (runtime.nim 50 -> 41, symval.nim 2 -> 3): the
+    ## HRV-79o capacity model and element-store capture checks had read
+    ## `seqLen` bare (eight unmarked reads in runtime.nim, symval.nim and
+    ## lower_expr.nim) and with ten more marked lines of their own
+    ## (runtime.nim at 60). They now read it only through `backedSeqLen`
+    ## (symval.nim), the one guarded read: it returns none for a non-seq or
+    ## a placeholder, so no caller can hold a placeholder's length, and a
+    ## placeholder has no known capacity. Its single line is the guard and
+    ## the read together (kind (d)). The `walkIndexAssignArm` receiver, the
+    ## `seqCapNamed`, `regrowChainLens` and loop-exit write-back reads all
+    ## go through it, which drops their markers: 183 - 9 + 1 = 175.
+    check pinnedTotal == 175
     check total == pinnedTotal
 
   test "scanner escape-hatch (round-6 review Low, mini re-review): a bogus marker on a genuinely unguarded read trips the audit, then reverts clean":

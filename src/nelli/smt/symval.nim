@@ -879,31 +879,44 @@ proc mkSeqSV*(len: Z3Int; arrs: seq[Z3AnyAst]; elemTy: IRType): SymVal =
   SymVal(kind: svSeq, seqLen: len, seqDataRaw: arrs[0],
          seqDataMore: arrs[1 .. ^1], seqElemTy: seqCellTy(elemTy))
 
+proc backedSeqLen*(sv: SymVal): Option[Z3Int] =
+  ## RFC-0016 HRV-79p. The length of a backed seq, or none: not a seq, or a
+  ## placeholder (an unbacked element type; its length term is no value the
+  ## walk may read). The one guarded read of the length for the capacity
+  ## model and the element-store capture checks (N27 audit): a caller holds
+  ## the length only through this, so it cannot read a placeholder's.
+  if sv.kind == svSeq and not sv.isUnsupportedFieldPlaceholder: some(sv.seqLen) else: none(Z3Int) # [placeholder-audited]
+
 proc seqCapacityKnown*(sv: SymVal): bool =
   ## RFC-0016 HRV-79o. Whether a seq's buffer capacity is known: the field is
   ## `scKnown` and was written for THIS length term, so a site that rebuilt
-  ## the length without carrying the capacity is not believed.
-  sv.kind == svSeq and sv.seqCap.kind == scKnown and
-    astId(sv.seqLen.ctx, sv.seqCap.forLen.raw) ==
-      astId(sv.seqLen.ctx, sv.seqLen.raw)
+  ## the length without carrying the capacity is not believed. A placeholder
+  ## has no known capacity (`backedSeqLen`).
+  let len = backedSeqLen(sv)
+  len.isSome and sv.seqCap.kind == scKnown and
+    astId(len.get.ctx, sv.seqCap.forLen.raw) == astId(len.get.ctx, len.get.raw)
 
 proc stampSeqCap(sv: SymVal; cap: Option[Z3Int]): SymVal =
   ## `sv` holding a buffer of capacity `cap` (none: its own length),
-  ## describing its own length.
+  ## describing its own length. A placeholder is returned unstamped.
   result = sv
-  if sv.kind != svSeq: return
-  let len = sv.seqLen
-  result.seqCap = SeqCap(kind: scKnown, term: cap.get(len), forLen: len)
+  let len = backedSeqLen(sv)
+  if len.isNone: return
+  result.seqCap = SeqCap(kind: scKnown, term: cap.get(len.get), forLen: len.get)
 
 proc withSeqCap*(sv: SymVal; cap: Z3Int): SymVal =
   ## `sv` holding a buffer of capacity `cap`, describing its own length.
   stampSeqCap(sv, some(cap))
 
+proc withExactCap*(sv: SymVal): SymVal =
+  ## `sv` in a fresh buffer of exactly its length (a slice, a join).
+  stampSeqCap(sv, none(Z3Int))
+
 proc withDupCap*(sv: SymVal): SymVal =
   ## RFC-0016 HRV-79p. `sv` as a fresh `=dup` of itself: a buffer of exactly
-  ## its length (`newSeqPayload(len)`; a placeholder's capacity is never
-  ## read, every reader of one declines first).
-  stampSeqCap(sv, none(Z3Int))
+  ## its length (`newSeqPayload(len)`; a placeholder is left without one,
+  ## and every reader of one declines first).
+  withExactCap(sv)
 
 proc withSeqCapOf*(sv, src: SymVal): SymVal =
   ## `sv` in the buffer `src` holds (a shrink, a shift, a store): the
@@ -926,8 +939,9 @@ proc seqCapGrow*(cap, need: Z3Int): Z3Int =
 
 proc withSeqCapGrown*(res, src: SymVal): SymVal =
   ## `res`, a seq `src` grew into (`add`, `insert`, `setLen` up).
-  if seqCapacityKnown(src):
-    withSeqCap(res, seqCapGrow(src.seqCap.term, res.seqLen))
+  let need = backedSeqLen(res)
+  if seqCapacityKnown(src) and need.isSome:
+    withSeqCap(res, seqCapGrow(src.seqCap.term, need.get))
   else: res
 
 proc tabOrderKnown*(sv: SymVal): bool =

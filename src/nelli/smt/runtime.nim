@@ -1783,15 +1783,17 @@ proc seqCapNamed(src: SymVal; dst: Option[SymVal]; isAssign: bool;
   if src.kind != svSeq: return
   var unknown = src
   unknown.seqCap = SeqCap()
+  let srcLen = backedSeqLen(src)
+  if srcLen.isNone: return unknown
   let copyOnly = isAssign and move == amCopy
   if not copyOnly and not seqCapacityKnown(src): return unknown
   if isAssign and move == amSink: return src
   var copy: Z3Int
   if isAssign:
     if dst.isNone or not seqCapacityKnown(dst.get): return unknown
-    copy = seqCapGrow(dst.get.seqCap.term, src.seqLen)   # [placeholder-audited]
+    copy = seqCapGrow(dst.get.seqCap.term, srcLen.get)
   else:
-    copy = src.seqLen   # [placeholder-audited]
+    copy = srcLen.get
   if copyOnly: return withSeqCap(src, copy)
   let sink = src.seqCap.term
   result = (if foldedBoolValue(copy == sink) == Z3_L_TRUE: src else: unknown)
@@ -1867,9 +1869,7 @@ proc regrowChainLens(entry, ev: SymVal): Option[seq[Z3Int]] =
   ## place over `entry`. Every length the chain passed through, or none.
   ## Only the chain is shown here; that the lengths stay within the entry's
   ## (so no `setLen` reallocated) is the store site's proof.
-  if entry.kind != svSeq or ev.kind != svSeq or
-     entry.isUnsupportedFieldPlaceholder or   # [placeholder-audited]
-     ev.isUnsupportedFieldPlaceholder or   # [placeholder-audited]
+  if backedSeqLen(entry).isNone or backedSeqLen(ev).isNone or
      entry.seqElemTy != ev.seqElemTy: return none(seq[Z3Int])
   var cur = ev
   var lens: seq[Z3Int]
@@ -1880,10 +1880,11 @@ proc regrowChainLens(entry, ev: SymVal): Option[seq[Z3Int]] =
         hit = j
         break
     if hit < 0: return none(seq[Z3Int])
-    lens.add shiftRecs[hit].res.seqLen   # [placeholder-audited]
+    let resLen = backedSeqLen(shiftRecs[hit].res)
+    if resLen.isNone: return none(seq[Z3Int])
+    lens.add resLen.get
     cur = shiftRecs[hit].src
-    if cur.kind != svSeq or cur.isUnsupportedFieldPlaceholder:   # [placeholder-audited]
-      return none(seq[Z3Int])
+    if backedSeqLen(cur).isNone: return none(seq[Z3Int])
     if classifyCapture(entry, cur, 0) in {cmElems, cmShrunk}:
       return some(lens)
   none(seq[Z3Int])
@@ -2054,7 +2055,8 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
              " — expected svSeq (feUnsupportedExprKind)")
       survivors.add forkPathTainted(p, p.pc, p.env, d)
       continue
-    if recvSV.isUnsupportedFieldPlaceholder: # [placeholder-audited]
+    let recvLenOpt = backedSeqLen(recvSV)
+    if recvLenOpt.isNone:
       # A bare/field-sourced placeholder seq (structurally-unbacked elem
       # type, Bug #2/B7r2 machinery) is being written through. Mirrors the
       # `isIndex` read-side placeholder decline immediately above (same
@@ -2065,6 +2067,9 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
         placeholderReadDeclineMsg(recvSV, stmt.iaLoc, "mutation (index assign)"))
       survivors.add forkPathTainted(p, p.pc, p.env, d)
       continue
+    # RFC-0016 HRV-79p: the receiver's length, read once through the guard
+    # above (`backedSeqLen`); every check below reads this.
+    let recvLen = recvLenOpt.get
     # RFC-0016 HRV-79o: the value hoisted a call ahead of this statement. If
     # that call changed the seq's length (a closure that `delete`s from it),
     # natively the bounds check still read the length before the call, so this
@@ -2073,7 +2078,7 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
     # length is the one read before the call goes on.
     if stmt.iaEntryLen.len > 0 and p.env.hasKey(stmt.iaEntryLen) and
        p.env[stmt.iaEntryLen].kind == svInt:
-      let sameLen = toZ3Int(p.env[stmt.iaEntryLen]) == recvSV.seqLen # [placeholder-audited]
+      let sameLen = toZ3Int(p.env[stmt.iaEntryLen]) == recvLen
       if foldedBoolValue(sameLen) != Z3_L_TRUE and
          not loopArmInfeasible(w.z3, p, not sameLen, w.settings):
         let locPrefix = if stmt.iaLoc.len > 0: stmt.iaLoc & ": " else: ""
@@ -2088,14 +2093,14 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
         p = forkPath(p, p.pc & @[sameLen], p.env)
     # RFC-0005 S8cd: the bounds check reads the length; the elements are
     # untouched (`recvValue`).
-    let lenDecline = observeRecvPart(p, SymVal(kind: svInt, zi: recvSV.seqLen), w) # [placeholder-audited]
+    let lenDecline = observeRecvPart(p, SymVal(kind: svInt, zi: recvLen), w)
     if lenDecline.isSome:
       survivors.add forkPathTainted(p, p.pc, p.env, lenDecline.get)
       continue
     let intProto = SymVal(kind: svInt, zi: mkInt(0))
     let (idxSV, idxP) = lowerInExpr(p, stmt.iaIdx, w, some(intProto))
     for cp in drainScalarRaiseForks(idxP, w):
-      let lenZi = recvSV.seqLen # [placeholder-audited]
+      let lenZi = recvLen
       let idxZi = toZ3Int(idxSV)
       let inLoCond = idxZi >= mkInt(0)
       let inHiCond = idxZi <  lenZi
@@ -2167,7 +2172,7 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
               let inEntry = forkPath(vp0, vp0.pc & @[inLoCond, inHiCond],
                                      vp0.env)
               for l in replacedLens:
-                if not loopArmInfeasible(w.z3, inEntry, not (l <= recvSV.seqLen), # [placeholder-audited]
+                if not loopArmInfeasible(w.z3, inEntry, not (l <= recvLen),
                                          w.settings):
                   regrowPast = true
                   regrowLens = replacedLens
@@ -2264,8 +2269,9 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
             # The call reallocates exactly when the length it left exceeds
             # the capacity the entry buffer had (`newLen > cap`). That side
             # is the freed-buffer write; the other side stores exactly.
-            if seqCapacityKnown(recvSV) and recvNow.kind == svSeq:
-              let realloc = recvNow.seqLen > recvSV.seqCap.term
+            let nowLen = backedSeqLen(recvNow)
+            if seqCapacityKnown(recvSV) and nowLen.isSome:
+              let realloc = nowLen.get > recvSV.seqCap.term
               decideUndefined(forkPath(vp0, vp0.pc & @[inLoCond, inHiCond],
                                        vp0.env),
                 ubArrayOutOfBounds, realloc,
@@ -9335,20 +9341,19 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
         let entrySV = byRefEntry[nm]
         for (_, ev) in exits:
           let m = classifyCapture(entrySV, ev, 0)
-          if ev.kind == svSeq and not ev.isUnsupportedFieldPlaceholder:   # [placeholder-audited]
-            exitLens.add ev.seqLen   # [placeholder-audited]
+          # HRV-79p: both lengths through the guard (`backedSeqLen`): a
+          # placeholder on either side compares as neither.
+          let evLen = backedSeqLen(ev)
+          let entryLen = backedSeqLen(entrySV)
+          if evLen.isSome: exitLens.add evLen.get
+          let sameElems = evLen.isSome and entryLen.isSome and
+                          ev.seqElemTy == entrySV.seqElemTy
           if m == cmReject:
-            if ev.kind == svSeq and entrySV.kind == svSeq and
-               not ev.isUnsupportedFieldPlaceholder and   # [placeholder-audited]
-               not entrySV.isUnsupportedFieldPlaceholder and   # [placeholder-audited]
-               ev.seqElemTy == entrySV.seqElemTy and
-               foldedBoolValue(ev.seqLen <= entrySV.seqLen) == Z3_L_TRUE:   # [placeholder-audited]
+            if sameElems and
+               foldedBoolValue(evLen.get <= entryLen.get) == Z3_L_TRUE:
               anyReplaced = true
-            elif ev.kind == svSeq and entrySV.kind == svSeq and
-               not ev.isUnsupportedFieldPlaceholder and   # [placeholder-audited]
-               not entrySV.isUnsupportedFieldPlaceholder and   # [placeholder-audited]
-               ev.seqElemTy == entrySV.seqElemTy and
-               foldedBoolValue(entrySV.seqLen <= ev.seqLen) == Z3_L_TRUE:   # [placeholder-audited]
+            elif sameElems and
+               foldedBoolValue(entryLen.get <= evLen.get) == Z3_L_TRUE:
               # RFC-0016 HRV-79o S3: an exit at least as long as the entry (an
               # `add`, a `setLen` up, a reassignment to a longer seq): an
               # index the entry length admitted is inside it.

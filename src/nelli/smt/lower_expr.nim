@@ -6526,7 +6526,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
         checkedSelect(zctx, arr.raw, shifted.raw))
       lams.add lambdaOver(zctx, iVar, sel)
     let sliced = mkSeqSV((hi - lo) + mkInt(1), lams, recv.seqElemTy)
-    sliced.withSeqCap(sliced.seqLen)   ## RFC-0016 HRV-79o: a fresh buffer, exact
+    sliced.withExactCap   ## RFC-0016 HRV-79o: a fresh buffer, exact
   of iekSeqSplice:
     # RFC-0005 S8bu: `base` with `part` written over it from `at` (a `var
     # openArray` view of a `toOpenArray` slice, written back). The parser
@@ -6637,7 +6637,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
         checkedIte(zctx, inLeft.raw, fromLeft.raw, fromRight.raw))
       lams.add lambdaOver(zctx, iVar, body)
     let joined = mkSeqSV(lenL + right.seqLen, lams, left.seqElemTy) # [placeholder-audited]
-    joined.withSeqCap(joined.seqLen)   ## RFC-0016 HRV-79o: `newSeq(total)`, exact
+    joined.withExactCap   ## RFC-0016 HRV-79o: `newSeq(total)`, exact
   of iekStrLit, StrOpKinds:
     # Stage 7 (CR-7) Cluster S: all string literal and string-op arms are
     # extracted into `lowerStrArm` (defined above, before this proc body).

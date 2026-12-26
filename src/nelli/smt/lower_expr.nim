@@ -57,6 +57,7 @@ import ./walk_types
 import ./walk_path
 import ./stdlib_rows
 import ./runtime_floats
+export runtime_floats.groundTerm, runtime_floats.abstractSiteTerms   ## `walk_solve`'s `familyAbstractionCheck`
 import ./runtime_exceptions
 import ./z3check
 import ./heap_model
@@ -2206,64 +2207,6 @@ proc retBindCallEq*(retSym, retVal: SymVal): Z3Bool =
 
 # ---------------------------------------------------------------------------
 
-
-proc groundTerm*(ctx: Z3Context; t: Z3AnyAst): bool =
-  ## `t` has no uninterpreted constant: a value.
-  # the wrapper's decl-kind enum has no uninterpreted member: read the kind
-  # off a probe constant, as `seqCapKinds` does
-  let probe = mkIntVar(ctx, "__groundTerm_probe")
-  let uninterp = ord(Z3_get_decl_kind(ctx.raw,
-    Z3_get_app_decl(ctx.raw, Z3_to_app(ctx.raw, probe.raw))))
-  var st = @[t]
-  var seen = initHashSet[int]()
-  while st.len > 0:
-    let u = st.pop()
-    if getAstKind(u) != akApp: continue
-    if not seen.containsOrIncl(astId(ctx, u.raw)):
-      let app = unpackApp(u)
-      if ord(Z3_get_decl_kind(ctx.raw, app.decl)) == uninterp: return false
-      for a in app.args: st.add a
-  true
-
-proc abstractSiteTerms*(ctx: Z3Context; sites: seq[int];
-                        roots: openArray[Z3Bool]):
-    tuple[held: seq[Z3AnyAst], subs: seq[(Z3AnyAst, Z3AnyAst)],
-          abstracted: seq[Z3Bool]] =
-  ## RFC-0016 PRC-41b. Each of `sites` (indices into `abstractionSites`)
-  ## replaced in `roots` by a fresh constant of its sort (`Z3_substitute`
-  ## replaces a site nested in another's operands too). `held` are the
-  ## constants, `subs` the (term, constant) pairs, `abstracted` the roots
-  ## with the substitution applied.
-  for i in sites:
-    let term = abstractionSites[i].term
-    result.held.add wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_fresh_const(ctx.raw,
-      "prc41b_abs", Z3_get_sort(ctx.raw, term.raw)))
-    result.subs.add (term, result.held[^1])
-  for r in roots: result.abstracted.add substitute(r, result.subs)
-
-proc abstractedGuard(cond: Z3Bool): Z3Bool =
-  ## `cond` with every non-ground abstraction site in it replaced by a fresh
-  ## constant (`abstractSiteTerms`); `cond` itself when it holds none.
-  if abstractionSites.len == 0: return cond
-  var byId = initTable[int, int]()
-  for i, st in abstractionSites:
-    if st.term.ctx.raw == cond.ctx.raw: byId[astId(cond.ctx, st.term.raw)] = i
-  if byId.len == 0: return cond
-  let tt = termTableFor(cond.ctx)
-  var w = tt.beginWalk([cond])
-  var sites: seq[int]
-  while true:
-    let ix = tt.next(w)
-    if ix < 0: break
-    let id = tt.nodes[ix].id
-    if id notin byId: continue
-    let i = byId[id]
-    var ground = true
-    for a in abstractionSites[i].args:
-      if not groundTerm(cond.ctx, a): ground = false; break
-    if not ground: sites.add i
-  if sites.len == 0: return cond
-  abstractSiteTerms(cond.ctx, sites, [cond]).abstracted[0]
 
 proc guardLiteral*(cond: Z3Bool): GuardLiteral =
   ## RFC-0005 S8bl. `cond` simplified to a literal, decided without the

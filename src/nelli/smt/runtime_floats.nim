@@ -11,6 +11,7 @@
 #   (only used by lowerFloatArm or each other).
 import std/options
 import std/math
+import std/[sets, tables]
 from std/strutils import parseBiggestUInt, startsWith
 import z3
 import ./types
@@ -18,6 +19,7 @@ import ./symval
 import ./walk_state
 from ./heap_model import containerCard   ## RFC-0016 W-41m: the per-run `floatCircuitSymbolic`
 import ./z3check       # `foldedBoolValue`
+import ./termtable     # `abstractedGuard`: a z3-only leaf
 import ./definedness
 import ./stdlib_rows  ## RFC-0016 W-41h: `fmtPow10`, `fmtFloatPrecCap`
 import ./heap_model   ## R2-4: `iteSV`, the SymVal merge
@@ -1095,6 +1097,74 @@ const signTrackDepth = 24
   ## before it reads the sign as a leaf (a choice on a NaN): a bound on the
   ## walk over a shared `ite` DAG, never a verdict.
 
+proc groundTerm*(ctx: Z3Context; t: Z3AnyAst): bool =
+  ## `t` has no uninterpreted constant: a value.
+  # the wrapper's decl-kind enum has no uninterpreted member: read the kind
+  # off a probe constant, as `seqCapKinds` does
+  let probe = mkIntVar(ctx, "__groundTerm_probe")
+  let uninterp = ord(Z3_get_decl_kind(ctx.raw,
+    Z3_get_app_decl(ctx.raw, Z3_to_app(ctx.raw, probe.raw))))
+  var st = @[t]
+  var seen = initHashSet[int]()
+  while st.len > 0:
+    let u = st.pop()
+    if getAstKind(u) != akApp: continue
+    if not seen.containsOrIncl(astId(ctx, u.raw)):
+      let app = unpackApp(u)
+      if ord(Z3_get_decl_kind(ctx.raw, app.decl)) == uninterp: return false
+      for a in app.args: st.add a
+  true
+
+proc abstractSiteTerms*(ctx: Z3Context; sites: seq[int];
+                        roots: openArray[Z3Bool]):
+    tuple[held: seq[Z3AnyAst], subs: seq[(Z3AnyAst, Z3AnyAst)],
+          abstracted: seq[Z3Bool]] =
+  ## RFC-0016 PRC-41b. Each of `sites` (indices into `abstractionSites`)
+  ## replaced in `roots` by a fresh constant of its sort (`Z3_substitute`
+  ## replaces a site nested in another's operands too). `held` are the
+  ## constants, `subs` the (term, constant) pairs, `abstracted` the roots
+  ## with the substitution applied.
+  for i in sites:
+    let term = abstractionSites[i].term
+    result.held.add wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_fresh_const(ctx.raw,
+      "prc41b_abs", Z3_get_sort(ctx.raw, term.raw)))
+    result.subs.add (term, result.held[^1])
+  for r in roots: result.abstracted.add substitute(r, result.subs)
+
+proc abstractedGuard*(cond: Z3Bool): Z3Bool =
+  ## `cond` with every non-ground abstraction site in it replaced by a fresh
+  ## constant (`abstractSiteTerms`); `cond` itself when it holds none.
+  if abstractionSites.len == 0: return cond
+  var byId = initTable[int, int]()
+  for i, st in abstractionSites:
+    if st.term.ctx.raw == cond.ctx.raw: byId[astId(cond.ctx, st.term.raw)] = i
+  if byId.len == 0: return cond
+  let tt = termTableFor(cond.ctx)
+  var w = tt.beginWalk([cond])
+  var sites: seq[int]
+  while true:
+    let ix = tt.next(w)
+    if ix < 0: break
+    let id = tt.nodes[ix].id
+    if id notin byId: continue
+    let i = byId[id]
+    var ground = true
+    for a in abstractionSites[i].args:
+      if not groundTerm(cond.ctx, a): ground = false; break
+    if not ground: sites.add i
+  if sites.len == 0: return cond
+  abstractSiteTerms(cond.ctx, sites, [cond]).abstracted[0]
+
+proc foldedAbstractedBool*(b: Z3Bool): Z3_lbool =
+  ## RFC-0016 PRC-41b. `foldedBoolValue` of `b` with every non-ground
+  ## abstraction site replaced by a fresh constant (`abstractedGuard`): Z3
+  ## does not rewrite a free `fmod` circuit to learn that it cannot fold
+  ## (58 s on 4.13.4 for `signbit(a mod b)`, a 2047-step `fmodBits`). Sound:
+  ## a literal that holds for every value of the replaced subterm holds for
+  ## the real one, and anything else is `Z3_L_UNDEF`, which every caller
+  ## treats as "not decided".
+  foldedBoolValue(abstractedGuard(b))
+
 proc fpSignLeaf[E, S: static int](x: Z3Fp[E, S]): Z3Bool =
   ## RFC-0016 SND-19. The sign bit of a float the operators below do not
   ## determine: `isNegative` for every value but a NaN, whose sign is a
@@ -1108,7 +1178,7 @@ proc fpSignLeaf[E, S: static int](x: Z3Fp[E, S]): Z3Bool =
   # non-NaN model exists; a refutation holds for both signs. Dropped
   # outright for an operand that cannot be a NaN. Outside a walk (no sink)
   # the whole read is tainted.
-  if foldedBoolValue(isNan) == Z3_L_FALSE:
+  if foldedAbstractedBool(isNan) == Z3_L_FALSE:
     return neg
   if currentLowerSinks != nil:
     syncNanSignRead(isNan)

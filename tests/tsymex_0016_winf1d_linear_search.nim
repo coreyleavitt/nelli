@@ -7,12 +7,28 @@
 ## the search language the Z3 encoding is verified against, run once with the
 ## marks placed at every offset. It must agree with `concreteEntry` wherever
 ## both read the call, and read a 100000-byte subject at once.
-import std/[unittest, strutils, times]
+import std/[unittest, strutils, times, os, re]
+import nelli
 import nelli/symex
+import ./s8cu_helpers
 import nelli/smt/canonicalize
 import nelli/smt/pcre_syntax
 import nelli/smt/pcre_select
 import nelli/smt/regex_parser
+
+if getEnv("NELLI_PIN_DIR").len == 0:
+  putEnv("NELLI_PIN_DIR", getTempDir() / ("winf1d_pins_" & $getCurrentProcessId()))
+
+## 3000 bytes: past what the quadratic engine ran in time (141 s), and
+## inside what native PCRE matches without a stack overflow (100000 bytes
+## ends the native process, so it cannot be a pin).
+const missSubject = "ab".repeat(1500)
+const hitSubject = "ab".repeat(1499) & "abc"
+
+proc fMissWrong(k: int) =
+  if k == 1 and find(missSubject, re"(a|b)*c") != -1: symexTarget("hit")
+proc fHitWrong(k: int) =
+  if k == 1 and find(hitSubject, re"(a|b)*c") == -1: symexTarget("hit")
 
 const entries = ["contains", "find", "findBoundsFirst", "findBoundsFirstCap",
                  "findBoundsLast"]
@@ -70,3 +86,13 @@ suite "RFC-0016 WIN-F1d: linearEntry reads a search in one pass":
   test "an anchored entry is not read here":
     let (sp, pr) = spec("match", "a")
     check not linearEntry(sp, pr, "a", 0).ok
+
+suite "RFC-0016 WIN-F1d: the walker reads a 3000-byte search at its value":
+  test "a find that misses at every start is not found elsewhere (refuting twin)":
+    let r = pinFind(fMissWrong, tLabel("hit"), pinSettingsConst)
+    check r.status == sxUnsat
+    check r.trusted
+  test "a find that hits is not -1 (refuting twin)":
+    let r = pinFind(fHitWrong, tLabel("hit"), pinSettingsConst)
+    check r.status == sxUnsat
+    check r.trusted

@@ -155,14 +155,57 @@ proc g1x(a: int) =      # t redefined before any read: `=sink`, capacity 3
                           t = @[9]; t.len + 4)
   s[3] = g()
   if s.len == 3: symexTarget("hit")
-proc g1l(a: int) =      # `s = t` in a loop: `=copy` natively (the back-edge), not decided
+proc g1l(a: int) =      # `s = t` in a loop: `=copy` (the back-edge reads t again)
   if a > 100 or a < -100: return
   var s = @[a, 2, 3, 4]
   let g = proc (): int = (var t = newSeq[int](1); t.setLen(3);
                           (for i in 0 ..< 1: s = t); 5)
   s[3] = g()
+  if s.len == 3 and s[0] == 0: symexTarget("hit")
+proc g1ld(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = newSeq[int](1); t.setLen(3);
+                          (for i in 0 ..< 1: s = t); 5)
+  s[3] = g()
+  if s.len != 3 or s[0] != 0: symexTarget("hit")
+proc g1lr(a: int) =     # the loop body rebinds t before `s = t`: `=sink`, capacity 3
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int =
+    var t = newSeq[int](1)
+    for i in 0 ..< 1:
+      t = newSeq[int](1)
+      t.setLen(3)
+      s = t
+    5
+  s[3] = g()
   if s.len == 3: symexTarget("hit")
-proc g1df(a: int) =     # a `defer` reading t: `=copy` natively, not decided
+proc g1la(a: int) =     # g1lr with t read after the loop: `=copy`, capacity 4
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int =
+    var t = newSeq[int](1)
+    for i in 0 ..< 1:
+      t = newSeq[int](1)
+      t.setLen(3)
+      s = t
+    t.len + 2
+  s[3] = g()
+  if s.len == 3 and s[0] == 0: symexTarget("hit")
+proc g1lad(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int =
+    var t = newSeq[int](1)
+    for i in 0 ..< 1:
+      t = newSeq[int](1)
+      t.setLen(3)
+      s = t
+    t.len + 2
+  s[3] = g()
+  if s.len != 3 or s[0] != 0: symexTarget("hit")
+proc g1df(a: int) =     # a `defer` reading t: `=copy` (the finally reads t)
   if a > 100 or a < -100: return
   var s = @[a, 2, 3, 4]
   let g = proc (): int =
@@ -170,6 +213,29 @@ proc g1df(a: int) =     # a `defer` reading t: `=copy` natively, not decided
     t.setLen(3)
     defer: discard t.len
     s = t
+    result = 5
+  s[3] = g()
+  if s.len == 3 and s[0] == 0: symexTarget("hit")
+proc g1dfd(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int =
+    var t = newSeq[int](1)
+    t.setLen(3)
+    defer: discard t.len
+    s = t
+    result = 5
+  s[3] = g()
+  if s.len != 3 or s[0] != 0: symexTarget("hit")
+proc g1dx(a: int) =     # the defer reads t, rebound after `s = t`: `=sink`, capacity 3
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int =
+    var t = newSeq[int](1)
+    t.setLen(3)
+    defer: discard t.len
+    s = t
+    t = @[9]
     result = 5
   s[3] = g()
   if s.len == 3: symexTarget("hit")
@@ -271,16 +337,29 @@ suite "HRV-79o S2: setLen, pop and setLenUninit carry the capacity":
     check symexFind(g1w, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
           sxUnsat
     pinDecline(g1x, capKey, ubArrayOutOfBounds)
-  test "a copy decided by a loop back-edge or a defer is not decided":
-    # Natively both `=copy`, capacity 4 (same probe). The parse decides only
-    # a top-level `dst = t`: in a loop, `isLastRead` follows the back-edge
-    # to the next iteration's read unless the body rebinds `t` first, and a
-    # `defer` becomes a `finally` around the statements after it; both are
-    # left to the walker's agreement rule, which declines.
-    pinDecline(g1l, capKey, ceCaptureByRefUnmodelled,
-               needle = "depends on move analysis")
-    pinDecline(g1df, capKey, ceCaptureByRefUnmodelled,
-               needle = "depends on move analysis")
+  test "a loop back-edge and a defer decide the move (HRV-79p)":
+    # Probed (scratchpad w7-p79probe probe/p79p.nim, logs h79p-pr1.log and
+    # h79q-pr2.log; c and cpp, debug, release and ASan): g1l, g1la, g1df are
+    # `=copy`, capacity 4, ASan clean at 3; g1lr (the body rebinds t before
+    # `s = t`) and g1dx (t rebound after `s = t`, before the finally) are
+    # `=sink`, capacity 3, heap-buffer-overflow at 3. `isLastRead`: the
+    # back-edge reaches `s = t` again unless the body redefines t first,
+    # and the way out of g1la reads t; a defer is a finally after the rest.
+    check parseInt(symexWalkerVersion) >= 1039
+    check pinFind(g1l, tLabel("hit")).status == sxSat
+    check pinFind(g1ld, tLabel("hit")).status == sxUnsat
+    check symexFind(g1l, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
+    check pinFind(g1la, tLabel("hit")).status == sxSat
+    check pinFind(g1lad, tLabel("hit")).status == sxUnsat
+    check symexFind(g1la, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
+    check pinFind(g1df, tLabel("hit")).status == sxSat
+    check pinFind(g1dfd, tLabel("hit")).status == sxUnsat
+    check symexFind(g1df, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
+    pinDecline(g1lr, capKey, ubArrayOutOfBounds)
+    pinDecline(g1dx, capKey, ubArrayOutOfBounds)
   test "pop keeps the capacity":
     check pinFind(p1, tLabel("hit")).status == sxSat
     check pinFind(p1d, tLabel("hit")).status == sxUnsat

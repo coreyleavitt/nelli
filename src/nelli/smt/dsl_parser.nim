@@ -6063,10 +6063,10 @@ proc lambdaSeqMoves(body: NimNode; captures: seq[string]):
   if list.kind notin {nnkStmtList, nnkStmtListExpr}: return
   # Every mention of each symbol, with whether it sits inside a nested
   # routine or a `defer`, under an address (a `var` argument), and its parent.
-  type Occ = tuple[node, parent: NimNode; nested, addrd: bool]
+  type Occ = tuple[node, parent: NimNode; nested, addrd, deferd: bool]
   var occs: seq[Occ]
   var bindings: Table[string, seq[NimNode]]
-  proc scan(x, parent: NimNode; nested: bool) =
+  proc scan(x, parent: NimNode; nested, deferd: bool) =
     if x.kind == nnkSym:
       let nm = macros.strVal(x)
       var l = bindings.getOrDefault(nm)
@@ -6077,11 +6077,12 @@ proc lambdaSeqMoves(body: NimNode; captures: seq[string]):
         l.add x
         bindings[nm] = l
       occs.add (node: x, parent: parent, nested: nested,
-                addrd: parent != nil and parent.kind in {nnkHiddenAddr, nnkAddr})
+                addrd: parent != nil and parent.kind in {nnkHiddenAddr, nnkAddr},
+                deferd: deferd)
       return
-    let inner = nested or x.kind in RoutineNodes or x.kind == nnkDefer
-    for c in x: scan(c, x, inner)
-  scan(list, nil, false)
+    let inner = nested or x.kind in RoutineNodes
+    for c in x: scan(c, x, inner, deferd or x.kind == nnkDefer)
+  scan(list, nil, false, false)
   proc mentions(x, sym: NimNode): bool =
     if x.kind == nnkSym: return x == sym
     for c in x:
@@ -6101,11 +6102,25 @@ proc lambdaSeqMoves(body: NimNode; captures: seq[string]):
     let val = sec[0][2]
     var others: seq[Occ]
     var bad = false
+    var inDefer = 0
     for o in occs:
       if o.node == t and o.parent != sec[0]:
         if o.nested: bad = true
+        if o.deferd: inc inDefer
         others.add o
     if bad: continue
+    proc countOf(x, sym: NimNode): int =
+      if x.kind == nnkSym: return ord(x == sym)
+      for c in x: result += countOf(c, sym)
+    # HRV-79p: a `defer` is decided only as a top-level statement of the
+    # body after `t`'s binding; one mentioning `t` anywhere else declines.
+    var defers: seq[NimNode]
+    var topDeferd = 0
+    for q in i + 1 ..< list.len:
+      if list[q].kind == nnkDefer:
+        defers.add list[q]
+        topDeferd += countOf(list[q], t)
+    if topDeferd != inDefer: continue
     var addrd = false
     for o in others:
       if o.addrd: addrd = true
@@ -6123,7 +6138,7 @@ proc lambdaSeqMoves(body: NimNode; captures: seq[string]):
       # The cursor shape: the one other mention is `c = t`, next, back into
       # the capture it was bound from (the same payload: `=copy` returns at
       # `sameSeqPayload`, so the spare slots stay `c`'s own too).
-      if others.len == 1 and i + 1 < list.len and
+      if others.len == 1 and inDefer == 0 and i + 1 < list.len and
          others[0].parent == list[i + 1] and
          list[i + 1].kind in {nnkAsgn, nnkFastAsgn} and list[i + 1][0] == val:
         let d = assignFrom(list[i + 1])
@@ -6133,18 +6148,43 @@ proc lambdaSeqMoves(body: NimNode; captures: seq[string]):
       (val.kind in CallNodes and val.typeKind == ntySequence)
     if not owns: continue
     # The one top-level `dst = t` (HRV-79p: not necessarily t's last mention).
+    proc unwrap1(x: NimNode): NimNode =
+      result = x
+      while result.kind in {nnkPar, nnkStmtList, nnkStmtListExpr} and
+            result.len == 1:
+        result = result[0]
+    proc loopBody(x: NimNode): seq[NimNode] =
+      ## A `for`/`while` loop's body as its top-level statements.
+      let b = x[^1]
+      if b.kind in {nnkStmtList, nnkStmtListExpr}:
+        for c in b: result.add c
+      else: result.add b
     var j = -1
+    var ii = -1    # HRV-79p: `dst = t` is `loopBody(list[j])[ii]`
+    var asg: NimNode
     for k in i + 1 ..< list.len:
       if assignFrom(list[k]).len > 0:
         j = k
+        asg = list[k]
         break
+      let lk = unwrap1(list[k])
+      if lk.kind in {nnkForStmt, nnkWhileStmt}:
+        let lb = loopBody(lk)
+        for q in 0 ..< lb.len:
+          if assignFrom(lb[q]).len > 0:
+            ii = q
+            asg = lb[q]
+            break
+        if ii >= 0:
+          j = k
+          break
     if j < 0: continue
-    let d = assignFrom(list[j])
+    let d = assignFrom(asg)
     var same = 0   # one `dst = t` in the body: the IR match is unambiguous
     for o in others:
       if o.parent.kind in {nnkAsgn, nnkFastAsgn} and o.parent[1] == o.node and
          o.parent[0].kind == nnkSym and macros.strVal(o.parent[0]) ==
-           macros.strVal(list[j][0]):
+           macros.strVal(asg[0]):
         inc same
     if same != 1: continue
     # RFC-0016 HRV-79p: `isLastRead` (injectdestructors) walks the CFG
@@ -6161,14 +6201,6 @@ proc lambdaSeqMoves(body: NimNode; captures: seq[string]):
     # reaches its use: `=copy`. Inside a branch or a loop body that use is
     # still on a path (`dfa` forks both arms and walks a loop body). Probed
     # (c and cpp, nimcache, ASan): g1r, g1b, g1w emit `eqcopy`, capacity 4.
-    var k = -1
-    for q in j + 1 ..< list.len:
-      if mentions(list[q], t):
-        k = q
-        break
-    if k < 0:
-      result.add (dst: d, src: strVal(t), mv: amSink)
-      continue
     proc wholeDef(x: NimNode): bool =
       if x.kind in {nnkAsgn, nnkFastAsgn} and x[0].kind == nnkSym and x[0] == t:
         return true
@@ -6184,16 +6216,78 @@ proc lambdaSeqMoves(body: NimNode; captures: seq[string]):
       for c in x:
         if leaves(c): return true
       false
-    let ks = list[k]
-    if ks.kind in {nnkAsgn, nnkFastAsgn} and ks[0].kind == nnkSym and
-       ks[0] == t and not mentions(ks[1], t):
-      result.add (dst: d, src: strVal(t), mv: amSink)
-      continue
-    if wholeDef(ks): continue
-    var reached = not leaves(ks)
-    for q in j + 1 ..< k:
-      if leaves(list[q]): reached = false
-    if reached: result.add (dst: d, src: strVal(t), mv: amCopy)
+    type Walk = enum wEnd, wDef, wUse, wUnknown
+    proc walk(stmts: seq[NimNode]): tuple[w: Walk; at: int] =
+      ## The plain `isLastRead` walk along straight-line statements: the
+      ## first that mentions `t` ends it. `wDef`: `t = v` with `v` free of
+      ## `t` (the path redefines first); `wUse`: a mention with no whole
+      ## assignment to `t`, reached (no exit before or in it); `wEnd`: none.
+      for q, x in stmts:
+        if not mentions(x, t): continue
+        if x.kind in {nnkAsgn, nnkFastAsgn} and x[0].kind == nnkSym and
+           x[0] == t and not mentions(x[1], t):
+          return (wDef, q)
+        if wholeDef(x): return (wUnknown, q)
+        for p in 0 .. q:
+          if leaves(stmts[p]): return (wUnknown, q)
+        return (wUse, q)
+      (wEnd, stmts.len)
+    # The statements after `dst = t` (or after its loop) on the way out: a
+    # top-level `defer` is a `finally` around the statements after it
+    # (`dfa` forbids `defer`; the compiler lowers it first), so its body
+    # runs after the last of them, the innermost first. Any exit on that
+    # way runs the `finally`s too, which this walk does not follow: with a
+    # `defer` present an exit anywhere after declines.
+    var outward: seq[NimNode]
+    for q in j + 1 ..< list.len:
+      if list[q].kind != nnkDefer: outward.add list[q]
+    var anyLeave = false
+    for x in outward:
+      if leaves(x): anyLeave = true
+    for q in countdown(defers.high, 0):
+      outward.add defers[q][^1]
+    if defers.len > 0 and anyLeave: continue
+    var mv = amUnknown
+    let outw = walk(outward).w
+    if ii < 0:
+      # `dst = t` is top level: the outward walk decides.
+      mv = case outw
+           of wEnd, wDef: amSink
+           of wUse: amCopy
+           of wUnknown: amUnknown
+    else:
+      # HRV-79p: `dst = t` in a loop body (`dfa.genWhile`: a `for` is a
+      # `while` by then; its body is walked again from the condition, the
+      # back-edge). From `dst = t` the path runs the rest of the body, the
+      # condition, then forks: the body from its top again, up to `dst = t`
+      # itself, a use; or the way out. Decided only for a loop with no exit
+      # in it and a condition that can be false.
+      let lp = unwrap1(list[j])
+      let lb = loopBody(lp)
+      let cond = if lp.kind == nnkForStmt: lp[^2] else: lp[0]
+      let condTrue = lp.kind == nnkWhileStmt and
+        ((cond.kind == nnkSym and macros.strVal(cond) == "true") or
+         cond.kind in {nnkIntLit .. nnkUInt64Lit})
+      if leaves(lp) or condTrue: continue
+      let after = lb[ii + 1 .. ^1]
+      let wa = walk(after & @[cond])
+      case wa.w
+      of wDef: mv = amSink          # every path redefines before the fork
+      of wUse: mv = amCopy
+      of wUnknown: mv = amUnknown
+      of wEnd:
+        # Past the fork: the body again (to `dst = t`, a use, unless it
+        # rebinds `t` first), and the way out.
+        let wb = walk(lb[0 ..< ii])
+        case wb.w
+        of wEnd, wUse: mv = amCopy
+        of wUnknown: mv = amUnknown
+        of wDef:
+          mv = case outw
+               of wEnd, wDef: amSink
+               of wUse: amCopy
+               of wUnknown: amUnknown
+    if mv != amUnknown: result.add (dst: d, src: strVal(t), mv: mv)
 
 proc markSeqMoves(s: IRStmt;
                   moves: seq[tuple[dst, src: string; mv: AssignMove]]) =
@@ -6204,6 +6298,11 @@ proc markSeqMoves(s: IRStmt;
   case s.kind
   of isBlock:
     for c in s.stmts: markSeqMoves(c, moves)
+  of isWhile:   # HRV-79p: a decided `dst = t` in a loop body
+    markSeqMoves(s.wbody, moves)
+  of isTry:     # HRV-79p: a `defer` lowers to `try`/`finally`
+    markSeqMoves(s.tryBody, moves)
+    markSeqMoves(s.tryFinally, moves)
   of isAssign:
     if s.avalue != nil and s.avalue.kind == iekVar:
       for m in moves:

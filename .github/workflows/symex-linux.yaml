@@ -86,6 +86,9 @@ jobs:
           NELLI_HEADROOM: "2.5"
         run: python3 -I scripts/derive-linux-shards.py
 
+      - name: Scheduler self-test (scripts/mem-sched.sh)
+        run: bash scripts/mem-sched.sh --self-test
+
   sweep:
     needs: derive
     runs-on: ubuntu-24.04

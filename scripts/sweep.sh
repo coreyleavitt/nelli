@@ -436,7 +436,15 @@ run_one() {
   printf 'sweep: done rc=%s %s %s peak_rss_kb=%s %s\n' "$rc" "$b" "$f" "$peak_kb" "$(date -u +%H:%M:%S)" >&2
   echo "$rc $b $f $warn_n"
 }
-export -f run_one
+# Admission control (scripts/mem-sched.sh): -j is the CPU cap, and the sum of
+# the running tests' estimated peak memory (scripts/ci-suite-peak-rss.tsv) is
+# kept under the memory budget, so a shard of heavy compiles cannot exhaust the
+# runner. The log lines, rc semantics and sidecars are run_one's, unchanged.
+# shellcheck source=scripts/mem-sched.sh
+. scripts/mem-sched.sh
+mem_table_load "${NELLI_PEAK_RSS_TABLE:-scripts/ci-suite-peak-rss.tsv}"
+mem_budget="$(mem_budget_mb)"
+echo "sweep: memory budget ${mem_budget} MB (0 = unlimited), ${#MEM_EST[@]} measured tests, unknown tests estimated at ${MEM_MAX} MB, -j $jobs" >&2
 
 {
   for f in "${run_set[@]}"; do
@@ -450,7 +458,7 @@ export -f run_one
     # contain a space).
     printf '%s\0%s\0%s\0' "$backend" "$f" "$timeout_secs"
   done
-} | xargs -0 -r -P"$jobs" -n3 bash -c 'run_one "$0" "$1" "$2"' >> "$outlog"
+} | mem_schedule "$jobs" "$mem_budget" run_one >> "$outlog"
 
 # ---- the universe join, last, over this sweep's record directory ------------
 universe_fail=

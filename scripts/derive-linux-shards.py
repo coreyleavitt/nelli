@@ -36,6 +36,19 @@ predicted wall time exceeds the job timeout. TIME_SCALE and MIN_SHARDS do not
 apply in this mode. Without NELLI_WORKFLOW the TARGET_SHARD_MIN rule above
 stands (symex-nightly).
 
+MEMORY BALANCE (derived mode). sweep.sh admits tests against a memory budget
+(scripts/mem-sched.sh), so two heavy tests in one shard serialise it. Placement
+therefore avoids putting two tests whose measured peaks (scripts/ci-suite-peak-rss.tsv;
+a test the table lacks counts at its maximum) sum past the budget into the same
+shard whenever a shard without such a partner exists: among the shards that
+stay clean the least-loaded wins, and only when none is clean does the least
+loaded shard win. Memory-heavy tests are placed first so they spread across
+shards before the time-ordered placement fills them. The budget is the
+runner's nominal memory (NELLI_RUNNER_MB, 15900: MemTotal of a hosted
+ubuntu-24.04 runner in run 52016067823) minus the sweep's reserve
+(NELLI_MEM_RESERVE_MB, 2560: see scripts/mem-sched.sh); NELLI_MEM_BUDGET_MB sets
+it outright. The count of unavoidable heavy pairs is printed.
+
 Outputs (to $GITHUB_OUTPUT under Actions, else stdout):
   shards_json  {"0": ["tsymex_a", ...], ...}
   shard_ids    [0, 1, ...]
@@ -62,6 +75,9 @@ WORKFLOW = os.environ.get("NELLI_WORKFLOW", "")   # derived mode: the workflow f
 JOB = os.environ.get("NELLI_JOB", "")             # ... and the job whose timeout bounds a shard
 TIMES = os.environ.get("NELLI_TIMES", "scripts/ci-suite-seconds.tsv")
 HEADROOM = float(os.environ.get("NELLI_HEADROOM", "1.4"))
+PEAKS = os.environ.get("NELLI_PEAK_RSS", "scripts/ci-suite-peak-rss.tsv")
+MEM_BUDGET = int(os.environ.get("NELLI_MEM_BUDGET_MB", "0")) or (
+    int(os.environ.get("NELLI_RUNNER_MB", "15900")) - int(os.environ.get("NELLI_MEM_RESERVE_MB", "2560")))
 
 
 def registered():
@@ -96,6 +112,38 @@ def measured():
         f = line.rstrip("\n").split("\t")
         out[f[0]] = float(f[1])
     return out
+
+
+def peaks():
+    out = {}
+    path = os.path.join(ROOT, PEAKS)
+    if os.path.exists(path):
+        for line in open(path):
+            if line.strip() and not line.lstrip().startswith("#"):
+                f = line.rstrip("\n").split("\t")
+                out[f[0]] = int(f[1])
+    return out
+
+
+def place(names, est, mem, count, budget):
+    """Longest-first placement that keeps memory-heavy pairs apart.
+
+    Returns (shards, loads, pairs): `pairs` counts co-sharded test pairs whose
+    peaks sum past `budget` that no clean shard could avoid."""
+    shards = [[] for _ in range(count)]
+    loads = [0.0] * count
+    pairs = 0
+    # A pair can only exceed the budget if one member is over half of it.
+    heavy = sorted((n for n in names if mem[n] * 2 > budget), key=lambda n: (-mem[n], n))
+    light = sorted((n for n in names if mem[n] * 2 <= budget), key=lambda n: (-est[n], n))
+    for n in heavy + light:
+        def clash(k):
+            return sum(1 for m in shards[k] if mem[m] + mem[n] > budget)
+        k = min(range(count), key=lambda k: (clash(k) > 0, loads[k], k))
+        pairs += clash(k)
+        shards[k].append(n)
+        loads[k] += est[n]
+    return shards, loads, pairs
 
 
 def main():
@@ -154,12 +202,22 @@ def main():
     else:
         count = max(1 if only else MIN_SHARDS, -(-int(total) // int(60 * TARGET_SHARD_MIN * JOBS)))
     count = min(count, len(names))
-    shards = [[] for _ in range(count)]
-    loads = [0.0] * count
-    for n in sorted(names, key=lambda n: (-est[n], n)):
-        i = min(range(count), key=lambda k: (loads[k], k))
-        shards[i].append(n)
-        loads[i] += est[n]
+    if derived:
+        pk = peaks()
+        pk_default = max(pk.values()) if pk else 0
+        mem = {n: pk.get(n, pk_default) for n in names}
+        shards, loads, pairs = place(names, est, mem, count, MEM_BUDGET)
+        print("memory: budget %d MB, %d tests measured, %d unmeasured at %d MB, %d heavy pair(s) "
+              "co-sharded unavoidably" % (MEM_BUDGET, len([n for n in names if n in pk]),
+                                          len([n for n in names if n not in pk]), pk_default, pairs),
+              file=sys.stderr)
+    else:
+        shards = [[] for _ in range(count)]
+        loads = [0.0] * count
+        for n in sorted(names, key=lambda n: (-est[n], n)):
+            i = min(range(count), key=lambda k: (loads[k], k))
+            shards[i].append(n)
+            loads[i] += est[n]
     shards = [sorted(s) for s in shards]
     assert sum(len(s) for s in shards) == len(names) == len(set(sum(shards, [])))
     if derived and max(loads) / JOBS > timeout_min * 60.0:

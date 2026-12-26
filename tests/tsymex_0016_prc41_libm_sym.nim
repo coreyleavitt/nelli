@@ -7,7 +7,8 @@
 ## shapes the solver decides inside that clock are pinned exact (and, where
 ## definite, natively by `pinFind`); the rest are pinned `sxUnknown`, never
 ## trusted, and named in PRC-41b. The wall time of each is printed.
-import std/[unittest, math, times]
+import std/[unittest, math, times, strutils]
+import nelli/smt/canonicalize
 import nelli/symex
 import ./s8cu_helpers
 
@@ -100,6 +101,17 @@ suite "PRC-41b: symbolic fmod shapes":
     # result: that term is the registered one, so the sign lemma refutes
     # the query without the circuit, inside a clock the pipeline cannot use.
     check timed("modSign/8s", pinFind(modSign, tLabel("hit"), short)).status == sxUnsat
+  test "x > 1e20 and x mod 7.0 == 1.0 is decided by the abstraction alone":
+    # The binade refinement: the refuted point's binade pair holds a
+    # solution, and the 64-step circuit there decides inside a clock the
+    # full pipeline cannot use.
+    let r = timed("modFree/8s", pinFind(modFree, tLabel("hit"), short))
+    check r.status == sxSat
+    check r.trusted
+  test "the walker records the binade refinement (version floor)":
+    # RFC-0016 PRC-41b, the binade refinement (994->1036): see
+    # `symexWalkerVersion`'s lineage.
+    check parseInt(symexWalkerVersion) >= 1036
   test "a table arm with pinned operands is decided by the abstraction alone":
     # The abstraction's point fixes the operands; the refinement pins them,
     # the remainder takes its value there, and the point is blocked.

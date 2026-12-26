@@ -2100,7 +2100,9 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 993
     # RFC-0016 INT-137 (993->994): a variant constructor's omitted field is zeroed from its declared type, so an omitted Table/HashSet field is the empty container, not a tuple of its raw layout. Verdicts change (sxUnknown -> sxSat/sxUnsat).
     check parseInt(symexWalkerVersion) >= 994
-    check symexWalkerVersion == "994"
+    # RFC-0016 PRC-41b, the binade refinement (994->1036): a refuted abstraction point is refined to its binade pair, where fmod is a d-step circuit, and the exact query asked there before the point is blocked; x > 1e20 and x mod 7.0 == 1.0 is decided in the hook's first round. Verdicts change (sxUnknown -> trusted sxSat).
+    check parseInt(symexWalkerVersion) >= 1036
+    check symexWalkerVersion == "1036"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

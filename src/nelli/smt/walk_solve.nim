@@ -5634,15 +5634,16 @@ proc bvIntFormPins*(ctx: Z3Context; form: BvIntForm; s: Z3Solver): seq[Z3Bool] =
 
 const abstractionRounds* = 3
   ## RFC-0016 PRC-41b. The SAT rounds `familyAbstractionCheck` tries before
-  ## the full query. A round's refinement blocks one point (the free
-  ## variables' values its abstract model chose), so rounds buy nothing on
-  ## a shape whose lemmas leave the abstraction loose (an equality on the
-  ## family's value: `x mod 7.0 == 1.0` with `x` free, where almost every
-  ## abstract point is spurious and the full circuit decides in seconds);
-  ## where the lemmas imply the query's constraint on the value, the first
-  ## abstract model is a genuine one (`a mod b < b`). Three rounds absorb a
-  ## model that lands on a boundary the lemmas leave open and cost at most
-  ## six small checks, all inside half the clock.
+  ## the full query. Where the lemmas imply the query's constraint on the
+  ## value, the first abstract model is a genuine one (`a mod b < b`). Where
+  ## they leave the abstraction loose (an equality on the family's value:
+  ## `x mod 7.0 == 1.0` with `x` free, where almost every abstract point is
+  ## spurious), a round refines the refuted point to its neighbourhood
+  ## (`AbstractionSite.refine`: the binade pair, where `fmod` is a `d`-step
+  ## circuit) and asks the exact query there, so the first round decides
+  ## whenever the model's binade holds a solution, and a round that does
+  ## not blocks the whole binade pair. Three rounds absorb a model that
+  ## lands on a boundary the lemmas leave open, all inside half the clock.
 
 proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
                             rlimit: uint; clockMs: uint):
@@ -5663,10 +5664,15 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
   ##   point (the model's evaluation of the circuit: a function of its
   ##   operands alone, so under those equalities the term IS that value;
   ##   no circuit is searched). SAT there is a model of `roots` (`decided`).
-  ##   UNSAT means no model of `roots` has those operand values: the point
-  ##   is blocked (in the abstraction's terms; a real model, the constants
-  ##   taking the terms' values, never meets it) and the next round asks
-  ##   again, up to `abstractionRounds`. A query whose operands its path
+  ##   UNSAT means no model of `roots` has those operand values. A family
+  ##   with a refinement (`AbstractionSite.refine`: `fmod`) then gives a
+  ##   cheaper exact term for the point's neighbourhood (its binade pair),
+  ##   and `roots` is solved with the terms replaced by those under its
+  ##   conditions: SAT there is a model of `roots` (`decided`), UNSAT
+  ##   blocks the neighbourhood. Otherwise the point is blocked (in the
+  ##   abstraction's terms; a real model, the constants taking the terms'
+  ##   values, never meets it) and the next round asks again, up to
+  ##   `abstractionRounds`. A query whose operands its path
   ##   pins (a table arm: `a == 5.5 and b == 2.0`) is decided in two rounds
   ##   whatever else is free.
   ##
@@ -5735,6 +5741,9 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
     else:
       check
   var blocks: seq[Z3Bool]
+  var hasNative = false
+  for i in sites:
+    if abstractionSites[i].native != nil: hasNative = true
   proc ground(t: Z3AnyAst): bool = groundTerm(ctx, t)
   proc eqAny(a, b: Z3AnyAst): Z3Bool =
     wrap[Z3Bool](ctx, checkedEq(ctx, a.raw, b.raw))
@@ -5815,6 +5824,41 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
     if rP == zsSat:
       return (true, zsSat, sP, translate(sP.model(), ctx), 0'u)
     if rP != zsUnsat or ats.len == 0: bail
+    # Binade refinement. The point is spurious, but each site's family may
+    # give a cheaper exact term for a neighbourhood of it
+    # (`AbstractionSite.refine`: `fmod`'s loop with only the steps the
+    # model's exponent fields select, under the operands keeping those
+    # fields). The query is asked with every site's term replaced by it,
+    # under those conditions: SAT there is a model of `roots` (the two
+    # terms agree at every operand value under them); UNSAT blocks the
+    # whole neighbourhood in the abstraction (no model of `roots` lies in
+    # it), which subsumes the point's block. Not with a native site: its
+    # free constant is a function of the operands only at the point.
+    var widened = false
+    if not hasNative:
+      var refSubs: seq[(Z3AnyAst, Z3AnyAst)]
+      var under: seq[Z3Bool]
+      var every = true
+      for k, i in sites:
+        let st = abstractionSites[i]
+        if st.refine == nil: every = false; break
+        let ro = st.refine(ctx, st.args, m)
+        if ro.isNone: every = false; break
+        refSubs.add (st.term, ro.get.term)
+        for u in ro.get.under: under.add u
+      if every and under.len > 0:
+        if not clockLeft(): return
+        var refined: seq[Z3Bool]
+        for r in roots: refined.add substitute(r, refSubs)
+        let sR = ownContextSolver(ctx, refined & under, pre)
+        let rR = step("abstractionRefine", ownContextCheck(sR))
+        if rR == zsSat:
+          return (true, zsSat, sR, translate(sR.model(), ctx), 0'u)
+        if rR == zsUnsat:
+          var nb = substitute(under[0], absSubs)
+          for u in under[1 .. ^1]: nb = nb and substitute(u, absSubs)
+          blocks.add not nb
+          widened = true
     # Refine. A native site's value at this operand point is a fact of the
     # platform (the routine's own result), so the abstraction learns it:
     # `operand == value -> term == native value`.
@@ -5822,9 +5866,10 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
       var c = n.at[0]
       for p in n.at[1 .. ^1]: c = c and p
       blocks.add implies(c, eqAny(held[n.k], n.v))
-    var b = ats[0]
-    for p in ats[1 .. ^1]: b = b and p
-    blocks.add not b
+    if not widened:
+      var b = ats[0]
+      for p in ats[1 .. ^1]: b = b and p
+      blocks.add not b
   # PRC-41b part 2: the native seed. A native site's free constant under
   # IEEE arithmetic (`1.0 / tan(x)`: a 64-bit division of an unknown) can
   # cost the abstraction its whole step bound, though the path pins the
@@ -5833,9 +5878,6 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
   # of them is an operand point like any other (the confirm step judges it
   # against all of `roots`), and an UNSAT confirm teaches the abstraction
   # the native values there, which fixes those constants for the rounds.
-  var hasNative = false
-  for i in sites:
-    if abstractionSites[i].native != nil: hasNative = true
   if hasNative:
     block seed:
       ensureByteDomainKinds()

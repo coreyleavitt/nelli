@@ -26,6 +26,11 @@ type
       ## RFC-0016 PRC-43. The compiler's `lib/` (`querySetting(libPath)`),
       ## which a `--lib:` override may put under any name; "" leaves only the
       ## spelled `/lib/...` patterns.
+    cacheId*: int
+      ## 0 for a literal environment (tests): nothing is memoized. A nonzero id
+      ## names an environment whose `exists` answers do not change during one
+      ## compile (the compiler's own file system), so `resolveInclude` keeps
+      ## its answers per (id, includer, relative path).
     defines*: Table[string, bool]
       ## RFC-0016 int6-a2. `defined(x)` as the compiler evaluated it at an
       ## entry macro's call site (`check_options.symexResolveDefine`), by the
@@ -143,6 +148,10 @@ type
     undecided: int            ## RFC-0016 int6-a6: depth under undecided `when`s
     nested: int               ## RFC-0016 int6-a6: depth under a block, loop or
                               ## branch, where no import can stand
+    defEpoch: int             ## `scanFile` memo: which `env.defines` this reads
+    reads: Table[string, int]
+      ## `scanFile` memo: per fork-condition text this scan queried in `assume`,
+      ## 0 absent, 1 true, 2 false
 
 const
   defaultOn* = {coField, coOverflow, coRange, coBound, coObj}
@@ -160,10 +169,19 @@ proc deviation*(st: CheckState): set[CheckOption] =
   ## The options on which the code differs from what the walker models.
   (st.maybeOff * defaultOn) + (st.maybeOn * defaultOff)
 
+var normalPaths {.compileTime.}: Table[string, string]
+  ## `normalPath` per path in the compile-time VM, where the character loop of
+  ## `replace` spends the iteration budget on every include of every world.
+
 proc normalPath*(p: string): string =
   ## For comparing: Windows reports `\\`. A file is READ by the path as the
   ## compiler reported it, never one rebuilt from this.
-  p.replace('\\', '/')
+  when nimvm:
+    if p in normalPaths: return normalPaths[p]
+    result = p.replace('\\', '/')
+    normalPaths[p] = result
+  else:
+    result = p.replace('\\', '/')
 
 proc libRelPath*(path, libDir: string): string =
   ## RFC-0016 PRC-43. `path` relative to the stdlib directory `libDir`, with
@@ -410,7 +428,7 @@ proc readSource*(env: SourceEnv; path: string; text: var string): string =
   if text.startsWith("#?"): return "`" & path & "` has a source filter"
   ""
 
-proc scanFile(sc: var Scanner; path, text: string) =
+proc scanFileRun(sc: var Scanner; path, text: string) =
   sc.res.visits.add ScanVisit(file: normalPath(path), parse: -1)
   let saved = sc.visit
   sc.visit = sc.res.visits.high
@@ -436,6 +454,175 @@ proc scanFile(sc: var Scanner; path, text: string) =
   sc.visit = saved
   sc.pending = true
 
+var forkTexts {.compileTime.}: Table[string, bool]
+  ## Every condition text any scan added to its `forkConds`: the only texts a
+  ## later scan's `assume` can name (`scanModuleText` builds it from them).
+var forkGen {.compileTime.}: int
+  ## `forkTexts.len`, kept as a count.
+
+type ScanMemo = object
+  ## One recorded reading of one file (`scanFile`): what it was entered with,
+  ## which fork conditions it queried, and what it did.
+  cur, hidden, candSaved: CheckState
+  stack: seq[CheckState]
+  ambiguous: int
+  pending, candOpen, unknownEmpty, undecidedPos, nestedZero: bool
+  forkConds: seq[string]
+  forkGen: int
+  reads: Table[string, int]
+  # the delta, and the state the reading left
+  visits: seq[ScanVisit]
+  everything: CheckState
+  importLeak: seq[tuple[name: string, opts: set[CheckOption]]]
+  events: seq[CompileEvent]
+  hiddenPops: seq[tuple[file: string, line: int]]
+  imports, undecidedDefines: seq[string]
+  unknown: string
+  xcur, xhidden, xcandSaved: CheckState
+  xstack: seq[CheckState]
+  xambiguous: int
+  xpending, xcandOpen: bool
+  xforkConds: seq[string]
+  xusers: Table[string, seq[NimNode]]
+
+var scanMemos {.compileTime.}: Table[string, seq[ScanMemo]]
+var memoDefines {.compileTime.}: Table[string, bool]
+var memoDefEpoch {.compileTime.}: int
+
+proc memoFits(m: ScanMemo; sc: Scanner): bool =
+  if m.forkGen != forkGen or m.cur != sc.cur or m.hidden != sc.hidden or
+     m.ambiguous != sc.ambiguous or m.pending != sc.pending or
+     m.candOpen != sc.candOpen or m.stack != sc.stack or
+     m.forkConds != sc.forkConds or
+     m.unknownEmpty != (sc.res.unknown.len == 0) or
+     m.undecidedPos != (sc.undecided > 0) or m.nestedZero != (sc.nested == 0):
+    return false
+  if m.candOpen and m.candSaved != sc.candSaved: return false
+  for t, v in m.reads:
+    let got = if t notin sc.assume: 0 elif sc.assume[t]: 1 else: 2
+    if got != v: return false
+  true
+
+proc scanFileMemo(sc: var Scanner; path, text, key: string) =
+  ## `scanFileRun`, remembered. EXACTNESS. The reading is a function of: the
+  ## file's parsed text (`key` names its parse index and path), the includer
+  ## chain (`key`: cycle checks and relative includes read it), `env` (fixed
+  ## for a nonzero `cacheId`; its `defines` by `key`'s epoch), and the scanner
+  ## fields it reads on entry, each compared in `memoFits`: cur, hidden, stack,
+  ## ambiguous, pending, forkConds, candOpen (and candSaved when open), whether
+  ## `unknown` is empty (it only guards first-wins writes), whether `undecided`
+  ## and `nested` are nonzero (they only reach `uncertain` and the import-level
+  ## test), `users` (empty, or the memo is skipped), `knownPops` (empty, or
+  ## skipped), and `assume` as projected on the fork conditions the reading
+  ## queried (`reads`: an absent read is tracked for any text in `forkTexts`,
+  ## the only texts an `assume` can name; `forkGen` pins that set). Its
+  ## effects are appends (visits, importLeak, events, hiddenPops), first-wins
+  ## `unknown`, deduplicating appends (imports, undecidedDefines: recorded
+  ## against an empty list and deduplicated on replay), a union (`everything`:
+  ## recorded from empty), and the scanner state it leaves; replay applies the
+  ## same effects in the same order. A frame that grew `forkTexts` is not kept.
+  var m = ScanMemo(cur: sc.cur, hidden: sc.hidden, candSaved: sc.candSaved,
+    stack: sc.stack, ambiguous: sc.ambiguous, pending: sc.pending,
+    candOpen: sc.candOpen, unknownEmpty: sc.res.unknown.len == 0,
+    undecidedPos: sc.undecided > 0, nestedZero: sc.nested == 0,
+    forkConds: sc.forkConds, forkGen: forkGen)
+  if key in scanMemos:
+    for i in 0 ..< scanMemos[key].len:
+      if memoFits(scanMemos[key][i], sc):
+        let r = scanMemos[key][i]
+        sc.res.visits.add r.visits
+        sc.res.everything = merge(sc.res.everything, r.everything)
+        sc.res.importLeak.add r.importLeak
+        sc.res.events.add r.events
+        sc.res.hiddenPops.add r.hiddenPops
+        for x in r.imports:
+          if x notin sc.res.imports: sc.res.imports.add x
+        for x in r.undecidedDefines:
+          if x notin sc.res.undecidedDefines: sc.res.undecidedDefines.add x
+        if m.unknownEmpty: sc.res.unknown = r.unknown
+        sc.cur = r.xcur
+        sc.hidden = r.xhidden
+        sc.stack = r.xstack
+        sc.ambiguous = r.xambiguous
+        sc.pending = r.xpending
+        sc.forkConds = r.xforkConds
+        sc.users = r.xusers
+        sc.candOpen = r.xcandOpen
+        sc.candSaved = r.xcandSaved
+        for t, v in r.reads: sc.reads[t] = v
+        return
+  let outerReads = sc.reads
+  let ev0 = sc.res.everything
+  let imp0 = sc.res.imports
+  let und0 = sc.res.undecidedDefines
+  let v0 = sc.res.visits.len
+  let l0 = sc.res.importLeak.len
+  let e0 = sc.res.events.len
+  let h0 = sc.res.hiddenPops.len
+  let unk0 = sc.res.unknown
+  sc.res.everything = CheckState()
+  sc.res.imports = @[]
+  sc.res.undecidedDefines = @[]
+  sc.reads = initTable[string, int]()
+  scanFileRun(sc, path, text)
+  m.reads = sc.reads
+  m.visits = sc.res.visits[v0 .. ^1]
+  m.everything = sc.res.everything
+  m.importLeak = sc.res.importLeak[l0 .. ^1]
+  m.events = sc.res.events[e0 .. ^1]
+  m.hiddenPops = sc.res.hiddenPops[h0 .. ^1]
+  m.imports = sc.res.imports
+  m.undecidedDefines = sc.res.undecidedDefines
+  m.unknown = if m.unknownEmpty: sc.res.unknown else: ""
+  m.xcur = sc.cur
+  m.xhidden = sc.hidden
+  m.xstack = sc.stack
+  m.xambiguous = sc.ambiguous
+  m.xpending = sc.pending
+  m.xforkConds = sc.forkConds
+  m.xusers = sc.users
+  m.xcandOpen = sc.candOpen
+  m.xcandSaved = sc.candSaved
+  # restore the outer lists, then fold the frame in
+  sc.res.everything = merge(ev0, m.everything)
+  sc.res.imports = imp0
+  for x in m.imports:
+    if x notin sc.res.imports: sc.res.imports.add x
+  sc.res.undecidedDefines = und0
+  for x in m.undecidedDefines:
+    if x notin sc.res.undecidedDefines: sc.res.undecidedDefines.add x
+  sc.reads = outerReads
+  for t, v in m.reads: sc.reads[t] = v
+  discard unk0
+  if m.forkGen == forkGen:
+    scanMemos.mgetOrPut(key, @[]).add m
+
+proc scanFile(sc: var Scanner; path, text: string) =
+  when nimvm:
+    if sc.env.cacheId != 0 and sc.knownPops.len == 0 and sc.users.len == 0:
+      if sc.including.len == 0:
+        if sc.env.defines != memoDefines:
+          memoDefines = sc.env.defines
+          inc memoDefEpoch
+        sc.defEpoch = memoDefEpoch
+      var parse = -1
+      try:
+        if path notin parsedFiles or parsedFiles[path].text != text:
+          let ast = parseStmt(text, path)
+          parsedAsts.add ast
+          parsedShapes.add (text: text, done: false, lines: 0,
+                            defs: initTable[string, seq[int]]())
+          parsedFiles[path] = (text: text, ast: ast, parse: parsedAsts.high)
+        parse = parsedFiles[path].parse
+      except ValueError:
+        discard
+      if parse >= 0:
+        var key = path & "\0" & $parse & "\0" & $sc.defEpoch
+        for f in sc.including: key.add "\0" & f
+        scanFileMemo(sc, path, text, key)
+        return
+  scanFileRun(sc, path, text)
+
 proc includePathOf*(n: NimNode): string =
   case n.kind
   of nnkStrLit, nnkRStrLit, nnkTripleStrLit: n.strVal
@@ -450,9 +637,13 @@ proc includePathOf*(n: NimNode): string =
     if n.len == 2 and nameOf(n[0]) == "./": includePathOf(n[1]) else: ""
   else: ""  # k2: fail-closed: "": scanInclude sets res.unknown
 
-proc resolveInclude*(env: SourceEnv; fromFile, rel: string): string =
-  ## Beside the including file, then under each directory above it (`include
-  ## system/x` from `lib/system.nim`, `std/private/x` from anywhere under `lib`).
+var resolvedIncludes {.compileTime.}: Table[string, string]
+  ## `resolveInclude` per (env id, includer, relative path). The walk of
+  ## directories above the includer costs a path split and a file probe per
+  ## level, and every world re-reads every include. Exact: the answer is a
+  ## function of those three alone for an environment with a nonzero `cacheId`.
+
+proc resolveIncludeUncached(env: SourceEnv; fromFile, rel: string): string =
   let name = if rel.endsWith(".nim"): rel else: rel & ".nim"
   var dir = fromFile.parentOf
   while dir.len > 0:
@@ -462,6 +653,18 @@ proc resolveInclude*(env: SourceEnv; fromFile, rel: string): string =
     if up == dir: break
     dir = up
   ""
+
+proc resolveInclude*(env: SourceEnv; fromFile, rel: string): string =
+  ## Beside the including file, then under each directory above it (`include
+  ## system/x` from `lib/system.nim`, `std/private/x` from anywhere under `lib`).
+  when nimvm:
+    if env.cacheId != 0:
+      let key = $env.cacheId & "\0" & fromFile & "\0" & rel
+      if key in resolvedIncludes: return resolvedIncludes[key]
+      result = resolveIncludeUncached(env, fromFile, rel)
+      resolvedIncludes[key] = result
+      return
+  resolveIncludeUncached(env, fromFile, rel)
 
 proc scanInclude(sc: var Scanner; n: NimNode) =
   var fromFile = sc.including[^1]
@@ -565,7 +768,10 @@ proc isOwnSource*(path: string): bool =
   let p = normalPath(path)
   p == src & "/nelli.nim" or p.startsWith(src & "/nelli/")
 
-var libraryFileMemo {.compileTime.}: Table[string, bool]
+var libraryFileMemo {.compileTime.}: Table[string, int8]
+var libraryFileMemoDir {.compileTime.}: string
+  ## `libraryFileMemo` holds the answers for this `libDir` alone (0 = absent,
+  ## 1 = false, 2 = true): a new `libDir` empties it. One hash per ask.
   ## `isLibraryFile` per (path, libDir). Each `in` below is a substring search
   ## whose skip table costs hundreds of VM loop iterations, and the question is
   ## asked for the same few paths by every routine the compile walk registers
@@ -583,10 +789,13 @@ proc isLibraryFileRaw(path: string; libDir: string): bool =
 proc isLibraryFile*(path: string; libDir = ""): bool =
   ## The stdlib and installed packages: not the program's own modules.
   ## RFC-0016 PRC-43: the stdlib is also whatever is under `libDir`.
-  let key = libDir & "\n" & path
-  if key in libraryFileMemo: return libraryFileMemo[key]
+  if libDir != libraryFileMemoDir:
+    libraryFileMemo.clear()
+    libraryFileMemoDir = libDir
+  let m = libraryFileMemo.getOrDefault(path)
+  if m != 0: return m == 2
   result = isLibraryFileRaw(path, libDir)
-  libraryFileMemo[key] = result
+  libraryFileMemo[path] = if result: 2'i8 else: 1'i8
 
 const stdlibDirs = ["pure", "core", "arch", "pure/collections",
                     "pure/concurrency", "pure/unidecode", "impure", "wrappers",
@@ -718,8 +927,14 @@ proc walkWhen(sc: var Scanner; n: NimNode) =
       var d = decide(br[0], sc.env.defines, atoms)
       if d < 0 and text in sc.assume:
         d = if sc.assume[text]: 1 else: 0
-      elif d < 0 and movesState(br[1]) and text notin sc.forkConds:
-        sc.forkConds.add text
+        sc.reads[text] = if d == 1: 1 else: 2
+      elif d < 0:
+        if text in forkTexts: sc.reads[text] = 0
+        if movesState(br[1]) and text notin sc.forkConds:
+          sc.forkConds.add text
+          if text notin forkTexts:
+            forkTexts[text] = true
+            inc forkGen
       if d == 0: continue
       alts.add br[1]
       if d == 1:
@@ -770,6 +985,9 @@ proc unlistedStatement(sc: var Scanner; n: NimNode) =
     sc.res.unknown = "a module-level `" & $n.kind & "` the check scan does " &
                      "not read at line " & $n.lineInfoObj.line
 
+var templateLast {.compileTime.}: Table[string, int]
+  ## `lastLine` per template or macro definition (parse index, line, column).
+
 proc walk(sc: var Scanner; n: NimNode) =
   case n.kind
   of nnkStmtList, nnkStmtListExpr:
@@ -805,7 +1023,12 @@ proc walk(sc: var Scanner; n: NimNode) =
           sc.pending = true
           break
   of nnkTemplateDef, nnkMacroDef:
-    sc.res.visits[sc.visit].regions.add (first: n.lineInfoObj.line, last: lastLine(n))
+    let tkey = $sc.res.visits[sc.visit].parse & ":" & $n.lineInfoObj.line &
+               ":" & $n.lineInfoObj.column
+    if tkey notin templateLast:
+      templateLast[tkey] = lastLine(n)
+    sc.res.visits[sc.visit].regions.add (first: n.lineInfoObj.line,
+                                         last: templateLast[tkey])
     var before = sc.hidden
     collectHidden(sc, n)
     if sc.hidden != before: sc.pending = true

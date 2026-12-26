@@ -2150,7 +2150,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## fmod circuit is simplified with the circuit read as a fresh constant.
     check parseInt(symexWalkerVersion) >= 1015
     # RFC-0016 WIN-F3b (1026->1028): a float or integer width is the `fmtPad:` text, whose fill count a comparison with a literal reads off the slice the body equals. The same values, a different query.
-    check symexWalkerVersion == "1028"
+    check parseInt(symexWalkerVersion) >= 1028
+    # RFC-0016 INT-43 s5 (994->1034): the replay child scrubs its own stack before the call; replay verdicts on unwritten reads change (sxUnknown -> sxSat).
+    check parseInt(symexWalkerVersion) >= 1034
+    check symexWalkerVersion == "1034"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

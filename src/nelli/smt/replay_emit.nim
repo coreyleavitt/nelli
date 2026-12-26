@@ -11,6 +11,7 @@ import std/[macros, sets, tables]
 from std/os import extractFilename   # needed: method-call `.extractFilename` in a macro body Nim only checks on expansion
 import ./dsl
 import ./replayproc
+import ./nativestack   ## RFC-0016 INT-43 slice 5: `scrubStackBelow`
 import ./replaywire
 import ./replayresult
 import ./routine_table   # needed: `emitRoutineTable`, named in the replay child emitter, which Nim checks only on expansion
@@ -299,7 +300,12 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
     # RFC-0016 INT-27: once the arguments are bound, a Defect that ends the
     # child under `--panics:on` is the SUT's, classified at its raise.
     let afterBind = newStmtList(newAssignment(boundId, newLit(true)),
-                                newCall(bindSym"armReplayPanic", childTgtId))
+                                newCall(bindSym"armReplayPanic", childTgtId),
+                                # RFC-0016 INT-43 slice 5: the last thing
+                                # before `fn`'s frame lands, so nothing the
+                                # setup wrote under the caller survives into
+                                # a slot `fn` never writes.
+                                newCall(bindSym"scrubReplayStack"))
     let splat = emitWitnessSplat(call, params.len, childWitId, paramTys,
                                  afterBind,
                                  params, globals, fixedEntry)

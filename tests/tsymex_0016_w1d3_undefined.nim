@@ -11,13 +11,6 @@ import nelli/smt/[types, dsl, runtime, canonicalize, replayproc]
 import nelli/engine/types
 import ./s8cu_helpers
 
-proc scrub() {.noinline.} =
-  ## Called by the harness (never walked): zero the stack below the caller,
-  ## where the replay's frames land, so the `{.noinit.}` slot reads zero
-  ## natively.
-  var a {.volatile.}: array[8192, int]
-  for i in 0 ..< a.len: a[i] = 0
-
 proc sutNoinitRead() =
   var x {.noinit.}: int
   if x == 0: symexTarget("z")
@@ -37,7 +30,8 @@ suite "W1-d3 the noinit read":
     check parseInt(symexWalkerVersion) >= 281
 
   test "read of an unwritten slot: confirmed, not trusted, not host-run":
-    scrub()
+    ## No host-side scrub: the replay child zeroes the stack under the
+    ## routine itself (RFC-0016 INT-43 slice 5, `scrubReplayStack`).
     let r = pinFind(sutNoinitRead, tLabel("z"))
     checkpoint show(r.errors) & " " & $r.soundness
     check not r.trusted

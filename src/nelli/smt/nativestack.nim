@@ -96,6 +96,73 @@ proc nativeStackLeft*(): int =
     return high(int)
   int(sp - stackLowCache)
 
+const replayScrubChunk = 2048
+  ## `int`s per chunk of `scrubStackBelow` (16 KB), small enough that one
+  ## frame never outruns a guard page.
+const replayScrubBytes = 256 * 1024
+  ## RFC-0016 INT-43 slice 5. How far below the replay child's frame the
+  ## precondition reaches. The routine under test is arbitrary, so its frame
+  ## cannot be known here; the model's own measure is the S8ca figure above
+  ## (one walker level costs tens of kilobytes), and the replayed routine's
+  ## frames plus the calls it makes before the read of an unwritten slot are
+  ## a small multiple of that. 256 KB is the child's reach, capped by the
+  ## stack that is left (`scrubStackBelow`).
+
+proc scrubChunks(n: int) {.noinline.} =
+  var a {.volatile.}: array[replayScrubChunk, int]
+  var i {.volatile.} = 0
+  while i < a.len:
+    a[i] = 0
+    inc i
+  i = 0 # precaution only; see `scrubStackTail`
+  if n > 1: scrubChunks(n - 1)
+
+proc scrubStackBelow*() {.noinline.} =
+  ## RFC-0016 INT-43 slice 5. Zeroes the stack below the caller, where the
+  ## routine under test's frames are about to land, so a read of a slot the
+  ## routine never wrote sees zero by construction. The replay child calls it
+  ## once, right before it binds the witness and calls the routine: its own
+  ## stack beneath that point holds whatever the host's earlier work left
+  ## there (the walk's frames, on the engine's stack), and a witness that
+  ## claims an indeterminate read is only confirmed if the slot reads the
+  ## value the model chose (zero). Without this the confirmation depended on
+  ## the host's stack layout and was refuted on some runners.
+  let left = nativeStackLeft()
+  let want = replayScrubBytes
+  let chunkBytes = replayScrubChunk * sizeof(int)
+  # Keep at least half of what is left, and 64 KB, untouched.
+  let room = if left == high(int): want else: min(want, max(0, left div 2 - 65536))
+  let n = room div chunkBytes
+  if n > 0: scrubChunks(n)
+
+proc scrubStackTail() {.noinline.} =
+  ## The words `scrubStackBelow`'s own frame, and the first chunk's, leave
+  ## behind are not zero (locals, saved registers), and they sit exactly where
+  ## the routine's frame lands. This frame holds nothing but zeros, so
+  ## called right after it the region reads zero from the caller's frame
+  ## down.
+  ## The loop counter is reset to zero at the end as a precaution, and the
+  ## reset has no observable effect in the suites' build: the counter is a
+  ## volatile stack slot, and in the generated C (`-O0`) it sits at the LOW
+  ## end of this frame (rbp-0x2008, below the array, which ends at rbp), 8 KB
+  ## under the caller. The first slot a routine's own frame uses (rbp-8) is
+  ## array, already zero, and a routine with a frame of 8 KB or more would
+  ## also meet this frame's TFrame record (rbp-0x2040), which is not zero.
+  ## `tsymex_0016_int43_s5_scrub` pins the first slot reading zero; removing
+  ## the reset leaves it and `w1d3_undefined` green. It costs one store.
+  var a {.volatile.}: array[replayScrubChunk div 2, int]
+  var i {.volatile.} = 0
+  while i < a.len:
+    a[i] = 0
+    inc i
+  i = 0
+
+template scrubReplayStack*() =
+  ## RFC-0016 INT-43 slice 5. Two calls, in the caller's own frame, so that
+  ## nothing the scrub itself writes survives under the caller.
+  scrubStackBelow()
+  scrubStackTail()
+
 proc nativeStackCapacity*(): int =
   ## RFC-0016 WIN-H2. The size in bytes of the stack the thread is on now,
   ## 0 where it is not measured. `runOnBigStack` (runtime.nim) reads it to

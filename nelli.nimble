@@ -2121,6 +2121,7 @@ task test, "Run the test suite":
             "tsymex_0016_crh07_rawhold_census",
             # RFC-0016 W1-d3: Path.undefined, Soundness.witnessUndefined, codec v4.
             "tsymex_0016_w1d3_undefined",
+            "tsymex_0016_int43_s5_scrub",
             # RFC-0016 W1-d2: checks-off signed arithmetic is undefined, not a wrap; arithChecks derives from the build (W-07).
             "tsymex_0016_checksoff",
             # RFC-0016 K9c-a: decline pins for the be/ce/ee/we error kinds.

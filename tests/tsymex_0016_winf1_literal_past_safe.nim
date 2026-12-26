@@ -42,7 +42,7 @@ const bigSubject = "ab".repeat(50000)
 proc rxHit(k: int) =
   if k == 1 or match(bigSubject, re"(a|b)*c"): symexTarget("hit")
 proc rxHitRuns(k: int) =
-  if k != 1 and match(bigSubject, re"(a|b)*c"): symexTarget("hit")
+  if match(bigSubject, re"(a|b)*c") or k == 1: symexTarget("hit")
 proc rxStartsRuns(k: int) =
   if startsWith(bigSubject, re"(a|b)*c") or k == 1: symexTarget("hit")
 proc rxFindPosRuns(k: int) =

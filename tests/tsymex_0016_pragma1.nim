@@ -61,6 +61,9 @@ proc lDynlib(k: int) =
   # The C name is this test's own, not a CRT export: a local importc var is
   # declared in C under its importc name, and `_environ` is a macro of the
   # Windows CRT (`__p__environ()`), so the declaration failed to compile there.
+  # mingw and MSVC alike; the cell only pins the dynlib decline, so any name
+  # no CRT header defines works (wip/w6-f1c's WIN-C and wip/w7-pragma1 each
+  # made this fix).
   var x {.importc: "p1_dynvar", dynlib: "(msvcrt.dll|libc.so.6)".}: pointer
   if k == 3 and x == nil: symexTarget("hit")
 proc lThreadvar(k: int) =

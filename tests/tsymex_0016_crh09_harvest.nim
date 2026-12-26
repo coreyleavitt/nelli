@@ -32,6 +32,8 @@ const bigSubject = "ab".repeat(50000)
 
 proc rxBigHit(k: int) =
   if k == 1 or match(bigSubject, re"(a|b)*c"): symexTarget("hit")
+proc rxBigHitRuns(k: int) =
+  if match(bigSubject, re"(a|b)*c") or k == 1: symexTarget("hit")
 proc rxBigMiss(k: int) =
   if k != 1 and not match(bigSubject, re"(a|b)*c"): symexTarget("hit")
 proc rxSym(s: string) =
@@ -134,7 +136,14 @@ suite "RFC-0016 CRH-09: HRV-46 (PCRE interpreter stack)":
     # (`pcre_select.limitReach`, S8cf: match limit, recursion limit, JIT stack,
     # `match()` off the machine stack), so a call past `safe` bytes has no
     # definite verdict. The shape is reached through a concrete subject.
-    pinDecline(rxBigHit, cellKey(axBuild, "pcre/interpreter/stackDepth/hit"),
+    # WIN-F1f: `k == 1 or match(..)` never runs the call at k == 1, so the
+    # trusted sat is Nim's own verdict; the call-first twin runs it on every
+    # path and declines.
+    let sat = pinFind(rxBigHit, tLabel("hit"), pinSettingsConst)
+    check sat.status == sxSat
+    check sat.trusted
+    pinDecline(rxBigHitRuns,
+               cellKey(axBuild, "pcre/interpreter/stackDepth/hitRuns"),
                beSolverUndef, needle = "machine stack")
     pinDecline(rxBigMiss, cellKey(axBuild, "pcre/interpreter/stackDepth/miss"),
                beSolverUndef, needle = "machine stack")

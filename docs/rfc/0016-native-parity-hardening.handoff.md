@@ -10378,3 +10378,23 @@ Re-pins. `tsymex_0016_winf1_literal_past_safe`: rxHit, rxStarts, rxFindPos, rxCo
 Trap found on the way: the first twin for the hit shape, `k != 1 and match(big, ..)`, is a trusted unsat (the value world has no `c`, so no path reaches the target; a limit-world crash at k != 1 is not a verdict here), not a decline. A twin that must decline needs the call's value to matter on a path to the target, so it uses the call-first form.
 
 Runs (labels; eos): c 5.1 f1h-c1, f1h-c2, f1h-c3; cpp 5.1 f1h-cpp1, f1h-cpp2; c 4.13.4 f1h-413. Results are in the worklist row's evidence. Earlier mutation (f1g-mt, f1g-mf) is recorded there. `check-worklist.sh write` needs a local podman build, so the RFC row was mirrored by hand.
+
+## 2026-12-26 -- HRV-79o: S4 decided the move analysis of a lambda's whole seq assignment; the row closes, HRV-79p opens for two named declines
+
+Walker 1037 to 1038 (`ff7190fe`). `isAssign.aMove` (`amCopy`, `amSink`, key `;mv=c`/`;mv=s`) is decided by `lambdaSeqMoves` from the typed lambda body and read by `seqCapNamed`. `var t = c; c = t` of a capture (x2, d8) is a cursor, an `=copy` of the capture's own payload, so the capacity stays (4 and 3); the last read of an owning local (g1) is an `=sink`, capacity 3, so the store at 3 is `ubArrayOutOfBounds` halted. Probed on c and cpp (nimcache `eqcopy`/`eqsink`, ASan).
+
+The first GREEN was red for a plumbing cause, found with one parse-time probe (label h79u-p1): the typed body of an expression lambda is a bare `Asgn(result, StmtListExpr)`, and `lambdaSeqMoves` unwrapped only a one-statement `StmtList` around it, so it returned `moves: @[]` for x2, d8 and g1 and nothing was stamped. It now unwraps both shapes.
+
+Gates (eos, from a snapshot of the tree): c (h79u-g1, h79u-g3) and cpp (h79u-p3): `hrv79o_capacity`, `hrv79j_elemshrink`, `hrv79k_delete`, `hrv79i_elemstore`, `tsymex_phase15_CR2_cachekey` (exact 1038), `k9d_census`, `crh07_rawhold_census`, `k2a_census`, `d3_include_census`, `s8ckr_threadstate_audit`, all rc=0 failed=0. Mutation (h79u-mut, c): the `markSeqMoves` call dropped, capacity failed=2, hrv79k_delete failed=1, hrv79j failed=1 (the x2, d8 and g1 pins). No census, allowlist or ceiling edited.
+
+S5 is not built. `ubFreedSeqBuffer` is only for a read of the buffer address before a call; F2 settled that cpp does that only for a module-level global written by a plain called proc, never for a capture (a capturing proc is always a closure and its conditional call evaluates first), and the walker's capture records come only from closures. F3: no pin in the row reaches a seq through a ref field, so no `__@cap` heap leaf. `ubFreedSeqBuffer` is absent from `src`.
+
+Row: HRV-79o closed; HRV-79p opened (source HRV-79o) for `g1r` (an owning local read after the assignment) and `pqu` (a by-value parameter regrown past its entry length), both `ceCaptureByRefUnmodelled`, pinned in `tests/tsymex_0016_hrv79o_capacity.nim`. The RFC table rows were mirrored by hand (no local build).
+
+## 2026-12-26 -- HRV-79p: whole seq assignments and by-value seq parameter regrows decided by the compiler's rule; N27 and k9d closed
+
+Closed on `wip/w7-hrv79p` (walker 1039, base 81a62792; 2328a5f6 is the tip). Both HRV-79o declines are built: `g1r`, `g1b`, `g1w`, `g1l`, `g1la`, `g1df` exact (`=copy`), `g1x`, `g1lr`, `g1dx` halted (`=sink`); `pqu`, `pqus`, `pquk` exact, `pquh` exact on c and halted on cpp, ASan-replayed.
+
+N27: the capacity model read `seqLen` bare and through extra marked lines. It now reads only through `backedSeqLen` (symval.nim), the one guarded read. Pins: runtime.nim 50 -> 41 (60 -> 41 lines), symval.nim 2 -> 3, family 183 -> 175. The +1 is a relocation into the chokepoint, accepted by the coordinator; the two older symval lines (the `sameSymVal` pair identity compare, and a read of the flag itself) cannot move into the helper. The audit's pin history states this. k9d: the cpp `pquh` SAT check in `hrv79o_capacity` had no native replay; `crashForms` gained a `pquh` arm and the replay sits on one physical line (eefa597f).
+
+Gates (eos): h79t2-c (c) and h79t2-p (cpp), n27 audit, hrv79o_capacity, k9d_census, CR2 all rc=0 failed=0; sibling suites at h79s-sc1/sp1/sc2; mutations h79s-mA2 (cpp) and h79s-mB (c) RED as wanted. Agent 22's mutations (b)(i) and (ii) were not run. No remainder row.

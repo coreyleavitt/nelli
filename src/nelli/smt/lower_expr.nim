@@ -5217,6 +5217,7 @@ proc lowerSeqLit*(env: Env, e: IRExpr): SymVal =
       bits.add ownBitOf(elemSV, p)
     ownBits.add bits
   result = mkSeqSV(mkInt(e.seqLitElems.len), arrs, elemTy)
+  result = result.withSeqCap(mkInt(e.seqLitElems.len))   ## RFC-0016 HRV-79o: exact
   result.seqStrOwned = ownedAll and ownPaths.len > 0   ## RFC-0016 SND-STRLIT-C
   if ownPaths.len > 0 and not result.seqStrOwned:
     # RFC-0016 SND-STRLIT-D: per element (and per string of an object or
@@ -5273,6 +5274,7 @@ proc lowerSeqNew*(env: Env, e: IRExpr): SymVal =
     # are any arrays of the element's leaf sorts.
     result = mkSeqSV(mkInt(0), allocateSeqArrs(elemTy,
                      freshDegradeName("__newSeqOfCap.data")), elemTy)
+    result = result.withSeqCap(toZ3Int(lenSV))   ## RFC-0016 HRV-79o: exactly `c`
     result.seqStrOwned = ownLeafPaths(elemTy).len > 0   ## RFC-0016 SND-STRLIT-C, E: no element
     return
   if not e.snZeroed:
@@ -5288,8 +5290,9 @@ proc lowerSeqNew*(env: Env, e: IRExpr): SymVal =
       # tainted, as before S8bq.
       queueDegrade(feUnsupportedOpHavoc,
         "newSeqUninit element values are unspecified — degraded to sxUnknown")
-    return mkSeqSV(toZ3Int(lenSV), arrs, elemTy)
+    return mkSeqSV(toZ3Int(lenSV), arrs, elemTy).withSeqCap(toZ3Int(lenSV))
   result = mkSeqSV(toZ3Int(lenSV), seqNewZeroArrs(elemTy), elemTy)
+  result = result.withSeqCap(toZ3Int(lenSV))   ## RFC-0016 HRV-79o: exactly `n`
   # RFC-0016 SND-STRLIT-C: a zeroed element is a nil string, no literal's
   # buffer (and there is no character to write through).
   result.seqStrOwned = ownLeafPaths(elemTy).len > 0   ## RFC-0016 SND-STRLIT-E
@@ -6561,7 +6564,8 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       let sel = wrap[Z3AnyAst](zctx,
         checkedSelect(zctx, arr.raw, shifted.raw))
       lams.add lambdaOver(zctx, iVar, sel)
-    mkSeqSV((hi - lo) + mkInt(1), lams, recv.seqElemTy)
+    let sliced = mkSeqSV((hi - lo) + mkInt(1), lams, recv.seqElemTy)
+    sliced.withExactCap   ## RFC-0016 HRV-79o: a fresh buffer, exact
   of iekSeqSplice:
     # RFC-0005 S8bu: `base` with `part` written over it from `at` (a `var
     # openArray` view of a `toOpenArray` slice, written back). The parser
@@ -6671,7 +6675,8 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       let body = wrap[Z3AnyAst](zctx,
         checkedIte(zctx, inLeft.raw, fromLeft.raw, fromRight.raw))
       lams.add lambdaOver(zctx, iVar, body)
-    mkSeqSV(lenL + right.seqLen, lams, left.seqElemTy) # [placeholder-audited]
+    let joined = mkSeqSV(lenL + right.seqLen, lams, left.seqElemTy) # [placeholder-audited]
+    joined.withExactCap   ## RFC-0016 HRV-79o: `newSeq(total)`, exact
   of iekStrLit, StrOpKinds:
     # Stage 7 (CR-7) Cluster S: all string literal and string-op arms are
     # extracted into `lowerStrArm` (defined above, before this proc body).
@@ -6860,7 +6865,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     let stored = seqStoreArrs(recv, oldLen, val)
     if stored.isNone: return seqStoreDecline("iekSeqAdd", recv.seqElemTy, val)
     block:
-      var grown = mkSeqSV(newLen, stored.get, recv.seqElemTy)
+      var grown = mkSeqSV(newLen, stored.get, recv.seqElemTy).withSeqCapGrown(recv)   ## RFC-0016 HRV-79o
       let own = seqOwnStore(recv, oldLen, val)   ## RFC-0016 SND-STRLIT-C, D
       grown.seqStrOwned = own.seqStrOwned
       grown.seqOwn = own.seqOwn
@@ -7037,7 +7042,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
         let after = wrap[Z3AnyAst](ctx, checkedSelect(ctx, arr.raw, next.raw))
         arrs.add lambdaOver(ctx, jVar, wrap[Z3AnyAst](ctx,
           checkedIte(ctx, below.raw, here.raw, after.raw)))
-      return mkSeqSV(lenZi - mkInt(1), arrs, recv.seqElemTy)
+      return mkSeqSV(lenZi - mkInt(1), arrs, recv.seqElemTy).withSeqCapOf(recv)   ## RFC-0016 HRV-79o: kept
     if not isBackedSeqElemTy(recv.seqElemTy):
       # RFC-0016 K9c follow-up: a seq of an element type the model does not
       # back, not a placeholder (an empty literal, or the stand-in a declined
@@ -7060,7 +7065,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     # RFC-0005 S8bc: every leaf of a tree element (`seqStoreArrs`).
     let stored = seqStoreArrs(recv, idxZi, lastVal)
     if stored.isNone: return seqStoreDecline("iekSeqDel", recv.seqElemTy, lastVal)
-    mkSeqSV(lenZi - mkInt(1), stored.get, recv.seqElemTy)
+    mkSeqSV(lenZi - mkInt(1), stored.get, recv.seqElemTy).withSeqCapOf(recv)   ## RFC-0016 HRV-79o: kept
   of iekSeqInsert:
     # RFC-0005 S8ar. `insert(x, item, i)` (system.nim): `i` is a `Natural`
     # (a negative `i` raises RangeDefect at the call, before any change);
@@ -7108,7 +7113,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       # RFC-0005 S8bc: every leaf of a tree element (`seqStoreArrs`).
       let grown = seqStoreArrs(recv, lenZi, zero)
       if grown.isNone: return seqStoreDecline("iekSeqInsert", recv.seqElemTy, zero)
-      return mkSeqSV(lenZi + mkInt(1), grown.get, recv.seqElemTy)
+      return mkSeqSV(lenZi + mkInt(1), grown.get, recv.seqElemTy).withSeqCapGrown(recv)   ## RFC-0016 HRV-79o
     let val = lower(env, e.insVal, intLitProto(recv.seqElemTy))
     if not seqElemFits(val, recv.seqElemTy):
       let declineMsg = "iekSeqInsert: element lowered to " &
@@ -7146,7 +7151,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       let body = wrap[Z3AnyAst](zctx,
         checkedIte(zctx, below.raw, selStored.raw, selPrev.raw))
       lams.add lambdaOver(zctx, jVar, body)
-    mkSeqSV(lenZi, lams, recv.seqElemTy)
+    mkSeqSV(lenZi, lams, recv.seqElemTy).withSeqCapOf(recv)   ## RFC-0016 HRV-79o: the shift keeps it
   of iekSeqPop:
     # `iekSeqPop` is DEAD CODE: no parse site constructs it. N14 modeled
     # `.pop()` via a dedicated statement (`isSeqPop`, mirroring `isIndex`),

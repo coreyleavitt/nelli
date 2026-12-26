@@ -2165,7 +2165,20 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 1027
     # RFC-0016 WIN-F1f (1027->1028): a SAT model stands where every over-safe regex limit site's evaluation condition (`evalCond`, the path's branch conditions) is false: the call is not run on the witness. No key bytes change.
     check parseInt(symexWalkerVersion) >= 1028
-    check symexWalkerVersion == "1028"
+    # RFC-0016 HRV-79o (1028->1029): a string seq shifted beside an element store is exact; a shifting call hoisted out of an operator operand of the stored value declines instead of raising; a seq carries a buffer capacity, so a store past the new length of a replaced seq is exact inside it.
+    check parseInt(symexWalkerVersion) >= 1029
+    ## RFC-0016 HRV-79o S2c: 1029 -> 1030 (a parameter copy regrown by a
+    ## closure under an element store is exact; see the doc comment).
+    check parseInt(symexWalkerVersion) >= 1030
+    ## RFC-0016 HRV-79o S4: 1030 -> 1031 (a seq assignment in a lambda body
+    ## takes the compiler's move analysis where its rule is plain: a cursor
+    ## copied back keeps the buffer, the last read of an owning local sinks).
+    check parseInt(symexWalkerVersion) >= 1031
+    ## RFC-0016 HRV-79p (1031->1032: an owning local read after `dst = t` is
+    ## `=copy`, a redefinition first `=sink`; a closure regrow past the entry
+    ## length lands in the buffer the call left).
+    check parseInt(symexWalkerVersion) >= 1032
+    check symexWalkerVersion == "1032"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -1147,9 +1147,11 @@ proc emitStmt*(s: IRStmt): NimNode =
             newLit(s.elseEdge))                    ## RFC-0016 slice 114ab8
   of isLet:
     newCall(bindSym"mkLet", newLit(s.lname), emitIRType(s.lty), emitExpr(s.lvalue),
-            newLit(s.lIsIntOffsetLocal), newLit(s.lIsVarCopy))  ## PRC-05j
+            newLit(s.lIsIntOffsetLocal), newLit(s.lIsVarCopy),  ## PRC-05j
+            newLit(s.lDupFormal))   ## RFC-0016 HRV-79p
   of isAssign:
-    newCall(bindSym"mkAssign", newLit(s.aname), emitExpr(s.avalue))
+    newCall(bindSym"mkAssign", newLit(s.aname), emitExpr(s.avalue),
+            newLit(s.aMove))   ## RFC-0016 HRV-79o S4
   of isWhile:
     newCall(bindSym"mkWhile", emitExpr(s.wcond), emitStmt(s.wbody),
             newLit(s.wHasAssumedBound), newLit(s.wCounted))
@@ -1216,7 +1218,9 @@ proc emitStmt*(s: IRStmt): NimNode =
     newCall(bindSym"mkIndexAssignStmt",
             newLit(s.iaRecvName), emitExpr(s.iaIdx),
             emitExpr(s.iaVal), newLit(s.iaLoc), newLit(s.iaLo),   # RFC-0005 S8z
-            newLit(s.iaUnchecked))   # RFC-0016 PRC-07
+            newLit(s.iaUnchecked),   # RFC-0016 PRC-07
+            newLit(s.iaEntryLen),   # RFC-0016 HRV-79o
+            newLit(s.iaElemHook))
   of isSeqPop:
     newCall(bindSym"mkSeqPopStmt",
             newLit(s.spRecvName), newLit(s.spRetName), newLit(s.spLoc),
@@ -5183,6 +5187,8 @@ proc exnHeapRaise(v: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt 
   reads.add mkIf(arms, ctx.declineMarker(eeUnknownExnType, why, halt = true))
   mkIf(@[mkBranch(mkBinop(bNe, mkVar(cell), mkNil(o)), mkBlock(reads))],
        ctx.declineMarker(eeUnknownExnType, why, halt = true))
+proc elemHookOf(t: NimNode; ctx: ParseCtx): ElemHook
+  ## RFC-0016 HRV-79o (fwd; defined with the hook probes, `dupHookProbes`)
 proc parseDupSite(n: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr
   ## RFC-0016 PRC-44 (fwd; defined with the route proof's `dupScan`)
 proc dupValue(src: IRExpr; t: NimNode; preamble: var seq[IRStmt];
@@ -6281,6 +6287,289 @@ proc parseRoutineBody(ctx: ParseCtx; n: NimNode; checkOpts: RoutineChecks;
   discard ctx.assertsOff.pop()
   withCheckDeclines(ctx, n, checkOpts, parsed)
 
+proc isNoReturnRoutine(sym: NimNode): bool
+
+proc lambdaSeqMoves(body: NimNode; captures: seq[string]):
+    seq[tuple[dst, src: string; mv: AssignMove]] =
+  ## RFC-0016 HRV-79o S4. The compiler's move analysis for a whole seq
+  ## assignment `dst = t` in a lambda body, where `t` is a seq local of the
+  ## body and `dst` a captured name, decided only where its rule is plain:
+  ##
+  ## - `amCopy`: `t` is a cursor. `var`/`let t = c` of a capture `c` (after
+  ##   lambda lifting `env.c`, whose root is the hidden env parameter, which
+  ##   `varpartitions` never registers, so nothing rejects the cursor),
+  ##   whose only other mention is the whole value of `c = t` in the very
+  ##   next statement. A cursor is never moved (`isAnalysableFieldAccess`
+  ##   refuses `sfCursor`), so the assignment is `=copy`: `dst` keeps its
+  ##   payload (`sameSeqPayload` returns early when it is `c`'s own).
+  ##   Probed (c and cpp, nimcache): x2, d8 emit `t = env.s0; eqcopy(&env.s0,
+  ##   t)`, capacity 4 and 3.
+  ## - `amSink`: `t` owns its buffer (bound from a call returning a seq:
+  ##   `ownsData`; or passed by `var`: `preventCursor`), and `dst = t` is a
+  ##   top-level statement after which `t` is not mentioned: `isLastRead`,
+  ##   so `=sink(dst, t); wasMoved(t)`. Probed: g1 emits `eqsink(&env.s0,
+  ##   t)`, capacity 3, and ASan reports the store at 3 as a heap overflow;
+  ##   with `t` read after (`eqcopy`) the capacity is 4.
+  ##
+  ## Anything else (a name with two bindings, a mention inside a nested
+  ## routine or a `defer`, a loop or branch around the assignment) is left
+  ## `amUnknown`, where the walker believes only what both readings agree on.
+  var list = body
+  # An expression body is `result = (...)`, bare or alone in a StmtList
+  # (probed: the typed body of `proc (): int = (s.delete(0); ...; 5)` is a
+  # bare `Asgn(result, StmtListExpr)`).
+  if list.kind == nnkStmtList and list.len == 1: list = list[0]
+  if list.kind in {nnkAsgn, nnkFastAsgn} and list[1].kind == nnkStmtListExpr:
+    list = list[1]
+  if list.kind notin {nnkStmtList, nnkStmtListExpr}: return
+  # Every mention of each symbol, with whether it sits inside a nested
+  # routine or a `defer`, under an address (a `var` argument), and its parent.
+  type Occ = tuple[node, parent: NimNode; nested, addrd, deferd: bool]
+  var occs: seq[Occ]
+  var bindings: Table[string, seq[NimNode]]
+  proc scan(x, parent: NimNode; nested, deferd: bool) =
+    if x.kind == nnkSym:
+      let nm = macros.strVal(x)
+      var l = bindings.getOrDefault(nm)
+      var known = false
+      for b in l:
+        if b == x: known = true
+      if not known:
+        l.add x
+        bindings[nm] = l
+      occs.add (node: x, parent: parent, nested: nested,
+                addrd: parent != nil and parent.kind in {nnkHiddenAddr, nnkAddr},
+                deferd: deferd)
+      return
+    let inner = nested or x.kind in RoutineNodes
+    for c in x: scan(c, x, inner, deferd or x.kind == nnkDefer)
+  scan(list, nil, false, false)
+  proc mentions(x, sym: NimNode): bool =
+    if x.kind == nnkSym: return x == sym
+    for c in x:
+      if mentions(c, sym): return true
+    false
+  for i in 0 ..< list.len:
+    let sec = list[i]
+    if sec.kind notin {nnkVarSection, nnkLetSection} or sec.len != 1 or
+       sec[0].kind != nnkIdentDefs or sec[0].len != 3 or
+       sec[0][0].kind != nnkSym:
+      continue
+    let t = sec[0][0]
+    let tName = macros.strVal(t)
+    if bindings.getOrDefault(tName).len != 1 or t.typeKind != ntySequence or
+       strVal(t) in captures:
+      continue
+    let val = sec[0][2]
+    var others: seq[Occ]
+    var bad = false
+    var inDefer = 0
+    for o in occs:
+      if o.node == t and o.parent != sec[0]:
+        if o.nested: bad = true
+        if o.deferd: inc inDefer
+        others.add o
+    if bad: continue
+    proc countOf(x, sym: NimNode): int =
+      if x.kind == nnkSym: return ord(x == sym)
+      for c in x: result += countOf(c, sym)
+    # HRV-79p: a `defer` is decided only as a top-level statement of the
+    # body after `t`'s binding; one mentioning `t` anywhere else declines.
+    var defers: seq[NimNode]
+    var topDeferd = 0
+    for q in i + 1 ..< list.len:
+      if list[q].kind == nnkDefer:
+        defers.add list[q]
+        topDeferd += countOf(list[q], t)
+    if topDeferd != inDefer: continue
+    var addrd = false
+    for o in others:
+      if o.addrd: addrd = true
+    proc assignFrom(a: NimNode): string =
+      ## `dst = t` with `dst` a captured name: its name, else "".
+      if a.kind in {nnkAsgn, nnkFastAsgn} and a[1].kind == nnkSym and
+         a[1] == t and a[0].kind == nnkSym and a[0] != t and
+         bindings.getOrDefault(macros.strVal(a[0])).len == 1 and
+         strVal(a[0]) in captures:
+        strVal(a[0])
+      else: ""
+    if val.kind == nnkSym and not addrd and
+       bindings.getOrDefault(macros.strVal(val)).len == 1 and
+       strVal(val) in captures:
+      # The cursor shape: the one other mention is `c = t`, next, back into
+      # the capture it was bound from (the same payload: `=copy` returns at
+      # `sameSeqPayload`, so the spare slots stay `c`'s own too).
+      if others.len == 1 and inDefer == 0 and i + 1 < list.len and
+         others[0].parent == list[i + 1] and
+         list[i + 1].kind in {nnkAsgn, nnkFastAsgn} and list[i + 1][0] == val:
+        let d = assignFrom(list[i + 1])
+        if d.len > 0: result.add (dst: d, src: strVal(t), mv: amCopy)
+      continue
+    let owns = addrd or
+      (val.kind in CallNodes and val.typeKind == ntySequence)
+    if not owns: continue
+    # The one top-level `dst = t` (HRV-79p: not necessarily t's last mention).
+    proc unwrap1(x: NimNode): NimNode =
+      result = x
+      while result.kind in {nnkPar, nnkStmtList, nnkStmtListExpr} and
+            result.len == 1:
+        result = result[0]
+    proc loopBody(x: NimNode): seq[NimNode] =
+      ## A `for`/`while` loop's body as its top-level statements.
+      let b = x[^1]
+      if b.kind in {nnkStmtList, nnkStmtListExpr}:
+        for c in b: result.add c
+      else: result.add b
+    var j = -1
+    var ii = -1    # HRV-79p: `dst = t` is `loopBody(list[j])[ii]`
+    var asg: NimNode
+    for k in i + 1 ..< list.len:
+      if assignFrom(list[k]).len > 0:
+        j = k
+        asg = list[k]
+        break
+      let lk = unwrap1(list[k])
+      if lk.kind in {nnkForStmt, nnkWhileStmt}:
+        let lb = loopBody(lk)
+        for q in 0 ..< lb.len:
+          if assignFrom(lb[q]).len > 0:
+            ii = q
+            asg = lb[q]
+            break
+        if ii >= 0:
+          j = k
+          break
+    if j < 0: continue
+    let d = assignFrom(asg)
+    var same = 0   # one `dst = t` in the body: the IR match is unambiguous
+    for o in others:
+      if o.parent.kind in {nnkAsgn, nnkFastAsgn} and o.parent[1] == o.node and
+         o.parent[0].kind == nnkSym and macros.strVal(o.parent[0]) ==
+           macros.strVal(asg[0]):
+        inc same
+    if same != 1: continue
+    # RFC-0016 HRV-79p: `isLastRead` (injectdestructors) walks the CFG
+    # (`dfa`) from the use of `t` in `dst = t`: a path that reaches another
+    # use of `t` (any mention but a whole-assignment target: a read, a `var`
+    # argument under `nkHiddenAddr`, a path through it) before a whole
+    # redefinition makes it not the last read, so `=copy`; a path that meets
+    # `t = v` first, or leaves, does not. Decided only where that walk is
+    # plain: the first top-level statement after `dst = t` that mentions `t`
+    # is either `t = v` (`v` free of `t`: every path redefines first, so
+    # `=sink`), or holds no whole assignment to `t` and is reached on a
+    # path from `dst = t` (no `return`, `raise`, `break`, `continue` or
+    # `{.noreturn.}` call in it or in the statements between), so some path
+    # reaches its use: `=copy`. Inside a branch or a loop body that use is
+    # still on a path (`dfa` forks both arms and walks a loop body). Probed
+    # (c and cpp, nimcache, ASan): g1r, g1b, g1w emit `eqcopy`, capacity 4.
+    proc wholeDef(x: NimNode): bool =
+      if x.kind in {nnkAsgn, nnkFastAsgn} and x[0].kind == nnkSym and x[0] == t:
+        return true
+      for c in x:
+        if wholeDef(c): return true
+      false
+    proc leaves(x: NimNode): bool =
+      if x.kind in {nnkReturnStmt, nnkRaiseStmt, nnkBreakStmt,
+                    nnkContinueStmt}:
+        return true
+      if x.kind in CallNodes and x.len > 0 and isNoReturnRoutine(x[0]):
+        return true
+      for c in x:
+        if leaves(c): return true
+      false
+    type Walk = enum wEnd, wDef, wUse, wUnknown
+    proc walk(stmts: seq[NimNode]): tuple[w: Walk; at: int] =
+      ## The plain `isLastRead` walk along straight-line statements: the
+      ## first that mentions `t` ends it. `wDef`: `t = v` with `v` free of
+      ## `t` (the path redefines first); `wUse`: a mention with no whole
+      ## assignment to `t`, reached (no exit before or in it); `wEnd`: none.
+      for q, x in stmts:
+        if not mentions(x, t): continue
+        if x.kind in {nnkAsgn, nnkFastAsgn} and x[0].kind == nnkSym and
+           x[0] == t and not mentions(x[1], t):
+          return (wDef, q)
+        if wholeDef(x): return (wUnknown, q)
+        for p in 0 .. q:
+          if leaves(stmts[p]): return (wUnknown, q)
+        return (wUse, q)
+      (wEnd, stmts.len)
+    # The statements after `dst = t` (or after its loop) on the way out: a
+    # top-level `defer` is a `finally` around the statements after it
+    # (`dfa` forbids `defer`; the compiler lowers it first), so its body
+    # runs after the last of them, the innermost first. Any exit on that
+    # way runs the `finally`s too, which this walk does not follow: with a
+    # `defer` present an exit anywhere after declines.
+    var outward: seq[NimNode]
+    for q in j + 1 ..< list.len:
+      if list[q].kind != nnkDefer: outward.add list[q]
+    var anyLeave = false
+    for x in outward:
+      if leaves(x): anyLeave = true
+    for q in countdown(defers.high, 0):
+      outward.add defers[q][^1]
+    if defers.len > 0 and anyLeave: continue
+    var mv = amUnknown
+    let outw = walk(outward).w
+    if ii < 0:
+      # `dst = t` is top level: the outward walk decides.
+      mv = case outw
+           of wEnd, wDef: amSink
+           of wUse: amCopy
+           of wUnknown: amUnknown
+    else:
+      # HRV-79p: `dst = t` in a loop body (`dfa.genWhile`: a `for` is a
+      # `while` by then; its body is walked again from the condition, the
+      # back-edge). From `dst = t` the path runs the rest of the body, the
+      # condition, then forks: the body from its top again, up to `dst = t`
+      # itself, a use; or the way out. Decided only for a loop with no exit
+      # in it and a condition that can be false.
+      let lp = unwrap1(list[j])
+      let lb = loopBody(lp)
+      let cond = if lp.kind == nnkForStmt: lp[^2] else: lp[0]
+      let condTrue = lp.kind == nnkWhileStmt and
+        ((cond.kind == nnkSym and macros.strVal(cond) == "true") or
+         cond.kind in {nnkIntLit .. nnkUInt64Lit})
+      if leaves(lp) or condTrue: continue
+      let after = lb[ii + 1 .. ^1]
+      let wa = walk(after & @[cond])
+      case wa.w
+      of wDef: mv = amSink          # every path redefines before the fork
+      of wUse: mv = amCopy
+      of wUnknown: mv = amUnknown
+      of wEnd:
+        # Past the fork: the body again (to `dst = t`, a use, unless it
+        # rebinds `t` first), and the way out.
+        let wb = walk(lb[0 ..< ii])
+        case wb.w
+        of wEnd, wUse: mv = amCopy
+        of wUnknown: mv = amUnknown
+        of wDef:
+          mv = case outw
+               of wEnd, wDef: amSink
+               of wUse: amCopy
+               of wUnknown: amUnknown
+    if mv != amUnknown: result.add (dst: d, src: strVal(t), mv: mv)
+
+proc markSeqMoves(s: IRStmt;
+                  moves: seq[tuple[dst, src: string; mv: AssignMove]]) =
+  ## RFC-0016 HRV-79o S4. Stamp `lambdaSeqMoves`' decisions on the body's
+  ## `dst = src` statements (straight-line blocks only, where the parse
+  ## places a lambda body's top-level statements).
+  if s == nil: return
+  case s.kind
+  of isBlock:
+    for c in s.stmts: markSeqMoves(c, moves)
+  of isWhile:   # HRV-79p: a decided `dst = t` in a loop body
+    markSeqMoves(s.wbody, moves)
+  of isTry:     # HRV-79p: a `defer` lowers to `try`/`finally`
+    markSeqMoves(s.tryBody, moves)
+    markSeqMoves(s.tryFinally, moves)
+  of isAssign:
+    if s.avalue != nil and s.avalue.kind == iekVar:
+      for m in moves:
+        if m.dst == s.aname and m.src == s.avalue.vname: s.aMove = m.mv
+  else: discard
+
 proc parseRoutineToLambda(n: NimNode, ctx: ParseCtx,
                           site: tuple[siteHash: int64, declOrder: int],
                           forceNoCaptures = false): IRExpr =
@@ -6331,6 +6620,8 @@ proc parseRoutineToLambda(n: NimNode, ctx: ParseCtx,
     var seen: HashSet[string]
     collectFreeVarRefs(bodyNode, bound, captures, seen, mutCaptures)
   let bodyIR = parseRoutineBody(ctx, n, checkOpts, bodyNode)
+  if not forceNoCaptures:
+    markSeqMoves(bodyIR, lambdaSeqMoves(bodyNode, captures))   # HRV-79o S4
   # RFC-0005 S8bh: with the summary a call through it needs to apply its
   # `var`/`addr` effects (`lambdaEffects`).
   # RFC-0016 HRV-07h: with its frame key, which `closureEq` compares
@@ -37354,15 +37645,21 @@ proc parseSetLen(n: NimNode; magic: string; preamble: var seq[IRStmt];
   let lenIR = parseNewSeqLen(n[2], n[0].strVal, preamble, ctx)
   if lenFirst:
     preamble.add mkLet(oldTmp, ty, parseExpr(n[1], preamble, ctx))
-  whenMagic(magic, "SetLengthSeqUninit"):
-    preamble.add mkIf(@[mkBranch(
-      mkBinop(bGt, lenIR, mkSeqLen(mkVar(oldTmp), siteLoc(n))),
-      ctx.declineAtSite(feUnsupportedOp,
-        siteMsg(n, "`setLenUninit` growing a seq leaves the new slots " &
-                "uninitialised -- path degraded to sxUnknown"),
-        "`setLenUninit` grow (uninitialised slots) is not modelled"))])
+  # RFC-0016 HRV-79o (F4): a seq's `setLenUninit` grow is the walker's
+  # (`isSetLen` with `slUninit`): exact inside the buffer's capacity, a named
+  # decline beyond it or when the capacity is unknown.
+  let uninitSeq = ty.kind == itSeq and magicIs(magic, "SetLengthSeqUninit")
+  if not uninitSeq:
+    whenMagic(magic, "SetLengthSeqUninit"):
+      preamble.add mkIf(@[mkBranch(
+        mkBinop(bGt, lenIR, mkSeqLen(mkVar(oldTmp), siteLoc(n))),
+        ctx.declineAtSite(feUnsupportedOp,
+          siteMsg(n, "`setLenUninit` growing a seq leaves the new slots " &
+                  "uninitialised -- path degraded to sxUnknown"),
+          "`setLenUninit` grow (uninitialised slots) is not modelled"))])
   let newTmp = freshSynth(ctx, "setLenNew")
-  preamble.add mkSetLenStmt(newTmp, mkVar(oldTmp), lenIR, ty, siteLoc(n))
+  preamble.add mkSetLenStmt(newTmp, mkVar(oldTmp), lenIR, ty, siteLoc(n),
+                            uninit = uninitSeq)
   writeBack(target, mkVar(newTmp), preamble, ctx)
 
 proc parseUnsafeNew(n: NimNode; preamble: var seq[IRStmt];
@@ -40272,8 +40569,20 @@ proc parseAsgn(n: NimNode, rhsOverride: IRExpr,
         let checkSynth = freshSynth(ctx, boundsCheckSynthWord)
         preamble.add mkIndexStmt(checkSynth, mkVar(recv.strVal), idxIR,
                                  recvCls.ty.seqElemTy, siteLoc(n))
+        # RFC-0016 HRV-79o: a call inside an operator operand of the value is
+        # hoisted into the preamble, ahead of this statement, so a call that
+        # shrinks the seq has run when the walker reads its length. Natively
+        # the check above read the length before the call: record it.
+        let rhsMark = preamble.len
         let valIR = asgnRhs()
-        return mkIndexAssignStmt(recv.strVal, idxIR, valIR, siteLoc(n))
+        var entryLen = ""
+        if preamble.len > rhsMark:
+          entryLen = freshSynth(ctx, "entryLen")
+          preamble.insert(mkLet(entryLen, tInt(64, signed = true),
+                                mkSeqLen(mkVar(recv.strVal))), rhsMark)
+        return mkIndexAssignStmt(recv.strVal, idxIR, valIR, siteLoc(n),
+                                 entryLen = entryLen,
+                                 elemHook = elemHookOf(lhs.getTypeInst, ctx))
     # RFC-0005 S8ap (S8ao's remainder): an element assignment on a DOTTED
     # field (`o.s[i] = v`, `a.b.s[i] = v`, a ref/ptr object's `p.s[i] = v`)
     # was the "unsupported nnkAsgn shape" decline below. It now takes the
@@ -42564,9 +42873,20 @@ proc parseStmtInner(n: NimNode,
           # Round-6 R4: symbol-identity consult (`containsSym`), not bare
           # name — see `ProcScopedCollectors.intOffsetLiteralLocals`'s own doc comment.
           # RFC-0016 PRC-05j: a `var` section's binding is a copy.
+          # RFC-0016 HRV-79p: of a plain formal of this very routine (the
+          # same owner: a capture's `env.p` may be a cursor), never moved,
+          # it is `=dup`, capacity exactly the formal's length (probed).
+          var dupFormal = false
+          if n.kind == nnkVarSection and id[j].kind == nnkSym and
+             valNode.kind == nnkSym and valNode.symKind == nskParam:
+            let fty = valNode.getTypeInst
+            if fty.kind != nnkVarTy and not cgIsSink(fty):
+              dupFormal = try: owner(valNode) == owner(id[j])
+                          except CatchableError: false
           stmts.add mkLet(id[j].strVal, classified.ty, valIR,
                           containsSym(ctx.procScoped.intOffsetLiteralLocals, id[j]),
-                          isVarCopy = n.kind == nnkVarSection)
+                          isVarCopy = n.kind == nnkVarSection,
+                          dupFormal = dupFormal)
     if stmts.len == 1: stmts[0] else: mkBlock(stmts)
   of nnkCall, nnkCommand:
     var ssaResult: IRStmt = nil   # PRC-STDROWS: `s[a .. b] = t`
@@ -46498,6 +46818,10 @@ var routeRuns {.compileTime.}: seq[RouteRun]
 var unprovedTypes {.compileTime.}: HashSet[string]
   ## Per nominal type: a probe that says nothing about which hook runs.
 var mayHideTypes {.compileTime.}: HashSet[string]
+var bigRetTypes {.compileTime.}: HashSet[string]
+  ## RFC-0016 HRV-79o. Probed types with `sizeof` over 24 bytes.
+var sizeUnreadTypes {.compileTime.}: HashSet[string]
+  ## RFC-0016 HRV-79o. Probed types whose `sizeof` the probe could not read.
   ## Per nominal type: a copy hook a probe elsewhere cannot rule out.
 
 proc routeModuleOf(s: NimNode): NimNode =
@@ -49744,6 +50068,12 @@ proc readHooks(run: var RouteRun; hooks: seq[NimNode]) =
 
 proc symexHookUnproved*() = discard
   ## RFC-0005 S8cs. Never called: names a probe that could not resolve the hook.
+proc symexBigRet*() = discard
+  ## RFC-0016 HRV-79o. Never called: names a type whose `sizeof` exceeds three
+  ## words (ccgtypes `isInvalidReturnType`: returned through a pointer on c).
+proc symexSizeUnread*() = discard
+  ## RFC-0016 HRV-79o. Never called: names a type whose `sizeof` the probe's
+  ## scope cannot evaluate.
 proc symexHookMayHide*() = discard
   ## RFC-0005 S8cs. Never called: names a type that is not plain bits, so it may
   ## have a copy hook. `=copy`, `=sink`, `=dup`, `=wasMoved` and `=trace` resolve
@@ -49795,6 +50125,8 @@ macro symexHookProbe*(key: static string; probes: typed): untyped =
   typeHooks[key] = hooks
   if not probeShapeKnown(probes): unprovedTypes.incl key
   if probeNames(probes, "symexHookMayHide"): mayHideTypes.incl key
+  if probeNames(probes, "symexBigRet"): bigRetTypes.incl key
+  if probeNames(probes, "symexSizeUnread"): sizeUnreadTypes.incl key
   newEmptyNode()
 
 proc hookProbes(t: NimNode): NimNode =
@@ -49820,6 +50152,116 @@ proc hookProbes(t: NimNode): NimNode =
     nnkElifBranch.newTree(newCall(bindSym"supportsCopyMem", newCall(bindSym"typeof", lv())),
                           nnkDiscardStmt.newTree(newEmptyNode())),
     nnkElse.newTree(newCall(bindSym"symexHookMayHide")))
+  # RFC-0016 HRV-79o: the size `isInvalidReturnType` compares to 3 words.
+  let sz = newCall(bindSym"sizeof", newCall(bindSym"typeof", lv()))
+  result.add nnkWhenStmt.newTree(
+    nnkElifBranch.newTree(
+      newCall(bindSym"not", newCall(bindSym"compiles", copyNimTree(sz))),
+      newCall(bindSym"symexSizeUnread")),
+    nnkElifBranch.newTree(
+      newCall(bindSym">", sz, newLit(24)),
+      newCall(bindSym"symexBigRet")),
+    nnkElse.newTree(nnkDiscardStmt.newTree(newEmptyNode())))
+
+proc distinctBaseOf(t: NimNode): NimNode =
+  ## The type a distinct type wraps, or nil when it cannot be read. `getTypeImpl`
+  ## of a distinct type is `distinct[base]` (a bracket expression) and a
+  ## `distinct` written in place is an `nnkDistinctTy`; the compiler's own
+  ## `skipTypes(abstractInst)` resolves either to the base.
+  let impl = t.getTypeImpl
+  if impl.kind == nnkDistinctTy:
+    if impl.len == 1: return impl[0]
+  elif impl.kind == nnkBracketExpr:
+    if impl.len == 2 and impl[0].kind in {nnkSym, nnkIdent} and
+       macros.strVal(impl[0]) == "distinct": return impl[1]
+  nil
+
+proc plainShapeRead(t: NimNode; depth = 0): bool =
+  ## RFC-0016 HRV-79o. `t` holds only what the walk reads as plain bits: no
+  ## base type or pragma on an object (an object with a type header is
+  ## returned through a pointer by c: ccgtypes `isInvalidReturnType`), and
+  ## fields, elements and bases that are themselves read here.
+  if t.isNil or depth > 8: return false
+  case t.typeKind
+  of ntyBool, ntyChar, ntyInt, ntyInt8, ntyInt16, ntyInt32, ntyInt64,
+     ntyUInt, ntyUInt8, ntyUInt16, ntyUInt32, ntyUInt64, ntyFloat,
+     ntyFloat32, ntyFloat64, ntyEnum, ntyRange:
+    return true
+  of ntyObject, ntyTuple, ntyArray: discard
+  of ntyDistinct:
+    return plainShapeRead(distinctBaseOf(t), depth + 1)
+  else: return false  # k2: fail-closed: false: a shape not read here stays unknown
+  let impl = t.getTypeImpl
+  case impl.kind
+  of nnkObjectTy:
+    if impl.len < 3 or impl[0].kind != nnkEmpty or impl[1].kind != nnkEmpty or
+       impl[2].kind != nnkRecList:
+      return false
+    for d in impl[2]:
+      if d.kind != nnkIdentDefs or not plainShapeRead(d[^2], depth + 1):
+        return false
+    true
+  of nnkTupleTy, nnkTupleConstr:
+    for d in impl:
+      if not plainShapeRead(if d.kind == nnkIdentDefs: d[^2] else: d,
+                            depth + 1):
+        return false
+    true
+  of nnkBracketExpr:
+    impl.len == 3 and plainShapeRead(impl[2], depth + 1)
+  else: false  # k2: fail-closed: false: an unread shape
+
+proc elemHookOf(t: NimNode; ctx: ParseCtx): ElemHook =
+  ## RFC-0016 HRV-79o. Whether Nim 2.2.10 lowers a store of a value of type
+  ## `t` to `=sink(dest, tmp)` (`ehHooked`) or leaves it a plain assignment
+  ## (`ehPlain`), by the compiler's own rule: `ast.hasDestructor(t)`, that is
+  ## `tfHasAsgn in t.flags`, which `semtypes` sets for `seq` (`mSeq`), `ref`
+  ## and a closure under arc/orc, which `semstmts` `bindTypeHook` and
+  ## `bindDupHook` set for any user `=destroy`/`=copy`/`=sink`/`=dup`/
+  ## `=wasMoved`/`=trace`, and which `ast.propagateToOwner` carries to the
+  ## object, tuple, array, distinct, seq or set that holds one.
+  ## `types.supportsCopyMem` is `not containsGarbageCollectedRef and not
+  ## hasDestructor`, and `system.supportsCopyMem` exposes it: the hook probe
+  ## (`hookProbes`) asks it of the type itself in the caller's scope, so a
+  ## type whose probe names `symexHookMayHide` has a destructor. A type not
+  ## probed yet is noted (`dupUnprobed`) and the entry macro expands again.
+  ## `ehUnknown` for a shape the walk does not read (the result declines).
+  if t.isNil or ctx.isNil: return ehUnknown
+  case t.typeKind
+  of ntyBool, ntyChar, ntyInt, ntyInt8, ntyInt16, ntyInt32, ntyInt64,
+     ntyUInt, ntyUInt8, ntyUInt16, ntyUInt32, ntyUInt64, ntyFloat,
+     ntyFloat32, ntyFloat64, ntyEnum, ntyRange:
+    return ehPlain
+  of ntyString, ntySequence, ntyRef: return ehHooked
+  of ntyObject, ntyTuple, ntyArray, ntyDistinct: discard
+  else: return ehUnknown  # k2: fail-closed: ehUnknown: not read
+  if routeUninstantiated(t): return ehUnknown
+  let tk = routeTypeKey(t)
+  if tk.len == 0: return ehUnknown
+  if tk notin typeHooks:
+    var known = false
+    for u in ctx.dupUnprobed:
+      if routeTypeKey(u) == tk: known = true
+    if not known: ctx.dupUnprobed.add t
+    return ehUnknown
+  if tk in mayHideTypes: return ehHooked
+  if tk in sizeUnreadTypes: return ehUnknown   # undecidable: size not readable
+  # No destructor. cpp: a plain `dest = call`. c: ccgtypes `isInvalidReturnType`
+  # (size over 3 words, or an array, or an object with a type header, i.e. one
+  # with a base) returns through a pointer, the same store; otherwise exact.
+  if tk in bigRetTypes: return ehPlainPtr
+  var u = t
+  while u.typeKind == ntyDistinct:
+    u = distinctBaseOf(u)
+    if u.isNil: return ehUnknown
+  if u.typeKind == ntyArray: return ehPlainPtr
+  if u.typeKind == ntyObject:
+    let ui = u.getTypeImpl
+    if ui.kind == nnkObjectTy and ui.len >= 2 and ui[1].kind != nnkEmpty and
+       ui[0].kind == nnkEmpty:
+      return ehPlainPtr   # `object of Base`: carries a type header
+  if plainShapeRead(t): ehPlain else: ehUnknown
+
 
 proc dupHookProbes*(p: ParseResult): NimNode =
   ## RFC-0016 PRC-44. nil when the parse read the hooks of every type it met at
@@ -50250,4 +50692,5 @@ proc parseEntryImpl*(fn: NimNode, apiName: string, maxInst: int): ParseResult =
                                   newCall(bindSym"symexGlobalRoutes", fn,
                                           routeSiteMarker(),
                                           newLit(dupModelledKeys(result))))
+
 

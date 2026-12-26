@@ -181,6 +181,18 @@ type
     svBitSet   ## RFC-0005 S8bq: a builtin `set[T]`, one bit-vector with bit
                ## `i` for the value `lo + i` of `T` (`bitSetDomain`).
 
+  SeqCapKind* = enum
+    scUnknown   ## the zero value: no capacity is believed
+    scKnown     ## `term` is the capacity of the buffer
+    scFree      ## a capacity no site has read yet (reserved for S2)
+
+  SeqCap* = object
+    ## RFC-0016 HRV-79o. A seq's buffer capacity, held beside its length.
+    kind*: SeqCapKind
+    term*: Z3Int
+    forLen*: Z3Int     ## the `seqLen` term `term` describes (held, so its id
+                       ## is not reused while the capacity is believed)
+
   SymVal* = object
     ## `signed` is only meaningful when `kind in {svBV8,svBV16,svBV32,svBV64}`.
     ## Nim variant objects cannot enforce this at the type level (duplicate field
@@ -262,6 +274,12 @@ type
         ## "not known".
     of svSeq:
       seqLen*:     Z3Int
+      seqCap*:     SeqCap
+        ## RFC-0016 HRV-79o. The capacity of the buffer the seq holds (Nim's
+        ## `cap`), read through `seqCapacityKnown`. `scUnknown`, the zero
+        ## value, is every site that rebuilds a seq without carrying it, so
+        ## the field fails closed; it is believed only while `forLen` is the
+        ## length term the value holds, as `tabCapFor` is for a table.
       seqDataRaw*: Z3AnyAst       ## erased Z3Array[Z3Int, sortOf(T)]
       seqElemTy*:  IRType
       isUnsupportedFieldPlaceholder*: bool
@@ -869,6 +887,71 @@ proc mkSeqSV*(len: Z3Int; arrs: seq[Z3AnyAst]; elemTy: IRType): SymVal =
   ## read at the distinct static type re-boxes.
   SymVal(kind: svSeq, seqLen: len, seqDataRaw: arrs[0],
          seqDataMore: arrs[1 .. ^1], seqElemTy: seqCellTy(elemTy))
+
+proc backedSeqLen*(sv: SymVal): Option[Z3Int] =
+  ## RFC-0016 HRV-79p. The length of a backed seq, or none: not a seq, or a
+  ## placeholder (an unbacked element type; its length term is no value the
+  ## walk may read). The one guarded read of the length for the capacity
+  ## model and the element-store capture checks (N27 audit): a caller holds
+  ## the length only through this, so it cannot read a placeholder's.
+  if sv.kind == svSeq and not sv.isUnsupportedFieldPlaceholder: some(sv.seqLen) else: none(Z3Int) # [placeholder-audited]
+
+proc seqCapacityKnown*(sv: SymVal): bool =
+  ## RFC-0016 HRV-79o. Whether a seq's buffer capacity is known: the field is
+  ## `scKnown` and was written for THIS length term, so a site that rebuilt
+  ## the length without carrying the capacity is not believed. A placeholder
+  ## has no known capacity (`backedSeqLen`).
+  let len = backedSeqLen(sv)
+  len.isSome and sv.seqCap.kind == scKnown and
+    astId(len.get.ctx, sv.seqCap.forLen.raw) == astId(len.get.ctx, len.get.raw)
+
+proc stampSeqCap(sv: SymVal; cap: Option[Z3Int]): SymVal =
+  ## `sv` holding a buffer of capacity `cap` (none: its own length),
+  ## describing its own length. A placeholder is returned unstamped.
+  result = sv
+  let len = backedSeqLen(sv)
+  if len.isNone: return
+  result.seqCap = SeqCap(kind: scKnown, term: cap.get(len.get), forLen: len.get)
+
+proc withSeqCap*(sv: SymVal; cap: Z3Int): SymVal =
+  ## `sv` holding a buffer of capacity `cap`, describing its own length.
+  stampSeqCap(sv, some(cap))
+
+proc withExactCap*(sv: SymVal): SymVal =
+  ## `sv` in a fresh buffer of exactly its length (a slice, a join).
+  stampSeqCap(sv, none(Z3Int))
+
+proc withDupCap*(sv: SymVal): SymVal =
+  ## RFC-0016 HRV-79p. `sv` as a fresh `=dup` of itself: a buffer of exactly
+  ## its length (`newSeqPayload(len)`; a placeholder is left without one,
+  ## and every reader of one declines first).
+  withExactCap(sv)
+
+proc withSeqCapOf*(sv, src: SymVal): SymVal =
+  ## `sv` in the buffer `src` holds (a shrink, a shift, a store): the
+  ## capacity is kept.
+  if seqCapacityKnown(src): withSeqCap(sv, src.seqCap.term) else: sv
+
+proc seqCapResize*(old: Z3Int): Z3Int =
+  ## Nim's `resize` (system/strs_v2.nim): 4 from nothing, doubled up to
+  ## `high(int16)`, then by half again.
+  simplify(ite(old <= mkInt(0), mkInt(4),
+               ite(old <= mkInt(32767), old * 2, old div 2 + old)))
+
+proc seqCapGrow*(cap, need: Z3Int): Z3Int =
+  ## The capacity after a growth to `need` elements (`prepareSeqAddUninit`):
+  ## kept when it fits, exactly `need` from a nil payload, else the larger of
+  ## `resize(cap)` and `need`.
+  let r = seqCapResize(cap)
+  simplify(ite(need <= cap, cap,
+               ite(cap == mkInt(0), need, ite(r >= need, r, need))))
+
+proc withSeqCapGrown*(res, src: SymVal): SymVal =
+  ## `res`, a seq `src` grew into (`add`, `insert`, `setLen` up).
+  let need = backedSeqLen(res)
+  if seqCapacityKnown(src) and need.isSome:
+    withSeqCap(res, seqCapGrow(src.seqCap.term, need.get))
+  else: res
 
 proc tabOrderKnown*(sv: SymVal): bool =
   ## RFC-0016 PRC-42h. Whether an `svTable`'s insertion order is known: the

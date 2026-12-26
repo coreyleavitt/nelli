@@ -4274,6 +4274,11 @@ proc iteSV*(cond: Z3Bool, t, e: SymVal): SymVal =
             r.seqOwn.add wrap[Z3AnyAst](ctx2, checkedIte(ctx2, cond.raw,
               seqOwnArr(t, i2, n2).raw, seqOwnArr(e, i2, n2).raw))
         r.seqLen = ite(cond, t.seqLen, e.seqLen) # [placeholder-audited]
+        # RFC-0016 HRV-79o: equal capacities stay known, else unknown.
+        r.seqCap = SeqCap()
+        if seqCapacityKnown(t) and seqCapacityKnown(e) and
+           cast[pointer](t.seqCap.term.raw) == cast[pointer](e.seqCap.term.raw):   # hash-consed
+          r = withSeqCap(r, t.seqCap.term)
         r.seqSteps = max(t.seqSteps, e.seqSteps)
         return r
       degradeAlloc(tyOf(t), feUnsupportedOpHavoc,

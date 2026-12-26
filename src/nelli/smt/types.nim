@@ -86,6 +86,27 @@ type
     uNot                         ## boolean negation
     uNeg                         ## arithmetic negation
 
+  AssignMove* = enum
+    ## RFC-0016 HRV-79o S4. What the compiler's move analysis makes of a
+    ## whole assignment `dst = src` of a seq local in a lambda body
+    ## (`isAssign.aMove`), decided by the parse from the typed body
+    ## (`lambdaSeqMoves`): `varpartitions.computeCursors` and
+    ## `injectdestructors.moveOrCopy`'s `nkSym` arm.
+    amUnknown  ## not decided: the walker believes only what both readings agree on
+    amCopy     ## `=copy`: `src` is a cursor, so `dst` keeps its own buffer
+    amSink     ## `=sink`: the last read of an owning local, `dst` takes its buffer
+  ElemHook* = enum
+    ## RFC-0016 HRV-79o. What the compiler's own lifetime rule says of an
+    ## element type (`isIndexAssign.iaElemHook`): `ast.hasDestructor`, true
+    ## for a type that is or holds a string, seq, ref or closure, or has a
+    ## user `=destroy`/`=copy`/`=sink`/`=dup`/`=wasMoved`/`=trace`.
+    ehUnknown  ## not read (a later pass of the macro reads it)
+    ehPlain    ## no destructor: the store stays a plain assignment
+    ehPlainPtr ## as ehPlain, and c returns the type through a pointer
+               ## (ccgtypes `isInvalidReturnType`): array, over 24 bytes, or
+               ## an object with a type header
+    ehHooked   ## a destructor: ARC lowers the store to `=sink(dest, tmp)`
+
   IRTypeKind* = enum
     itInt    ## Any fixed-width Nim integer
     itBool
@@ -1720,9 +1741,19 @@ type
         ## cursor), so it holds none of the memory it was bound from. A
         ## `let` (false) may be a cursor under orc and arc. Read by
         ## `bindsViewWholeShape`; part of the statement's cache key.
+      lDupFormal*: bool
+        ## RFC-0016 HRV-79p (walker 1032). A `var` binding whose value is a
+        ## plain (not `var`, not `sink`) formal of the routine that declares
+        ## the binding (not a capture): never moved and never a cursor, so
+        ## the copy's buffer holds exactly the formal's length (probed c and
+        ## cpp, debug, release, ASan: `var s = p`, capacity `p.len`). The
+        ## walker stamps that capacity; part of the statement's cache key.
     of isAssign:
       aname*: string
       avalue*: IRExpr
+      aMove*: AssignMove
+        ## RFC-0016 HRV-79o S4. Set by `lambdaSeqMoves` on `dst = src` of a
+        ## seq local; read by `seqCapNamed`; part of the statement's key.
     of isWhile:
       wcond*: IRExpr
       wbody*: IRStmt
@@ -1983,6 +2014,15 @@ type
       iaLo*:       int64   ## RFC-0005 S8z. `ixLo`'s twin: an array
                             ## receiver's first index (0 for a seq).
       iaUnchecked*: bool   ## RFC-0016 PRC-07. `ixUnchecked`'s twin.
+      iaElemHook*: ElemHook ## RFC-0016 HRV-79o. The element type's lifetime
+                            ## class, read by the parse (`elemHookOf`).
+      iaEntryLen*: string  ## RFC-0016 HRV-79o. The `let` holding the seq's
+                            ## length read BEFORE the value was parsed, set
+                            ## only when parsing the value hoisted statements
+                            ## ahead of this one (a call inside an operator
+                            ## operand). Natively the bounds check reads that
+                            ## length; a hoisted call that changed it leaves
+                            ## the statement reading the new one.
     of isSeqPop:
       spRecvName*: string  ## the seq-typed local/param NAME being shrunk —
                             ## same bare-`nnkSym`-only scope as `iaRecvName`.
@@ -3540,10 +3580,11 @@ proc mkSetIncl*(recv, elem: IRExpr): IRExpr =
 proc mkSetExcl*(recv, elem: IRExpr): IRExpr =
   IRExpr(kind: iekSetExcl, mutRecv: recv, mutArg: elem)
 
-proc mkAssign*(name: string, value: IRExpr): IRStmt =
+proc mkAssign*(name: string, value: IRExpr;
+               move: AssignMove = amUnknown): IRStmt =
   ## A range target's check is `value`'s own range conversion (RFC-0016
   ## K9e: the assignment carries no target type).
-  IRStmt(kind: isAssign, aname: name, avalue: value)
+  IRStmt(kind: isAssign, aname: name, avalue: value, aMove: move)
 
 proc mkWhile*(cond: IRExpr, body: IRStmt, hasAssumedBound = false,
               counted = false): IRStmt =
@@ -3588,9 +3629,11 @@ proc mkIf*(branches: seq[IRBranch], elseBody: IRStmt = nil,
          ifValue: value, elseEdge: elseEdge)
 
 proc mkLet*(name: string, ty: IRType, value: IRExpr,
-           isIntOffsetLocal = false, isVarCopy = false): IRStmt =
+           isIntOffsetLocal = false, isVarCopy = false,
+           dupFormal = false): IRStmt =
   IRStmt(kind: isLet, lname: name, lty: ty, lvalue: value,
-         lIsIntOffsetLocal: isIntOffsetLocal, lIsVarCopy: isVarCopy)
+         lIsIntOffsetLocal: isIntOffsetLocal, lIsVarCopy: isVarCopy,
+         lDupFormal: dupFormal)
 
 # IRType constructors — used by the parser/typebridge and by tests.
 proc tBool*(): IRType =
@@ -5596,11 +5639,14 @@ proc mkIndexStmt*(retName: string, arr, idx: IRExpr, elemTy: IRType,
 
 proc mkIndexAssignStmt*(recvName: string, idx, val: IRExpr,
                          loc: string = ""; lo: int64 = 0;
-                         unchecked = false): IRStmt =
+                         unchecked = false;
+                         entryLen: string = "";
+                         elemHook = ehUnknown): IRStmt =
   ## N14: `xs[idx] = val` on a seq-typed local/param `recvName`.
   ## RFC-0005 S8z: or an array one (`lo` its first index).
   IRStmt(kind: isIndexAssign, iaRecvName: recvName, iaIdx: idx,
-         iaVal: val, iaLoc: loc, iaLo: lo, iaUnchecked: unchecked)
+         iaVal: val, iaLoc: loc, iaLo: lo, iaUnchecked: unchecked,
+         iaEntryLen: entryLen, iaElemHook: elemHook)
 
 proc mkSeqPopStmt*(recvName, retName: string, loc: string = "",
                    elemTy: IRType = nil): IRStmt =

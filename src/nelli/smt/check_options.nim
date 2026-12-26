@@ -138,7 +138,7 @@ var emittedDefines {.compileTime.}: seq[string]
 proc compileTimeEnv(): SourceEnv =
   ## The compiler's own view: the project's directories and search paths, and
   ## the compiler's file reader.
-  SourceEnv(exists: diskExists, read: diskRead, anchor: anchored,
+  SourceEnv(cacheId: 1, exists: diskExists, read: diskRead, anchor: anchored,
             searchPaths: querySettingSeq(searchPaths),
             libDir: configuredLibDir, defines: resolvedDefines)
 
@@ -194,36 +194,39 @@ proc moduleStemOf*(sym: NimNode): string =
   normalPath(moduleFileOf(sym, sym.lineInfoObj.filename))
     .extractFilename.changeFileExt("")
 
-var pathMemo {.compileTime.}: Table[string, bool]
+var ownMemo {.compileTime.}: seq[int8]
+var sysMemo {.compileTime.}: seq[int8]
+var stdMemo {.compileTime.}: seq[int8]
+  ## Keyed by `pathId` (check_scan.nim): 0 = absent, 1 = false, 2 = true.
   ## The path predicates below, per (predicate, path): each `in` is a substring
   ## search costing hundreds of VM loop iterations, asked of the same few paths
   ## by every routine the compile walk registers.
 
 proc isOwnRuntime(path: string): bool =
   ## Nelli's own engine, which pushes for its own reasons and is not the program.
-  let key = "o" & path
-  if key in pathMemo: return pathMemo[key]
+  let m = ownMemo.memoGet(pathId(path))
+  if m != 0: return m == 2
   result = "/nelli/smt/" in path or path.endsWith("/nelli/engine/markers.nim")
-  pathMemo[key] = result
+  ownMemo.memoSet(pathId(path), result)
 
 proc isSystemFile(path: string): bool =
   ## Compiled before any user code, so no user's import reaches it.
-  let key = "y" & path
-  if key in pathMemo: return pathMemo[key]
+  let m = sysMemo.memoGet(pathId(path))
+  if m != 0: return m == 2
   let rel = libRelPath(path, configuredLibDir)
   result = rel == "system.nim" or rel.startsWith("system/") or
     path.endsWith("/lib/system.nim") or "/lib/system/" in path
-  pathMemo[key] = result
+  sysMemo.memoSet(pathId(path), result)
 
 proc isStdlibFile(path: string): bool =
-  let key = "l" & path
-  if key in pathMemo: return pathMemo[key]
+  let m = stdMemo.memoGet(pathId(path))
+  if m != 0: return m == 2
   let rel = libRelPath(path, configuredLibDir)
   result = isSystemFile(path) or "/lib/pure/" in path or "/lib/std/" in path or
     "/lib/core/" in path or "/lib/impure/" in path or
     rel.startsWith("pure/") or rel.startsWith("std/") or
     rel.startsWith("core/") or rel.startsWith("impure/")
-  pathMemo[key] = result
+  stdMemo.memoSet(pathId(path), result)
 
 proc isStdlibNode*(n: NimNode): bool =
   ## RFC-0016 PRC-STDROWS. `n` is a node of a file of the toolchain's `lib/`.
@@ -286,6 +289,10 @@ proc touchesFloat(n: NimNode): bool =
   touchesFloat(n, seen)
 
 var moduleScans {.compileTime.}: Table[string, ModuleScan]
+var runLeakFolded {.compileTime.}: Table[string, bool]
+  ## The modules whose current `moduleScans` entry has every `importLeak` in
+  ## `runLeaks` already (`scanSide`): asked per routine, folded once per scan.
+  ## Cleared with `runLeaks`, and for a module whose scan `scanOf` replaces.
 
 proc scanOf(key, raw: string; start = commandLineChecks): ModuleScan =
   ## The scan of the module at `key`, read once, and again once a `defined`
@@ -296,12 +303,23 @@ proc scanOf(key, raw: string; start = commandLineChecks): ModuleScan =
           else: key & "|" & $start.maybeOff & "|" & $start.maybeOn
   if k notin moduleScans or stale(moduleScans[k]):
     moduleScans[k] = scanModule(raw, start)
+    runLeakFolded.del k
   moduleScans[k]
 var runLeaks {.compileTime.}: seq[tuple[root, name: string; opts: set[CheckOption]]]
+var runLeakKeys {.compileTime.}: Table[string, bool]
+  ## The members of `runLeaks`, by `root\0name\0opts`: `scanSide` asks per
+  ## routine whether each leak of the module is in, and a linear `notin` over
+  ## the list was its largest own cost on the replay suites (`--profileVM`).
+
+proc runLeakKey(e: tuple[root, name: string; opts: set[CheckOption]]): string =
+  e.root & "\0" & e.name & "\0" & $e.opts
 var runReach {.compileTime.}: Table[string, seq[string]]
   ## Per user importer and name: the modules the named one reaches by import,
   ## itself included. Absent where it was not found on disk.
 var runSeen {.compileTime.}: seq[string]
+var runEntered {.compileTime.}: Table[string, bool]
+  ## The `startRaw` `enterGraph` has run for this program: a second ask is a
+  ## no-op (its start is in `runSeen`), and `scanSide` asks per routine.
 var runUnknown {.compileTime.}: string
 
 type CompileReplay = object
@@ -321,7 +339,10 @@ var runReplay {.compileTime.}: CompileReplay
 proc beginCheckOptionRun*() =
   ## Each entry macro's parse: what one program's importers leak is its own.
   runLeaks.setLen 0
+  runLeakKeys.clear()
+  runLeakFolded.clear()
   runSeen.setLen 0
+  runEntered.clear()
   runUnknown = ""
   runReach.clear()
   runReplay = CompileReplay()
@@ -340,6 +361,8 @@ proc enterGraph(startRaw: string) =
   ## Every user module the import graph from `startRaw` reaches hands on what it
   ## imports under a push, whether or not the walk enters it. One that cannot be
   ## read may import under one: every routine then declines (`runUnknown`).
+  if startRaw in runEntered: return
+  runEntered[startRaw] = true
   var queue = @[startRaw]
   while queue.len > 0:
     let raw = anchored(queue.pop())
@@ -353,6 +376,7 @@ proc enterGraph(startRaw: string) =
       continue
     for l in m.importLeak:
       runLeaks.add (root: key, name: l.name, opts: l.opts)
+      runLeakKeys[runLeakKey(runLeaks[^1])] = true
       for i in m.imports:
         if i.extractFilename.changeFileExt("") == l.name:
           runReach[key & "|" & l.name] = reachOf(i)
@@ -769,18 +793,40 @@ proc findRoutineDef(n: NimNode; name: string; line: int): NimNode =
     let r = findRoutineDef(c, name, line)
     if r != nil: return r
 
-var routineDefMemo {.compileTime.}: Table[string, NimNode]
+var routineDefMemo {.compileTime.}: Table[string, Table[string, NimNode]]
 var stdlibCleanMemo {.compileTime.}: Table[string, bool]
 
+proc indexRoutineDefs(n: NimNode; idx: var Table[string, NimNode]) =
+  ## Every routine definition under `n`, by `name:line`, the first in
+  ## preorder where two share a key: the answer `findRoutineDef` gives, for
+  ## every (name, line), from one walk.
+  if n.kind in {nnkProcDef, nnkFuncDef, nnkMethodDef, nnkIteratorDef,
+                nnkConverterDef} and n.len > 0:
+    let name = routineNameOf(n[0])
+    let l1 = n.lineInfoObj.line
+    let l2 = n[0].lineInfoObj.line
+    let k1 = name & ":" & $l1
+    if k1 notin idx: idx[k1] = n
+    if l2 != l1:
+      let k2 = name & ":" & $l2
+      if k2 notin idx: idx[k2] = n
+  for c in n:
+    indexRoutineDefs(c, idx)
+
 proc findRoutineDefOf(n: NimNode; tree, name: string; line: int): NimNode =
-  ## `findRoutineDef`, kept per (tree, name, line): it walks the whole tree, a
-  ## stdlib module's text among them, and runs once per routine the compile
-  ## walk registers (the compile-time VM's iteration limit, on the replay
-  ## suites). `tree` names `n`: the scan's parse index, or the file's text.
-  let key = tree & "|" & name & ":" & $line
-  if key in routineDefMemo: return routineDefMemo[key]
-  result = findRoutineDef(n, name, line)
-  routineDefMemo[key] = result
+  ## `findRoutineDef`, answered from an index of `tree` built by one walk: the
+  ## lookup runs once per routine the compile walk registers, all in one
+  ## compile-time VM run sharing a single loop budget (`maxLoopIterationsVM`,
+  ## on the replay suites), and a walk of the whole tree, a stdlib module's
+  ## text among them, per routine made that cost grow with the routine count
+  ## times the module's size. `tree` names `n`: the scan's parse index, or
+  ## the file's text.
+  if tree notin routineDefMemo:
+    var idx = initTable[string, NimNode]()
+    indexRoutineDefs(n, idx)
+    routineDefMemo[tree] = idx
+  let key = name & ":" & $line
+  if key in routineDefMemo[tree]: return routineDefMemo[tree][key]
 
 proc inRoutineChecks(n: NimNode; off, on: set[CheckOption]): string =
   ## "" or the first check pragma under `n` that names a check of `off` with a
@@ -1370,14 +1416,17 @@ type ExpVerdict = object
   injects: seq[ExpDef]   ## the definitions the reached templates' bodies hold
   reached: seq[string]   ## the names of the templates the closure reached
 
-var expScopes {.compileTime.}: Table[string, ExpScope]
-var expScopeWork {.compileTime.}: Table[string, ExpScope]
+var expScopes {.compileTime.}: Table[int, ExpScope]
+  ## Keyed by `pathId(normalPath(raw))`.
+var expScopeWork {.compileTime.}: Table[int, ExpScope]
 var expScopeActive {.compileTime.}: seq[string]
 var expScopeTaint {.compileTime.}: int
   ## A lookup into a scope under construction (its own fixpoint, or an import
   ## cycle): the verdict that made it is not the final scope's.
-var expVerdicts {.compileTime.}: Table[string, ExpVerdict]
-var expActive {.compileTime.}: seq[string]
+type ExpVKey = (int, int, int, int)
+  ## (module id, root id, name id, closed flag), ids from `pathId`.
+var expVerdicts {.compileTime.}: Table[ExpVKey, ExpVerdict]
+var expActive {.compileTime.}: seq[ExpVKey]
 var expCycleTaint {.compileTime.}: int
   ## A closure met on its own cycle is judged by the cycle's other members:
   ## the truncated verdict is never cached as complete.
@@ -1385,7 +1434,7 @@ var expCycleTaint {.compileTime.}: int
 const expansionDepthCap = 16
 
 var expCapHits {.compileTime.}: int
-var expCapVerdicts {.compileTime.}: Table[string, ExpVerdict]
+var expCapVerdicts {.compileTime.}: Table[(ExpVKey, int), ExpVerdict]
   ## A verdict that rests on the read depth holds for the depth it was reached
   ## at only: keyed by it, never taken for the callee's own.
 
@@ -1811,8 +1860,8 @@ proc expScopeNow(raw: string): ExpScope =
   ## The scope of the module at `raw` as the lookups see it now: settled, or
   ## the working one under construction (the round before), or none. No
   ## taint: the lookups of the same closure take it.
-  let key = normalPath(raw)
-  if key in expScopes: expScopes[key] else: expScopeWork.getOrDefault(key)
+  let kid = pathId(normalPath(raw))
+  if kid in expScopes: expScopes[kid] else: expScopeWork.getOrDefault(kid)
 
 proc identity(eff: StackEff): bool =
   ## The effect leaves the option stack as it found it at every point: no
@@ -1896,9 +1945,10 @@ proc expClosure(name, modRaw, root: string; depth: int; at = -1): ExpVerdict =
   let rsc = expScopeNow(root)
   let pos = if at >= 0 and rsc.open.len > 0 and at < rsc.openOrd: "|closed"
             else: ""
-  let vkey = normalPath(modRaw) & "|" & normalPath(root) & "|" & name & pos
+  let vkey: ExpVKey = (pathId(normalPath(modRaw)), pathId(normalPath(root)),
+                       pathId(name), if pos.len > 0: 1 else: 0)
   if vkey in expVerdicts: return expVerdicts[vkey]
-  let ckey = vkey & "@" & $depth
+  let ckey = (vkey, depth)
   if ckey in expCapVerdicts: return expCapVerdicts[ckey]
   if vkey in expActive:
     inc expCycleTaint          # a cycle: the others on it judge it
@@ -2178,10 +2228,11 @@ proc expScopeOf(raw: string): ExpScope =
   ## read whole. Under construction, the working scope answers its own
   ## lookups, and a module that imports it in a cycle meets it open.
   let key = normalPath(raw)
-  if key in expScopes: return expScopes[key]
+  let kid = pathId(key)
+  if kid in expScopes: return expScopes[kid]
   if key in expScopeActive:
     inc expScopeTaint
-    result = expScopeWork.getOrDefault(key)
+    result = expScopeWork.getOrDefault(kid)
     if expScopeActive[^1] != key and result.open.len == 0:
       result.open = "an import cycle through `" & raw.extractFilename & "`"
     return
@@ -2191,7 +2242,7 @@ proc expScopeOf(raw: string): ExpScope =
   if ast == nil: ast = bodyAstOf(raw)
   if ast == nil:
     sc.open = "`" & raw.extractFilename & "` cannot be read"
-    expScopes[key] = sc
+    expScopes[kid] = sc
     return sc
   if m.unknown.len > 0: sc.open = m.unknown
   for ev in m.events:
@@ -2200,7 +2251,7 @@ proc expScopeOf(raw: string): ExpScope =
   expScopeActive.add key
   var rounds = 0
   while true:
-    expScopeWork[key] = sc
+    expScopeWork[kid] = sc
     var next = sc
     next.defs = initTable[string, seq[ExpDef]]()
     next.entries = @[]
@@ -2252,8 +2303,8 @@ proc expScopeOf(raw: string): ExpScope =
       sc.open = "its statement at line " & $e.first & " is " & e.why
       sc.openOrd = e.ord
   discard expScopeActive.pop()
-  expScopeWork.del key
-  expScopes[key] = sc
+  expScopeWork.del kid
+  expScopes[kid] = sc
   sc
 
 proc expJudgeStmt(n: NimNode; root: string; reached: var seq[string];
@@ -2588,6 +2639,96 @@ const expOrderKinds = {nnkCall, nnkCommand, nnkCallStrLit, nnkIdent, nnkSym,
   ## pragma in a section), and in a module open from its first statement (an
   ## open import, an import cycle) their names are unresolvable too.
 
+const expSpanBucket = 64
+  ## Lines per bucket of the span index below.
+
+var expSpanBuilt {.compileTime.}: Table[int, int]
+  ## Per settled scope (by its module's key), the entry count its index was
+  ## built from.
+var expSpanBuckets {.compileTime.}: Table[(int, int, int), seq[int]]
+  ## `(key id, file id, bucket)`: the positions in the scope's `entries`, in order, of
+  ## the entries of `file` whose span touches the bucket.
+var expSpanFiles {.compileTime.}: Table[(int, int), bool]
+  ## `(key id, file id)`: the scope holds an entry of `file`.
+var expOpenerList {.compileTime.}: Table[int, seq[int]]
+  ## Per settled scope, the positions of its entries that are order openers
+  ## (`expOrderOpener` names a reason), in order.
+
+proc expSpanIndex(key: int; sc: ExpScope) =
+  ## Index the entries of a SETTLED scope by file and line bucket, once: the
+  ## per-routine questions below ask for the entries spanning one line, and
+  ## each used to walk every entry of the module, all in one compile-time VM
+  ## run sharing a single loop budget (`maxLoopIterationsVM`).
+  if expSpanBuilt.getOrDefault(key, -1) == sc.entries.len: return
+  for i in 0 ..< sc.entries.len:
+    let e = sc.entries[i]
+    expSpanFiles[(key, pathId(e.file))] = true
+    var b = e.first div expSpanBucket
+    let bl = e.last div expSpanBucket
+    while b <= bl:
+      expSpanBuckets.mgetOrPut((key, pathId(e.file), b), @[]).add i
+      inc b
+  expSpanBuilt[key] = sc.entries.len
+
+proc expSpanning(root: string; sc: ExpScope; file: string;
+                 line: int): seq[int] =
+  ## The positions in `sc.entries`, in order, of the entries of `file` with
+  ## `first <= line <= last`: what a walk of every entry answers.
+  let key = pathId(normalPath(root))
+  if key notin expScopes:
+    for i in 0 ..< sc.entries.len:
+      let e = sc.entries[i]
+      if e.file == file and e.first <= line and line <= e.last: result.add i
+    return
+  expSpanIndex(key, sc)
+  for i in expSpanBuckets.getOrDefault((key, pathId(file),
+                                        line div expSpanBucket)):
+    let e = sc.entries[i]
+    if e.first <= line and line <= e.last: result.add i
+
+proc expHasFile(root: string; sc: ExpScope; file: string): bool =
+  ## The scope holds an entry of `file`.
+  let key = pathId(normalPath(root))
+  if key notin expScopes:
+    for e in sc.entries:
+      if e.file == file: return true
+    return false
+  expSpanIndex(key, sc)
+  (key, pathId(file)) in expSpanFiles
+
+proc expEntriesSpanning(root, file: string; rootScope: ExpScope;
+                        line: int): seq[ExpEntry] =
+  ## `expEntriesAt(root, file, rootScope)` narrowed to the entries spanning
+  ## `line`, in the same order.
+  let fileKey = normalPath(file)
+  if expHasFile(root, rootScope, fileKey) or fileKey == normalPath(root):
+    for i in expSpanning(root, rootScope, fileKey, line):
+      result.add rootScope.entries[i]
+    return
+  let other = expScopeOf(file)
+  for i in expSpanning(file, other, fileKey, line):
+    result.add other.entries[i]
+
+proc expOpeners(root: string; sc: ExpScope): seq[int] =
+  ## The positions of `sc`'s order openers, in order: a spine entry that is no
+  ## push or pop pragma, of an order kind, for which `expOrderOpener` gives a
+  ## reason. Settled scopes only are kept.
+  let key = pathId(normalPath(root))
+  if key in expOpenerList and expSpanBuilt.getOrDefault(key, -1) == sc.entries.len:
+    return expOpenerList[key]
+  # As `expClosure`: a lookup into a scope under construction is the taint
+  # this list must not be kept past.
+  let s0 = expScopeTaint
+  for i in 0 ..< sc.entries.len:
+    let e = sc.entries[i]
+    if not e.spine: continue
+    if isPushPragma(e.node) or isPopPragma(e.node): continue
+    if e.node.kind notin expOrderKinds: continue
+    if expOrderOpener(e, root).len > 0: result.add i
+  if key in expScopes and expScopeTaint == s0:
+    expSpanIndex(key, sc)
+    expOpenerList[key] = result
+
 proc expHiddenPushBefore(root: string; rootScope: ExpScope;
                          pos: ExpSite): string =
   ## RFC-0016 W4 (SND-13). "" or why the routine whose position in the
@@ -2624,21 +2765,18 @@ proc expHiddenPushBefore(root: string; rootScope: ExpScope;
   ## nothing, so every statement of the module may precede it: fail closed.
   var posOrd = -1
   if pos.line > 0:
-    for e in rootScope.entries:
-      if e.file == pos.file and e.first <= pos.line and pos.line <= e.last and
-         (posOrd < 0 or e.ord < posOrd):
+    for i in expSpanning(root, rootScope, pos.file, pos.line):
+      let e = rootScope.entries[i]
+      if posOrd < 0 or e.ord < posOrd:
         posOrd = e.ord
   let placed = posOrd >= 0
-  for e in rootScope.entries:
-    if not e.spine: continue
+  for i in expOpeners(root, rootScope):
+    let e = rootScope.entries[i]
     let before = if not placed: true
                  elif e.file == pos.file: e.last < pos.line
                  else: e.ord < posOrd
     if not before: continue
-    if isPushPragma(e.node) or isPopPragma(e.node): continue
-    if e.node.kind notin expOrderKinds: continue
     let why = expOrderOpener(e, root)
-    if why.len == 0: continue
     let stmt = "`" & expStatementAt(e.node) & "` (line " & $e.first & " of `" &
                e.file.extractFilename & "`), a statement at the module's " &
                "scope which " & why
@@ -2671,8 +2809,8 @@ proc moduleLevelExpansionHost(file, root: string; def: NimNode;
   ## The header of this section states the rule.
   let rootScope = expScopeOf(root)
   var spanned = 0
-  for e in expEntriesAt(root, file, rootScope):
-    if e.first > line or line > e.last or e.node == def: continue
+  for e in expEntriesSpanning(root, file, rootScope, line):
+    if e.node == def: continue
     inc spanned
     let at = "it is declared inside `" & expStatementAt(e.node) & "` (line " &
              $e.first & "), "
@@ -2698,9 +2836,8 @@ proc moduleLevelExpansionHost(file, root: string; def: NimNode;
   var pos: ExpSite = (file: fileKey, line: line)
   var inText = def != nil
   if not inText:
-    for e in rootScope.entries:
-      if e.file == fileKey and e.first <= line and line <= e.last and
-         e.node.kind notin {nnkTemplateDef, nnkMacroDef}:
+    for i in expSpanning(root, rootScope, fileKey, line):
+      if rootScope.entries[i].node.kind notin {nnkTemplateDef, nnkMacroDef}:
         inText = true
         break
   if not inText:
@@ -2920,9 +3057,14 @@ proc scanSide(impl: NimNode; file, root, rootRaw: string): ScanPosition =
   # Each once: this runs for every routine the walk registers, and a list
   # re-appended per routine made the loop below quadratic in the program's
   # callees (the compile-time VM's iteration limit, on the replay suites).
-  for l in moduleScans[root].importLeak:
-    let e = (root: root, name: l.name, opts: l.opts)
-    if e notin runLeaks: runLeaks.add e
+  if root notin runLeakFolded:
+    for l in moduleScans[root].importLeak:
+      let e = (root: root, name: l.name, opts: l.opts)
+      let ek = runLeakKey(e)
+      if ek notin runLeakKeys:
+        runLeaks.add e
+        runLeakKeys[ek] = true
+    runLeakFolded[root] = true
   if not isStdlibFile(root):
     enterGraph(rootRaw)
     enterGraph(querySetting(projectFull))

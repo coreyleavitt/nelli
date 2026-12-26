@@ -3261,6 +3261,10 @@ proc crashForm*(): string =
 template crashForms*(body: untyped) =
   ## Module level: in `pinCrashSelf`'s child, run `body` (which reads
   ## `crashForm()`) and exit 0 if it returns; otherwise nothing.
+  when defined(nelliAsanChild):
+    # `nativeRunAsanSelf`'s child: optimise this module only (the SUT and its
+    # closures live here), not the whole engine build behind it.
+    {.localPassC: "-O3".}
   if crashForm().len > 0:
     body
     echo "NELLI_CRASH_FORM_RETURNED"
@@ -3290,10 +3294,18 @@ proc runCrashForm*(form: string): tuple[rc: int, output: string,
   ## exits 0 and prints `NELLI_CRASH_FORM_RETURNED`.
   runCrashChild(getAppFilename(), [crashFormArg & form])
 
-var asanSelfBuilds {.threadvar.}: seq[(string, string)]
-  ## (test file, ASan build of it): one child build per suite file.
+var asanSelfBuilds {.threadvar.}: seq[(string, string, string)]
+  ## (test file, ASan build of it, its temp build directory): one child build
+  ## per suite file, the directory removed when the suite process exits.
 
-proc nativeRunAsanSelf*(testFile, form: string; quiet = false
+proc removeAsanSelfBuilds() {.noconv.} =
+  for (_, _, dir) in asanSelfBuilds:
+    try: removeDir(dir)
+    except OSError: discard
+  asanSelfBuilds.setLen(0)
+
+proc nativeRunAsanSelf*(testFile, form: string; quiet = false;
+                        extra: openArray[string] = []
                        ): tuple[hit: bool, output: string] =
   ## The native run of an undefined-behaviour witness under AddressSanitizer
   ## (RFC-0016 HRV-79o). A UB witness cannot be replayed in this process (the
@@ -3304,19 +3316,31 @@ proc nativeRunAsanSelf*(testFile, form: string; quiet = false
   ## AddressSanitizer heap report on a WRITE: the sanitizer, not the walker,
   ## says the witness reaches memory the program may not touch. A child that
   ## returns, or dies on anything else, is no hit. Linux gcc/clang only.
+  ## The child optimises the suite's own module (`crashForms`, -O3) and has
+  ## the use-after-scope check off:
+  ## probe h79q-p2 showed the default instrumentation hides the freed write of
+  ## a tuple, a small plain object and a 24-byte record (the instrumented
+  ## code reads the destination after the call; the plain builds read it
+  ## before, losing the store), and a debug (-O0) build hides it either way.
+  ## `extra` is more compiler flags for the child; one child build per file
+  ## and flag set.
   var exe = ""
-  for (f, e) in asanSelfBuilds:
-    if f == testFile: exe = e
+  let key = testFile & "|" & @extra.join(" ")
+  for (f, e, _) in asanSelfBuilds:
+    if f == key: exe = e
   if exe.len == 0:
     let pb = prepareProbe("nativeRunAsanSelf", testFile,
-      ["-d:useMalloc", "--passC:-fsanitize=address",
-       "--passL:-fsanitize=address", "--passC:-fno-omit-frame-pointer"])
+      @["-d:nelliAsanChild", "-d:useMalloc", "--passC:-fsanitize=address",
+        "--passL:-fsanitize=address", "--passC:-fno-omit-frame-pointer",
+        "--passC:-fno-sanitize-address-use-after-scope"] & @extra)
     let (cout, crc) = execCmdEx(pb.cmd)
     if crc != 0:
+      removeDir(pb.dir)
       pinFail("nativeRunAsanSelf: the ASan build of " & testFile &
               " failed:\n" & cout)
     exe = pb.exe
-    asanSelfBuilds.add (testFile, exe)
+    if asanSelfBuilds.len == 0: addQuitProc(removeAsanSelfBuilds)
+    asanSelfBuilds.add (key, exe, pb.dir)
   putEnv("ASAN_OPTIONS", "detect_leaks=0")
   let (rc, output, timedOut) = runCrashChild(exe, [crashFormArg & form])
   result.output = output

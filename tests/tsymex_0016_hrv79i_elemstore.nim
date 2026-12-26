@@ -376,22 +376,16 @@ suite "HRV-79i: a closure that grows the seq":
             sxUnsat
 
 template cppUb(f, g: untyped) =
-  ## A hook-free element on cpp: the realloc side writes freed memory.
+  ## A hook-free element on cpp: the realloc side writes freed memory. The
+  ## replay child is `-d:release` with the use-after-scope check off (see
+  ## `nativeRunAsanSelf`): a tuple, a small plain object and a 24-byte record
+  ## store through the stale address in every plain build (the store is lost:
+  ## `s[0]` keeps its old value, probe h79q-p2), and only that build shows it
+  ## to the sanitizer.
   let r = symexFind(f, tUndefined({UbKind(ubArrayOutOfBounds)}))
   check r.status == sxSat
   check not r.trusted
   check nativeRunAsanSelf(currentSourcePath(), astToStr(f) & ":" & $r.witness[0]).hit
-  pinDecline(g, declKey, ubArrayOutOfBounds)
-
-template cppUbClean(f, g: untyped) =
-  ## The walker halts here as undefined, but the sanitizer run of the same SUT
-  ## at the witness is clean: the halt is conservative, so the verdict is
-  ## untrusted (pinDecline) and the native run is pinned as clean.
-  let r = symexFind(f, tUndefined({UbKind(ubArrayOutOfBounds)}))
-  # k9d-witness: untrusted by design: the ASan child at this witness reports no heap error (checked next line), so no native run confirms the undefined access the model halts at
-  check r.status == sxSat
-  check not r.trusted
-  check not nativeRunAsanSelf(currentSourcePath(), astToStr(f) & ":" & $r.witness[0], quiet = true).hit
   pinDecline(g, declKey, ubArrayOutOfBounds)
 
 suite "HRV-79o S3c: growth under a non-int element":
@@ -399,7 +393,7 @@ suite "HRV-79o S3c: growth under a non-int element":
     when defined(cpp): cppUb(f1, f1d)
     else: sat(f1); unsat(f1d)
   test "a tuple of ints (hook-free, a plain assignment)":
-    when defined(cpp): cppUbClean(t1, t1d)
+    when defined(cpp): cppUb(t1, t1d)
     else: sat(t1); unsat(t1d)
   test "a string (=sink after a temporary): exact on both":
     sat(s1); unsat(s1d)
@@ -412,7 +406,7 @@ suite "HRV-79o S3c: growth under a non-int element":
 
 suite "HRV-79o S3d: the element's lifetime class decides the store":
   test "a named all-plain object: cpp writes the old buffer, c is exact":
-    when defined(cpp): cppUbClean(po1, po1d)
+    when defined(cpp): cppUb(po1, po1d)
     else: sat(po1); unsat(po1d)
   test "an object with a user =copy/=sink: exact on both":
     sat(ho1); unsat(ho1d)
@@ -423,7 +417,7 @@ suite "HRV-79o S3d: the element's lifetime class decides the store":
   test "a 24-byte record is exact on c; a 32-byte one writes the old buffer":
     # Native (w7p/s3p, ASan, orc): c m24 s0=5, m32 heap-use-after-free WRITE
     # of 32 bytes; cpp m24 s0=1 (lost store), m32 the same free write.
-    when defined(cpp): cppUbClean(r24, r24d)
+    when defined(cpp): cppUb(r24, r24d)
     else: sat(r24); unsat(r24d)
     cppUb(r32, r32d)
   test "a distinct int: cpp writes the old buffer, c is exact":

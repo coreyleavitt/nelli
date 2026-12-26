@@ -182,18 +182,93 @@ proc nelliQflia*(ctx: Z3Context; seqTheory: bool): Z3Tactic =
   withParams(chain(nelliPreamble(ctx), withParams(tac(ctx, "simplify"), lhs),
                    nelliSmtStage(ctx, seqTheory)), main)
 
-proc nelliDefaultPipeline*(ctx: Z3Context; seqTheory: bool): Z3Tactic =
-  ## `mk_default_tactic` (`default_tactic.cpp:36-55`), probe-dispatched,
-  ## with every memory- and time-selected stage deleted.
-  let smt = nelliSmtStage(ctx, seqTheory)
-  let arms =
-    cond(mkProbe(ctx, "is-propositional") and not mkProbe(ctx, "produce-proofs"),
-         tac(ctx, "qffd"),
-    cond(mkProbe(ctx, "is-qfbv"), nelliQfbv(ctx, seqTheory),
-    cond(mkProbe(ctx, "is-qfaufbv"), tac(ctx, "qfaufbv"),
-    cond(mkProbe(ctx, "is-qflia"), nelliQflia(ctx, seqTheory),
-    cond(mkProbe(ctx, "is-qfauflia"), tac(ctx, "qfauflia"),
-    cond(mkProbe(ctx, "is-qfnia"), nelliQfnia(ctx, seqTheory),
-    cond(mkProbe(ctx, "is-qffp"), tac(ctx, "qffp"),
-         andThen(nelliPreamble(ctx), smt))))))))
-  andThen(tac(ctx, "simplify"), arms)
+type NelliArm* = enum
+  ## The arms of `mk_default_tactic` (`default_tactic.cpp:36-55`), in the
+  ## order its probes are tried.
+  naQffd        ## is-propositional and not produce-proofs: `qffd`
+  naQfbv        ## is-qfbv: `nelliQfbv`
+  naQfaufbv     ## is-qfaufbv: Z3's `qfaufbv`
+  naQflia       ## is-qflia: `nelliQflia`
+  naQfauflia    ## is-qfauflia: Z3's `qfauflia`
+  naQfnia       ## is-qfnia: `nelliQfnia`
+  naQffp        ## is-qffp: Z3's `qffp`
+  naPreambleSmt ## none of them: `nelliPreamble`, then `smt`
+
+proc holds(ctx: Z3Context; probe: string; g: Z3Goal): bool =
+  ## A `cond` takes its first branch when the probe's value is not 0.
+  mkProbe(ctx, probe).apply(g) != 0.0
+
+proc nelliArmOf*(ctx: Z3Context; g: Z3Goal): NelliArm =
+  ## The arm `mk_default_tactic`'s probe chain selects for `g` (a goal of
+  ## `ctx`, already through the leading `simplify`): the same probes, in the
+  ## same order, as the `cond` chain it replaces.
+  if holds(ctx, "is-propositional", g) and not holds(ctx, "produce-proofs", g):
+    naQffd
+  elif holds(ctx, "is-qfbv", g): naQfbv
+  elif holds(ctx, "is-qfaufbv", g): naQfaufbv
+  elif holds(ctx, "is-qflia", g): naQflia
+  elif holds(ctx, "is-qfauflia", g): naQfauflia
+  elif holds(ctx, "is-qfnia", g): naQfnia
+  elif holds(ctx, "is-qffp", g): naQffp
+  else: naPreambleSmt
+
+proc nelliArmTactic*(ctx: Z3Context; arm: NelliArm; seqTheory: bool): Z3Tactic =
+  ## The tactic of one arm, built alone.
+  case arm
+  of naQffd: tac(ctx, "qffd")
+  of naQfbv: nelliQfbv(ctx, seqTheory)
+  of naQfaufbv: tac(ctx, "qfaufbv")
+  of naQflia: nelliQflia(ctx, seqTheory)
+  of naQfauflia: tac(ctx, "qfauflia")
+  of naQfnia: nelliQfnia(ctx, seqTheory)
+  of naQffp: tac(ctx, "qffp")
+  of naPreambleSmt: andThen(nelliPreamble(ctx), nelliSmtStage(ctx, seqTheory))
+
+proc nelliArmRunsSmt*(arm: NelliArm): bool =
+  ## Whether `arm`'s tactic has an `smt` stage, so that a solver built on it
+  ## takes `smt.*` parameters. `qffd` (`mk_qffd_tactic`) is SAT alone: Z3
+  ## validates a solver's parameters against its tactic's descriptions and
+  ## rejects every `smt.*` key there. Under the `cond` chain those
+  ## descriptions were every arm's together, so the keys were accepted, and
+  ## on a goal sent to `qffd` they changed nothing (its SAT stage reads no
+  ## `smt.*` key).
+  arm != naQffd
+
+proc nelliSelectArm*(ctx: Z3Context; roots: openArray[Z3Bool]): NelliArm =
+  ## The arm for a goal of `roots` (terms of `ctx`): the goal is made in a
+  ## context of its own (so `ctx` gains no term and its `rlimit count` no
+  ## step), put through `simplify` as the pipeline's first stage does, and
+  ## probed (`nelliArmOf`). `simplify` yields exactly one subgoal; with none
+  ## no arm would run, and the last one is returned.
+  let prev = currentContext()
+  let own = newContext()
+  setCurrentContext(prev)
+  let terms = newAstVector(ctx)
+  for c in roots: terms.add toAnyAst(c)
+  let g = newGoal(own)
+  for c in translate(terms, own).toSeq(Z3Bool): g.add c
+  let r = tac(own, "simplify").apply(g)
+  if r.numSubgoals == 0: naPreambleSmt
+  else: nelliArmOf(own, r.subgoal(0))
+
+proc nelliDefaultPipeline*(ctx: Z3Context; arm: NelliArm;
+                          seqTheory: bool): Z3Tactic =
+  ## `mk_default_tactic` (`default_tactic.cpp:36-55`) with every memory- and
+  ## time-selected stage deleted, for a goal its probes send to `arm`
+  ## (`nelliSelectArm`): `simplify`, then that arm alone, dispatched here
+  ## rather than by a `cond` chain inside the tactic.
+  ##
+  ## RFC-0016 INT-43 NIA. A `cond` forwards `updt_params`,
+  ## `collect_param_descrs` and `cleanup` to both of its branches, and an
+  ## arm the goal never took still changed what the taken one did: with the
+  ## qfbv arm's tail (`cond(is-qfbv-eq, bv1-blast; smt, smt)`) beside it,
+  ## `nelliQfnia` ran S8bp's wrapped factoring query (int6-bm16) out of its
+  ## 1M units, where alone it is SAT at 73,275. With one arm in the tactic
+  ## no arm can reach another. The selection is the `cond` chain's: the same
+  ## probes, in the same order, on the same simplified goal.
+  andThen(tac(ctx, "simplify"), nelliArmTactic(ctx, arm, seqTheory))
+
+proc nelliDefaultPipeline*(ctx: Z3Context; roots: openArray[Z3Bool];
+                          seqTheory: bool): Z3Tactic =
+  ## The pipeline for a goal of `roots` (terms of `ctx`).
+  nelliDefaultPipeline(ctx, nelliSelectArm(ctx, roots), seqTheory)

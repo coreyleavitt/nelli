@@ -113,6 +113,21 @@ suite "K5b: refusals through the decision function (synthetic builds)":
       h.z3 = v
       check admitHost(h, base, gcc).isNone
 
+  test "cpp under Z3 4.13.4 is no row (WIN-F5)":
+    # Linux cpp is verified on Z3 5.1 only: the build half admits the cpp
+    # profile, the host half refuses it once the loaded Z3 is 4.13.4.
+    var b = base
+    b.backend = beCpp
+    check admitBuild(b, gcc).isNone
+    var h = unreadHost
+    h.z3 = z3v5_1
+    h.z3Full = "5.1.0.0"
+    check admitHost(h, b, gcc).isNone
+    h.z3 = z3v4_13_4
+    h.z3Full = "4.13.4.0"
+    pinAdmission(cell"profile/unprojectable", admitHost(h, b, gcc), bfRow,
+                 "no verified build row covers this build under z3=4.13.4")
+
   test "no row covers the profile":
     var b = base
     b.mm = mmMarkAndSweep

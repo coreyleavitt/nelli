@@ -6858,3 +6858,63 @@ source = "WIN-F1c"
 evidence = "Before (c, 4.13.4): `tsymex_0016_winf1e_two_step_chain` RED, worst query 252,000,000, errors 1, a two-step probe 102.7 s; crh09_harvest rc=1 failed=2 (CRH-10). After (eos, a source tree at 2fd2c702): c 4.13.4 winf1e, winf1c, crh10_bvintform, crh09_harvest rc=0 (crh09: all CRH-10 tests OK, including four steps inside the cap); c 5.1 winf1e, winf1c, crh10_bvintform, crh09_harvest, CR2_cachekey rc=0; cpp 5.1 winf1e, winf1c rc=0. Mutation (c 4.13.4: `prodAtom` returns the inline product and `squareBounds` is a no-op): winf1e rc=1 failed=2, `two steps, SAT` and `two steps, the overflow is reachable` fail with errors.len 1 and worst 252,000,000 (twoUnsat stays 5,874); restored."
 cells = []
 pins = ["tsymex_0016_winf1e_two_step_chain", "tsymex_0016_crh09_harvest"]
+
+[[row]]
+id = "WIN-F2"
+table = "5.8c"
+title = "The sorted model's rank-of-find lemma ran the string-order witnesses past the 4.13.4 rlimit (`Z3: canceled`): `sorted(s)[0] < sorted(s)[1]` over strings and the `cmp` lambda form, and the tuple-of-string witness"
+class = "precision (a witness Z3 5.1 decides and the Windows Z3 4.13.4 cancels)"
+state = "closed"
+note = "`lowerHofOrder`'s `sortPairs` asserted `rank(find(j)) == j` at a read index, nesting the recursive `rank` inside a `find` term: 4.7M units on Z3 4.13.4 against 0.3M without it at length 2 (7.15M of the 10M cap even on 5.1). The equation is a consequence of `find`'s definition (`find` returns a position only on the branch `rank(p) == i`), so it is dropped (walker 1000, a placeholder). Precision audit: the twins that need the permutation (an element of `s` is in `sorted(s)`, the extremes of `sorted(s)` bound `s`, the sum is kept, ints and strings, fixed and free length) are unsat with the lemma and without it on Z3 5.1, and unsat without it on 4.13.4. The decline cell `algorithm.sorted/stringTuple/witness` is no longer reached (`w36n_sortsep` tus1s is a decided witness). String sat twins of the contains pins (pt1s, pt2s) are `sxUnknown` on 5.1 with and without the lemma and are not pinned."
+source = "WIN-E"
+evidence = "RED: ss3s and sl2s `Z3: canceled` on 4.13.4 at the base (standalone harness, 4.7M units); with the lemma restored they are sxUnknown on 4.13.4 (c). GREEN c, Z3 4.13.4 and 5.1: win_f2_sortinv, w36e-h_stdrows, prc_stdrows_b, int123_sortbound, k9d_pinfind, w36i/j/k/l/m/n, CR2_cachekey, inv1_declines; 5.1 also the audits and universe; cpp 5.1: win_f2_sortinv, w36k, w36l, w36n. Mutation: lemma restored turns ss3s, sl2s, ws1, ws2 red on 4.13.4; the dual lemma weakened turns pi2 and pt2 red. Not run: cpp on 4.13.4 (every pinFind sxUnknown there, k9d_pinfind included, independent of this slice); a Windows host."
+cells = []
+pins = ["tsymex_0016_win_f2_sortinv"]
+
+[[row]]
+id = "WIN-F3b"
+table = "5.8c"
+title = "Queries Z3 4.13.4 answers `unknown` where Z3 5.1 decides them: fmod by a ground divisor (modFree), an Int value read back through a variant's byte image (iFreeN), the bare `{x:8}` float format (dfBare); each decides on 4.13.4"
+class = "precision (a verdict Z3 5.1 decides and the Windows Z3 4.13.4 declines)"
+state = "closed"
+note = "Done (walker 1026, a placeholder; base 1005): `fmodBits` with a ground divisor `my = odd * 2^tz` computes the remainder for an exponent gap `d >= tz` as `2^tz * ((mx mod odd) * (2^(d - tz) mod odd) mod odd)`, the power a ground residue selected by `(d - tz) mod n` (`n` the order of 2 modulo `odd`), and runs the restoring steps only for the bits of `d` below `tz`; an order of `2^E - 1` or more (`1e22`) keeps the restoring circuit, whose size is the bound. modFree (`x > 1e20 and x mod 7.0 == 1.0`) was `unknown` at the 60 s clock on 4.13.4 and is sat in 2.5 s. Done, iFreeN (`tsymex_0016_prc_nestvar_i`, `r.w != s.len` through a ref's image): the query held `sbv2int(ite(.., int2bv64(str.len s), ..)) != str.len s`, `unknown` (canceled at 526.6 s) on 4.13.4. The byte image built the identity of a whole cell (`and` with the all-ones mask, shifts by zero, `or` with the zero a read starts from), which hid the `int2bv` leaf under masks the solver folds only later. The image no longer builds them (`lowBytes`, `shlBytes`, `lshrBytes`; a whole-cell write is the bytes written), and `bvTermToZ3Int` reads an `int2bv(t)` leaf under `ite`s (matched by decl kind, never by name) as `ite(lo <= t <= hi, t, bv2int(int2bv t))`, the same value: the query is `unsat`. Done, dfBare (`tsymex_0016_w41h_floatfmt`; walker 1028, a placeholder): a float or integer `fmt` width is the `fmtPad:` text (`fmtPadTerm`: the fill, `max(0, w - len(body))` bytes, before or after the body) in place of the clamped `substr` of a literal at a symbolic count, and a comparison with a literal reads the fill count off the slice the body equals (`catLitCmp`, an exact enumeration of the literal's splits, each a ground fact), so `len(body)` is never put to the solver; `fmt` of `{x:8}` against the text `     1.5` over a free float is sat in about 7 s on 4.13.4 (dfBare, dfG8, dfL), the refuting twins unsat in under 0.6 s, and more than 5000 differential checks against native padding agree. modSign's time outside Z3 (165 to 278.7 s against a 70 s clock on 4.13.4) is not this row's: it is WIN-F3d, owned by WIN-F6's integration (`simplifyAbstracted`, bf3ee050 on wip/w6-f6)."
+source = "WIN-E"
+evidence = "iFreeN RED: `pinFind(iFreeN)` is sxUnknown on 4.13.4 c at the base (canceled at 526.6 s standalone); GREEN local c 4.13.4: tsymex_0016_win_f3b_ifreen (iFreeN sxUnsat, the iFree twin sxSat, the whole-cell image terms, the read-back at ground t in and out of each window, signed and unsigned, 8 and 64 bits) rc=0. Sibling and audit runs: see the 2026-12-25 handoff entry. RED: modFree `unknown` at 60 s on 4.13.4 at the base (eos, c). GREEN local c Z3 4.13.4: win_f3b_unknown (the fmod differential against native `mod`, float64 and float32, divisors of order 1 to 110 and `1e22`) rc=0; prc41_libm_sym modFree sat in 2.46 s (the suite's modSign fails its 70 s clock, WIN-F6's cost). An earlier circuit (square-and-multiply, no table) on eos: 4.13.4 c modFree sat in 58.0 s, win_f3b_unknown, prc41_libm_binary, prc_libm1 rc=0, prc41_libm rc=137 (no base run to compare); 5.1 c prc41_libm_sym and win_f3b_unknown rc=0. Mutation: `gd = none` turns modFree sxUnknown (67.3 s, 4.13.4 c). dfBare GREEN on 4.13.4 c (eos): win_f3b_dfbare rc=0. Mutations (eos, 4.13.4 c, detached copies at 6e39e72c): `fmtPadded` back to the generic padded form turns dfBare, dfG8 and dfL sxUnknown (3 failed); `lowBytes`/`shlBytes`/`lshrBytes` back to the masked forms turns `pinFind(iFreeN)` sxUnknown and the whole-cell image pins fail (3 failed). On 4.13.4 c at 6e39e72c: win_f3b_ifreen, win_f3b_unknown, prc41_libm_binary and prc_libm1 rc=0."
+cells = []
+pins = ["tsymex_0016_win_f3b_unknown", "tsymex_0016_win_f3b_ifreen", "tsymex_0016_win_f3b_dfbare"]
+
+[[row]]
+id = "WIN-F3d"
+table = "5.8c"
+title = "modSign (`tsymex_0016_prc41_libm_sym`) is refuted but spends 165 to 278.7 s on Z3 4.13.4 against the suite's 70 s clock"
+class = "precision (a verdict decided correctly, past its clock)"
+state = "open"
+note = "The label is unreachable and the verdict is `sxUnsat`; the time is outside Z3, in the walker's `simplify` over a non-ground `fmodBits` circuit expanded to a 314k-term goal (55 to 170 s each). Owner: WIN-F6's integration (`simplifyAbstracted`, bf3ee050 on wip/w6-f6), which changes `fmodPipeline`; this branch changed `fmodBits`, and the two compose. The pin holds the invariant that must survive (never `sxSat`) under an 8 s clock; the exact `sxUnsat` inside 70 s is the precise target and is open work, not accepted: it stays in prc41_libm_sym until WIN-F6 lands and then moves to the pin."
+source = "WIN-F3b"
+evidence = "prc41_libm_sym modSign 278.7 s local, 165 s on eos (4.13.4 c) against its 70 s clock; very likely the 915 s prc41_libm kill (rc=137, no base run). Pin file tests/tsymex_0016_win_f3d_modsign.nim, registered."
+cells = []
+pins = ["tsymex_0016_win_f3d_modsign"]
+
+[[row]]
+id = "WIN-F3c"
+table = "5.8c"
+title = "The string sat twins of WIN-F2's permutation pins (`pt1s`, `pt2s`: `sorted(s)` over strings, a model exists) are `sxUnknown` on Z3 5.1 as well as 4.13.4"
+class = "precision (a sat witness declined on both Z3 versions)"
+state = "open"
+note = "Not the Windows Z3 and not WIN-F2's dropped rank-of-find lemma: `sxUnknown` on 5.1 with and without it (WIN-F2's measurement). The int twins (`pi1s`, `pi2s`) are sat, so the cost is the string order over `sorted`'s permutation. The pin holds the current behaviour (never `sxUnsat`; `sxUnknown`) until a slice decides them."
+source = "WIN-E"
+evidence = "WIN-F2 (`tsymex_0016_win_f2_sortinv`, the comment on the absent string sat twins). The pin file is registered; its first run is pending (see the handoff)."
+cells = []
+pins = ["tsymex_0016_win_f3c_strtwins"]
+
+[[row]]
+id = "WIN-F5"
+table = "5.8c"
+title = "cpp on Z3 4.13.4 gives sxUnknown for every verdict (k9d_pinfind 42 failed, w36i_sorted 12): neither an image defect nor a product bug, the combination is an unadmitted build row"
+class = "triage (by design: a declined combination, not a defect)"
+state = "closed"
+note = "Not the image: the `z3-4.13.4-parity` image holds exactly one libz3 (`/usr/lib64/libz3.so.4.13`, symlinked as `.so.4` and `.so`) and 4.13.4 headers in `/usr/include` and `/opt/z3-headers`; no distro 5.x library or header remains, and softlink dlopens the same file under c and cpp. A cpp probe in that image prints `z3FullVersion() == 4.13.4.0` and `symexFind(sutHit, tLabel(\"hit\"))` is `sxUnknown` with `rsNotNeeded` and one error, `feHostUnadmitted: no verified build row covers this build under z3=4.13.4 [field: row]`. Not the product: `rowOf` (`smt/buildprofile.nim`) maps Linux cpp to `brLinuxCpp` on Z3 5.1 only (`of z3v4_13_4, z3Other: none(BuildRow)`); the rows are linux-c, linux-cpp (5.1), linux-c-z3-4.13.4, mingw and msvc, so `admitHost` declines the first run loudly and soundly, and `tsymex_0016_k5a_profile` pins it (`admitHost(host(z3v4_13_4), cpp, gcc).get.field == bfRow`, commented `Linux cpp is pinned on 5.1 only`) and `tsymex_0016_k5b_refusals` records it. Every `pinFind` is therefore `sxUnknown` on cpp under 4.13.4 and a suite that asserts a verdict fails there by construction; the 42 and 12 are that decline, not a regression. No code change, no walker bump. Admitting cpp on 4.13.4 would be a new build row (`brLinuxCppZ3v4_13_4`) that every cell's `rows` claim, the universe join and the CI-B legs would have to cover: an owner decision, not a fix, and no consumer links that pair today (the Windows legs are c only)."
+source = "WIN-F2"
+evidence = "Probe (a scratch test, not committed) on eos in `localhost/nelli-dev:z3-4.13.4-parity`, cpp: `FULLVER 4.13.4.0`, `STATUS sxUnknown`, `REPLAY rsNotNeeded`, `ERR feHostUnadmitted | no verified build row covers this build under z3=4.13.4 [field: row]`. The pins that name it are `tsymex_0016_k5a_profile` (admitHost cpp under 4.13.4 refuses with bfRow) and, new here, the `tsymex_0016_k5b_refusals` test `cpp under Z3 4.13.4 is no row (WIN-F5)`, which records the refusal through `pinAdmission` on `build:profile/unprojectable` and asserts the cpp build half and the 5.1 host half admit. Not run: the four suites on cpp under 4.13.4 (they fail by the same decline), c 5.1 audits (no product change)."
+cells = []
+pins = ["tsymex_0016_k5a_profile", "tsymex_0016_k5b_refusals"]

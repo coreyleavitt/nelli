@@ -2130,7 +2130,16 @@ suite "Phase 15 CR-2 — version bumps":
     # RFC-0016 WIN-F1e (1009->1013): `bvIntForm` states each nonlinear product as an atom and the unconditional bounds of an unwrapped square, so a chain of `x * x + k` steps is decided on Z3 4.13.4.
     # RFC-0016 WIN-F1c (1007->1009): `bvIntForm` states the square lemmas (`x * x >= 0`, the root bound), so the add side of `x * x + k` is decided on Z3 4.13.4.
     check parseInt(symexWalkerVersion) >= 1013
-    check symexWalkerVersion == "1024"
+    # RFC-0016 WIN-F2 (997->1000): the sorted model drops `rank(find(j)) == j` (a consequence of `find`'s definition), so the string-order witnesses decide on Z3 4.13.4. Verdicts change (sxUnknown -> sxSat there).
+    check parseInt(symexWalkerVersion) >= 1000
+    # RFC-0016 WIN-F3b (1000->1005): a table key's byte-domain membership is dropped when the query holds the key to byte literals. Verdicts change (sxUnknown -> sxUnsat there).
+    check parseInt(symexWalkerVersion) >= 1005
+    # RFC-0016 WIN-F3b (1005->1023): fmod by a ground divisor takes the residue path above the divisor's trailing zeros. The same results, a different circuit.
+    check parseInt(symexWalkerVersion) >= 1023
+    # RFC-0016 WIN-F3b (1023->1026): the byte image drops the identity of a whole cell and an int2bv leaf reads back as its Int term. The same values, a different query.
+    check parseInt(symexWalkerVersion) >= 1026
+    # RFC-0016 WIN-F3b (1026->1028): a float or integer width is the `fmtPad:` text, whose fill count a comparison with a literal reads off the slice the body equals. The same values, a different query.
+    check symexWalkerVersion == "1028"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

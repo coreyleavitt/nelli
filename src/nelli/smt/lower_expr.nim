@@ -688,7 +688,7 @@ proc bitsPlace*(bits: Z3BitVec[64]; p: vl.Place;
     if writer.isSome and samePlace(p, writer.get[0]):
       return some(normSlot(writer.get[1], p.ty))
     if p.kind == vl.pkRestricted and rangeUnchecked():
-      return some(cellValue(bits and byteMask(p.size), p.ty))
+      return some(cellValue(lowBytes(bits, p.size), p.ty))
     none(SymVal)
   of vl.pkOpaque:
     case p.ty.kind
@@ -699,7 +699,7 @@ proc bitsPlace*(bits: Z3BitVec[64]; p: vl.Place;
                   fp32: bvToFpBits(extract(bits, 31, 0), Z3Float32)))
     else: none(SymVal)
   of vl.pkInt, vl.pkEnum:
-    some(cellValue(bits and byteMask(p.size), p.ty))
+    some(cellValue(lowBytes(bits, p.size), p.ty))
 
 proc bitsPlaceIn*(bits: Z3BitVec[64]; p: vl.Place): Option[tuple[v: SymVal, inV: Z3Bool]] =
   ## RFC-0016 PRC-53. The value of a bool or range (checks on) field whose
@@ -716,25 +716,29 @@ proc bitsPlaceIn*(bits: Z3BitVec[64]; p: vl.Place): Option[tuple[v: SymVal, inV:
     return
   let lo = p.ty.rangeLo
   let hi = p.ty.rangeHi
-  let v = cellValue(bits and byteMask(p.size), p.ty)
+  let v = cellValue(lowBytes(bits, p.size), p.ty)
   if p.ty.signed:
     let sh = 64 - 8 * p.size
     let x = if sh == 0: bits else: ashr(bits shl mkBitVec[64](int64(sh)), mkBitVec[64](int64(sh)))
     some((v, bvsle(mkBitVec[64](lo), x) and bvsle(x, mkBitVec[64](hi))))
   else:
     if lo < 0 or hi < 0: return
-    let x = bits and byteMask(p.size)
+    let x = lowBytes(bits, p.size)
     some((v, bvule(mkBitVec[64](lo), x) and bvule(x, mkBitVec[64](hi))))
 
 proc imgReadAt*(img: seq[Z3BitVec[64]]; base, off, size: int): Z3BitVec[64] =
   result = mkBitVec[64](0'i64)
   var at = off
+  var first = true
   while at < off + size:
     let cell = base + at div 8
     let inCell = at mod 8
     let n = min(8 - inCell, off + size - at)
-    result = result or (((img[cell].lshr ofByteShift(inCell)) and byteMask(n)) shl
-                        ofByteShift(at - off))
+    # RFC-0016 WIN-F3b: the identity shifts and mask of a whole cell are not
+    # built, nor the `or` with the zero the loop starts from
+    let part = shlBytes(lowBytes(lshrBytes(img[cell], inCell), n), at - off)
+    result = if first: part else: result or part
+    first = false
     at += n
 
 proc imgRead*(img: seq[Z3BitVec[64]]; off, size: int): Z3BitVec[64] =

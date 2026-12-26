@@ -1009,16 +1009,15 @@ proc reboxDistinct*(distinctTy: IRType, base: SymVal): SymVal =
   SymVal(kind: svDistinct, distinctAst: dAny, distinctName: distinctName,
          distinctBaseSym: boxed)
 
-proc bvTermToZ3Int*[W: static int](bv: Z3BitVec[W], signed: bool): Z3Int =
-  ## `bv` as a Z3 Int, read as signed or unsigned. RFC-0005 S8o: a NUMERAL
-  ## is folded here, to the Int numeral of its Nim value. Z3 builds a signed
-  ## `bv2int` of a constant as `ite(bvslt c 0, bv2int c - 2^W, bv2int c)`
-  ## and leaves it unevaluated, so every constant string index (`s[3]`)
-  ## used to reach the solver in that form (S8k's As-landed note). A
-  ## symbolic `bv` keeps Z3's `bv2int`.
-  let ctx = bv.ctx
+proc plainBv2Int(ctx: Z3Context; bv: Z3AnyAst; W: int; signed: bool): Z3Int =
+  ## `bv2int` of the `W`-bit term `bv`, read as signed or unsigned. RFC-0005
+  ## S8o: a NUMERAL is folded here, to the Int numeral of its Nim value. Z3
+  ## builds a signed `bv2int` of a constant as `ite(bvslt c 0, bv2int c -
+  ## 2^W, bv2int c)` and leaves it unevaluated, so every constant string
+  ## index (`s[3]`) used to reach the solver in that form (S8k's As-landed
+  ## note). A symbolic `bv` keeps Z3's `bv2int`.
   if isNumeralAst(ctx, bv.raw):
-    let u = parseBiggestUInt(getNumeralString(bv))   # 0 ..< 2^W, W <= 64
+    let u = parseBiggestUInt($Z3_get_numeral_string(ctx.raw, bv.raw))   # 0 ..< 2^W, W <= 64
     let text =
       if signed and W < 64 and u >= (1'u64 shl (W - 1)):
         "-" & $((1'u64 shl W) - u)
@@ -1028,6 +1027,94 @@ proc bvTermToZ3Int*[W: static int](bv: Z3BitVec[W], signed: bool): Z3Int =
     return wrap[Z3Int](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw, text.cstring,
                                                       ctx.checkErr Z3_mk_int_sort(ctx.raw)))
   wrap[Z3Int](ctx, ctx.checkErr Z3_mk_bv2int(ctx.raw, bv.raw, signed))
+
+var iteDeclKind* {.threadvar.}: int
+  ## RFC-0005 S8ax. The `Z3_decl_kind` ordinal of an `ite`, read off a probe
+  ## term as `storeDeclKind` is; 0 until first read.
+
+proc iteKind(): int =
+  ## `iteDeclKind`, probed on first use (RFC-0016 WIN-F3b: Z3 names the
+  ## `ite` declaration `if`, so it is matched by kind, never by name).
+  if iteDeclKind == 0:
+    let pc = probeContext()
+    let it = ite(mkBoolVar(pc, "__f3b_ite_probe_c"),
+                 mkBoolVar(pc, "__f3b_ite_probe_a"),
+                 mkBoolVar(pc, "__f3b_ite_probe_b"))
+    iteDeclKind = ord(Z3_get_decl_kind(pc.raw,
+      Z3_get_app_decl(pc.raw, Z3_to_app(pc.raw, it.raw)))) + 1
+  iteDeclKind
+
+proc int2bvKind(): int =
+  ## The `Z3_decl_kind` ordinal of `int2bv`, probed (a term of the probe
+  ## context, so no run state: a kind is process-stable and the probe is
+  ## read once per `bvTermToZ3Int`). Z3 names the declaration `int2bv` on
+  ## 4.13.4 and `int_to_bv` on 5.1, so it is matched by kind, never by name.
+  let pc = probeContext()
+  let t = wrap[Z3AnyAst](pc, pc.checkErr Z3_mk_int2bv(pc.raw, 8,
+                                                      mkIntVar(pc, "__f3b_i2bv_probe").raw))
+  ord(Z3_get_decl_kind(pc.raw, Z3_get_app_decl(pc.raw, Z3_to_app(pc.raw, t.raw)))) + 1
+
+proc int2bvReadBack(ctx: Z3Context; bv: Z3AnyAst; W: int; signed: bool;
+                    i2bvKind, iteK: int;
+                    memo: var Table[int, Option[Z3Int]]): Option[Z3Int] =
+  ## RFC-0016 WIN-F3b. `bv2int` of `bv` pushed through its `ite`s onto each
+  ## `int2bv(t)` leaf, which reads back as `ite(lo <= t <= hi, t,
+  ## bv2int(int2bv(t)))`, `lo .. hi` the window of the read's signedness at
+  ## `W` bits. Inside the window the round trip is the identity (`int2bv`
+  ## is `t mod 2^W`, and the read maps the window onto itself); outside it
+  ## the leaf reads as it did. So the term equals the plain `bv2int` at
+  ## every value of every operand. `none` when no `int2bv` leaf is reached
+  ## (the plain read stands).
+  let id = astId(ctx, bv.raw)
+  if id in memo: return memo[id]
+  result = none(Z3Int)
+  if Z3_get_ast_kind(ctx.raw, bv.raw) == Z3_APP_AST:
+    let app = Z3_to_app(ctx.raw, bv.raw)
+    let n = Z3_get_app_num_args(ctx.raw, app)
+    let decl = Z3_get_app_decl(ctx.raw, app)
+    let kind = ord(Z3_get_decl_kind(ctx.raw, decl)) + 1
+    if kind == i2bvKind and n == 1:
+      let t = wrap[Z3Int](ctx, Z3_get_app_arg(ctx.raw, app, 0))
+      let (lo, hi) =
+        if signed: ("-" & $(1'u64 shl (W - 1)), $((1'u64 shl (W - 1)) - 1))
+        elif W == 64: ("0", $high(uint64))
+        else: ("0", $((1'u64 shl W) - 1))
+      let loT = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw, lo.cstring,
+                                                            ctx.checkErr Z3_mk_int_sort(ctx.raw)))
+      let hiT = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw, hi.cstring,
+                                                            ctx.checkErr Z3_mk_int_sort(ctx.raw)))
+      result = some(ite((t >= loT) and (t <= hiT), t,
+                        plainBv2Int(ctx, bv, W, signed)))
+    elif kind == iteK and n == 3:
+      let a = wrap[Z3AnyAst](ctx, Z3_get_app_arg(ctx.raw, app, 1))
+      let b = wrap[Z3AnyAst](ctx, Z3_get_app_arg(ctx.raw, app, 2))
+      let ra = int2bvReadBack(ctx, a, W, signed, i2bvKind, iteK, memo)
+      let rb = int2bvReadBack(ctx, b, W, signed, i2bvKind, iteK, memo)
+      if ra.isSome or rb.isSome:
+        let c = wrap[Z3Bool](ctx, Z3_get_app_arg(ctx.raw, app, 0))
+        result = some(ite(c,
+          (if ra.isSome: ra.get else: plainBv2Int(ctx, a, W, signed)),
+          (if rb.isSome: rb.get else: plainBv2Int(ctx, b, W, signed))))
+  memo[id] = result
+
+proc bvTermToZ3Int*[W: static int](bv: Z3BitVec[W], signed: bool): Z3Int =
+  ## `bv` as a Z3 Int, read as signed or unsigned (`plainBv2Int`, a numeral
+  ## folded).
+  ##
+  ## RFC-0016 WIN-F3b: a term whose `ite`s reach an `int2bv(t)` (an Int
+  ## value stored into a bit-vector slot: a variant's byte image, a field
+  ## of the off build) reads back with each such leaf as `t` inside the
+  ## read's window (`int2bvReadBack`), the same value. `r.x = s.len` moved
+  ## through a ref's image to `w`, then `r.w != s.len`, was `unknown` on Z3
+  ## 4.13.4 at the 250M query bound (`bv2int(int2bv(str.len s))` against
+  ## `str.len s`); read back, the query is `unsat` in 0.04 s there.
+  let ctx = bv.ctx
+  var memo = initTable[int, Option[Z3Int]]()
+  let top = wrap[Z3AnyAst](ctx, bv.raw)
+  if isNumeralAst(ctx, top.raw): return plainBv2Int(ctx, top, W, signed)
+  let rb = int2bvReadBack(ctx, top, W, signed, int2bvKind(), iteKind(), memo)
+  if rb.isSome: return rb.get
+  plainBv2Int(ctx, top, W, signed)
 
 proc bvToZ3Int*(sv: SymVal): Z3Int =
   ## Z3-level conversion of a typed BV SymVal to Z3Int. Used when a
@@ -2016,9 +2103,6 @@ proc constFalseStoreKeys*(ctx: Z3Context; arr: RawZ3Ast): Option[seq[RawZ3Ast]] 
     else:
       return none(seq[RawZ3Ast])
 
-var iteDeclKind* {.threadvar.}: int
-  ## RFC-0005 S8ax. The `Z3_decl_kind` ordinal of an `ite`, read off a probe
-  ## term as `storeDeclKind` is; 0 until first read.
 
 var intCellFactSeen* {.threadvar.}: HashSet[uint]
   ## RFC-0005 S8ax. The `select(base, idx)` terms `intCellRangeFacts` has
@@ -5555,6 +5639,21 @@ proc ofByteShift*(n: int): Z3BitVec[64] = mkBitVec[64](int64(n * 8))
 proc byteMask*(len: int): Z3BitVec[64] =
   if len >= 8: not mkBitVec[64](0'i64) else: mkBitVec[64]((1'i64 shl (len * 8)) - 1)
 
+proc lowBytes*(bits: Z3BitVec[64]; len: int): Z3BitVec[64] =
+  ## RFC-0016 WIN-F3b. The low `len` bytes of `bits` (`bits and byteMask(len)`),
+  ## `bits` itself for a whole cell: the mask of eight bytes is every bit, so
+  ## the `and` is the identity, and building it hid an `int2bv` leaf of `bits`
+  ## under a mask the solver folds only later (`bvTermToZ3Int`'s read-back).
+  if len >= 8: bits else: bits and byteMask(len)
+
+proc shlBytes*(bits: Z3BitVec[64]; n: int): Z3BitVec[64] =
+  ## `bits shl ofByteShift(n)`; `bits` for a zero shift (the identity).
+  if n == 0: bits else: bits shl ofByteShift(n)
+
+proc lshrBytes*(bits: Z3BitVec[64]; n: int): Z3BitVec[64] =
+  ## `bits.lshr ofByteShift(n)`; `bits` for a zero shift (the identity).
+  if n == 0: bits else: bits.lshr ofByteShift(n)
+
 proc normSlot*(v: SymVal; ty: IRType): SymVal =
   ## An Int-promoted slot (`svInt`: a literal, a `.len`) of the fixed-width
   ## int type `ty` as the bit-vector of its width, the representation the
@@ -5663,7 +5762,7 @@ proc placeBits*(v: SymVal; p: vl.Place): Option[Z3BitVec[64]] =
   else:
     let c = cellOf(normSlot(v, p.ty), p.ty)
     if c.isNone: return
-    some(c.get and byteMask(p.size))
+    some(lowBytes(c.get, p.size))
 
 proc imgWrite*(img: seq[Z3BitVec[64]]; off, size: int;
               bits: Z3BitVec[64]): seq[Z3BitVec[64]] =
@@ -5676,8 +5775,16 @@ proc imgWrite*(img: seq[Z3BitVec[64]]; off, size: int;
     let cell = at div 8
     let inCell = at mod 8
     let n = min(8 - inCell, off + size - at)
+    if n == 8:
+      # a whole cell: the old bytes and the old indeterminate mask are all
+      # replaced, so the cell is the bytes written (the general form below,
+      # with the identity mask and shifts folded)
+      result[cell] = lshrBytes(bits, at - off)
+      result[half + cell] = mkBitVec[64](0'i64)
+      at += n
+      continue
     let m = byteMask(n) shl ofByteShift(inCell)
-    let ins = ((bits.lshr ofByteShift(at - off)) shl ofByteShift(inCell)) and m
+    let ins = shlBytes(lshrBytes(bits, at - off), inCell) and m
     result[cell] = (result[cell] and (not m)) or ins
     result[half + cell] = result[half + cell] and (not m)
     at += n

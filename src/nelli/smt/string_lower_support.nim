@@ -1387,6 +1387,22 @@ proc renderLitEq(ctx: Z3Context; r: IntRender; s: string): Option[Z3Bool] =
   if r.width < 64: u = u and ((1'u64 shl r.width) - 1)
   some(rbool(ctx, checkedEq(ctx, r.v.raw, bvNumOwned(ctx, $u, r.width).raw)))
 
+proc fmtPadFill*(ctx: Z3Context; fill: char; w: int; bodyLen: Z3Int): Z3String =
+  ## RFC-0016 WIN-F3b (dfBare). The fill of `fmt`'s `{x:<w}` / `{x:>w}`
+  ## over a body of `bodyLen` bytes: `max(0, w - bodyLen)` bytes of `fill`
+  ## (never more than `w`; `bodyLen` is never negative), the prefix of a
+  ## `w`-byte literal at that count.
+  let count = mkInt(ctx, w) - bodyLen
+  let n = ite(count <= mkInt(ctx, 0), mkInt(ctx, 0),
+              ite(count >= mkInt(ctx, w), mkInt(ctx, w), count))
+  substr(mkString(ctx, repeat($fill, w)), mkInt(ctx, 0), n)
+
+proc fmtPadTerm*(body: Z3String; fill: char; w: int; right: bool): Z3String =
+  ## The padded text: the fill before `body` (`right`: right-aligned) or
+  ## after it. `catLitCmp` recognises this exact term by rebuilding it.
+  let pad = fmtPadFill(body.ctx, fill, w, strLenOf(body))
+  if right: concat(pad, body) else: concat(body, pad)
+
 proc catLitCmp*(a, b: Z3String; op: IRBinop): Option[Z3Bool] =
   ## RFC-0016 PRC-STRLIB-f (W-41f). `a op b` (`==`, `!=`) when one side is
   ## a literal and the other a concatenation (or one part) of literals,
@@ -1414,6 +1430,36 @@ proc catLitCmp*(a, b: Z3String; op: IRBinop): Option[Z3Bool] =
   var bail = false
   var work = 0
   var memo = initTable[string, Z3Bool]()
+  proc padOf(h: Z3String): Option[tuple[body: Z3String, fill: char, w: int,
+                                        right: bool]] =
+    ## `h` is `fmtPadTerm(body, fill, w, right)`, by rebuilding it.
+    if not isConcatApp(ctx, h.raw): return
+    let (_, parts) = unpackApp(h)
+    if parts.len != 2: return
+    let a = wrap[Z3String](ctx, parts[0].raw)
+    let b = wrap[Z3String](ctx, parts[1].raw)
+    for right in [true, false]:
+      let (pad, body) = if right: (a, b) else: (b, a)
+      if not isSubstrApp(ctx, pad.raw): continue
+      let (_, pa) = unpackApp(pad)
+      let u = wrap[Z3String](ctx, pa[0].raw)
+      if literalLen(u) < 1: continue
+      let ub = literalStringBytes(u)
+      if not ub.ok or ub.s.len > 64 or ub.s.count(ub.s[0]) != ub.s.len: continue
+      let rebuilt = fmtPadTerm(body, ub.s[0], ub.s.len, right)
+      if astId(ctx, rebuilt.raw) == astId(ctx, h.raw):
+        return some((body, ub.s[0], ub.s.len, right))
+
+  proc bodyEq(body: Z3String; s: string): Z3Bool =
+    ## `body == s`: the parts' comparison where it reads, else the string's.
+    inc work
+    if work > catLitMaxWork:
+      bail = true
+      return fl
+    let lit = mkString(ctx, s)
+    let o = catLitCmp(body, lit, bEq)
+    if o.isSome: o.get else: body == lit
+
   proc match(items: seq[Z3String]; off: int): Z3Bool =
     ## `items[0] ++ items[1] ++ ... == L[off ..]`
     if bail: return fl
@@ -1437,7 +1483,31 @@ proc catLitCmp*(a, b: Z3String; op: IRBinop): Option[Z3Bool] =
       for l in 0 .. L.len - off:
         result = result or
           ((h == mkString(ctx, L[off ..< off + l])) and match(rest, off + l))
-    if isConcatApp(ctx, h.raw):
+    if isConcatApp(ctx, h.raw) and padOf(h).isSome:
+      # RFC-0016 WIN-F3b. A padded body (`fmtPadTerm`): its fill count is
+      # `max(0, w - len(body))`, and `len(body)` is read off the slice the
+      # body equals, so each split of the literal is a ground fact (the
+      # body's own value comparison, the fill's bytes, the count) and the
+      # body's length is never put to the solver. Exact: every split of the
+      # literal into fill, body and the rest is tried.
+      let (body, fill, w, right) = padOf(h).get
+      sawValue = true
+      result = fl
+      if right:
+        for k in 0 .. w:
+          if off + k > L.len or (k > 0 and L[off + k - 1] != fill): break
+          for m in 0 .. L.len - off - k:
+            if k != max(0, w - m): continue
+            result = result or (bodyEq(body, L[off + k ..< off + k + m]) and
+                                match(rest, off + k + m))
+      else:
+        for m in 0 .. L.len - off:
+          let k = max(0, w - m)
+          if off + m + k > L.len: continue
+          if L[off + m ..< off + m + k] != repeat($fill, k): continue
+          result = result or (bodyEq(body, L[off ..< off + m]) and
+                              match(rest, off + m + k))
+    elif isConcatApp(ctx, h.raw):
       let (_, parts) = unpackApp(h)
       var next: seq[Z3String]
       for p in parts: next.add wrap[Z3String](ctx, p.raw)

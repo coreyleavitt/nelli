@@ -154,10 +154,9 @@ suite "W-36n (1): a tuple element by cmp":
     check pinFind(tu4s, tLabel("hit")).status == sxSat
     check pinFind(tu5, tLabel("hit")).status == sxSat
     check pinFind(tu5s, tLabel("hit")).status == sxUnsat
-  test "a string field at a free length: the refutation exact, the witness a named budget":
+  test "a string field at a free length: the refutation and the witness exact":
     check pinFind(tus1, tLabel("hit")).status == sxUnsat
-    pinDecline(tus1s, cellKey(axBuild, "algorithm.sorted/stringTuple/witness"),
-               beSolverUndef, needle = "seqQueryRLimit")
+    check pinFind(tus1s, tLabel("hit")).status == sxSat
   test "a float field off the NaN path: the model":
     check pinFind(tf1, tLabel("hit")).status == sxSat
     check pinFind(tf1u, tLabel("hit")).status == sxUnsat

@@ -13253,11 +13253,21 @@ proc fmtRepeat(fill: char; w: int; k: IRExpr): IRExpr =
             mkBinop(bSub, k, mkIntLit(1))])
 
 proc fmtPadded(body: IRExpr; toFill: IRExpr; w: int; align, fill: char;
-               intDefault: bool; preamble: var seq[IRStmt]): IRExpr =
+               intDefault: bool; preamble: var seq[IRStmt];
+               byLen = false): IRExpr =
   ## `body` with `toFill` (`w` minus its width) fill bytes added, as
   ## strformat's `formatInt` tail (`intDefault`: right-aligned unless `<` or
   ## `^`, the latter raising `RangeDefect` when `toFill` is negative) or its
   ## `alignString` (left-aligned unless `>` or `^`) lays them.
+  ## RFC-0016 WIN-F3b. `byLen`: `toFill` is `w - len(body)` in bytes (the
+  ## float and integer layouts), so a left or right alignment is the
+  ## `fmtPad:` text (`fmtPadTerm`), whose fill count a comparison with a
+  ## literal reads off the slice the body equals; `^` keeps the fill terms.
+  if byLen and align != '^':
+    let left = align == '<' or (align == '\0' and not intDefault)
+    return mkStrOp(iekStrConcat,
+      "fmtPad:" & (if left: "L" else: "R") & ":" & $w & ":" & $ord(fill),
+      @[body])
   if align == '<' or (align == '\0' and not intDefault):
     mkStrOp(iekStrConcat, "&", @[body, fmtRepeat(fill, w, toFill)])
   elif align == '^':
@@ -13516,7 +13526,8 @@ proc formatFloatText(n: NimNode; spec: StandardFormatSpecifier;
     let aligned = freshSynth(ctx, "fmtFltAligned")
     let align = if spec.align == '\0': '>' else: spec.align
     preamble.add mkLet(aligned, strTy,
-      fmtPadded(mkVar(f), toFill, w, align, fill, false, preamble))
+      fmtPadded(mkVar(f), toFill, w, align, fill, false, preamble,
+                byLen = true))
     res = mkVar(aligned)
   res
 
@@ -14073,7 +14084,8 @@ proc parseFormatValue(n: NimNode; recvName: string;
       let aligned = freshSynth(ctx, "fmtAligned")
       let align = if spec.align == '\0': '>' else: spec.align
       preamble.add mkLet(aligned, strTy,
-        fmtPadded(mkVar(r), toFill, w, align, spec.fill, true, preamble))
+        fmtPadded(mkVar(r), toFill, w, align, spec.fill, true, preamble,
+                  byLen = true))
       res = mkVar(aligned)
     return mkAssign(recvName, mkStrOp(iekStrConcat, "&",
                                       @[mkVar(recvName), res]))

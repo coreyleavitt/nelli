@@ -2305,6 +2305,14 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     # strArgs = [lhs, rhs].
     # RFC-0016 PRC-CTR (W-38): the left operand may be a char too
     # (`'c' & s`), the 1-byte string, as on the right.
+    if e.strOp.startsWith("fmtPad:"):
+      # RFC-0016 WIN-F3b. `fmt`'s float and integer width: the body with
+      # `max(0, w - len(body))` fill bytes after (`L`) or before it
+      # (`R`), strOp `fmtPad:<L|R>:<w>:<fill byte>`, strArgs = [body].
+      let f = e.strOp.split(':')
+      let body = needleAsStr(lowerStrOperand(env, e.strArgs[0]), "fmtPad")
+      return SymVal(kind: svString, strBuf: sbOwned,
+        str: fmtPadTerm(body, char(parseInt(f[3])), parseInt(f[2]), f[1] == "R"))
     let l = lowerStrOperand(env, e.strArgs[0])
     let lStr = needleAsStr(l, "iekStrConcat")
     # RFC-0005 S8p: the right operand may be a char (`s.add('z')`), the

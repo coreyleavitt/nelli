@@ -2144,6 +2144,11 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 1020
     # RFC-0016 WIN-F3f (1020->1022): a bodiless `importcpp` or `dynlib` `{.symexOpaque.}` callee is observed too. Verdicts change (sxUnknown -> sxSat).
     check parseInt(symexWalkerVersion) >= 1022
+    ## RFC-0016 WIN-F6 (1004->1014): the follow walk of a `while` exits on the
+    ## guard after the unwind bound.
+    ## RFC-0016 WIN-F6 (1014->1015): a guard or signbit leaf over a non-ground
+    ## fmod circuit is simplified with the circuit read as a fresh constant.
+    check parseInt(symexWalkerVersion) >= 1015
     # RFC-0016 WIN-F3b (1026->1028): a float or integer width is the `fmtPad:` text, whose fill count a comparison with a literal reads off the slice the body equals. The same values, a different query.
     check symexWalkerVersion == "1028"
 

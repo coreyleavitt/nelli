@@ -2299,6 +2299,9 @@ when defined(symexQueryStats):
     step*:   string
     status*: string
     units*:  int
+    slices*: int  ## RFC-0016 INT-138: on a `"restart"` entry, the slices the
+                  ## rest phase ran (`restartSlices`); 0 on every other
+    seed*:   int  ## and the seed of the slice that decided (-1: none did)
   var symexStepStats* {.threadvar.}: seq[SymexStepStat]
     ## RFC-0005 S8bp. Every `checkCapped` step's search, in call order.
     ## Reset it yourself before a measured region.
@@ -4531,7 +4534,12 @@ proc eqsSplitFirst*(rlimit: uint): uint =
   ## bound cannot overflow.
   rlimit - (rlimit div eqsSplitShare.den) * (eqsSplitShare.den - eqsSplitShare.num)
 
-var ownSolverMeta* {.threadvar.}: Table[pointer, tuple[cap: uint, seqSearch, fmod, smt: bool]]
+type OwnSolverMeta* = tuple[cap: uint, seqSearch, fmod, smt, nia, seqTheory: bool]
+  ## RFC-0016 INT-138: `nia`, the solver runs the `naQfnia` arm, and
+  ## `seqTheory`, the sequence theory is on (`querySolver`): what a restart
+  ## slice of the rest phase is built with (`ownContextCheck`).
+
+var ownSolverMeta* {.threadvar.}: Table[pointer, OwnSolverMeta]
   ## RFC-0016 S8ci / HANG-1. What `ownContextCheck` needs to know of each
   ## `ownContextSolver` solver not yet checked, keyed by the solver, in one
   ## record: `cap`, the whole bound (`0` none; the solver itself carries only
@@ -4630,7 +4638,8 @@ proc ownContextSolver*(ctx: Z3Context; roots: openArray[Z3Bool];
     cap = bound
   if cap != 0'u or seqSearch or fmod:
     ownSolverMeta[cast[pointer](result)] = (cap: cap, seqSearch: seqSearch,
-                                            fmod: fmod, smt: smt)
+      fmod: fmod, smt: smt, nia: arm.isSome and arm.get == naQfnia,
+      seqTheory: seqTheory)
 
 when defined(symexTestInjectWalkerFault):
   proc injectedSolveFaultTerms*(s: Z3Solver): seq[Z3Bool] =
@@ -4639,6 +4648,86 @@ when defined(symexTestInjectWalkerFault):
     result = @[mkBool(s.ctx, true)]
     raise newException(ValueError,  # [raise-audited: category-c: test-injection-only (compiled out of every normal build; only present under -d:symexTestInjectWalkerFault, wired for the batch 8 own-context solve test)]
       "batch 8 synthetic swallowed solve fault (symexTestInjectWalkerFault)")
+
+proc spentIn(st: Z3Stats): uint =
+  ## A solver's `rlimit count`: its context's whole step count.
+  if not st.contains("rlimit count"): 0'u
+  elif st.isInt("rlimit count"): uint(st.getInt("rlimit count"))
+  else: uint(st.getFloat("rlimit count"))
+
+proc lubyTerm*(i: int): int =
+  ## The `i`-th term (from 0) of Luby, Sinclair and Zuckerman's universal
+  ## sequence 1, 1, 2, 1, 1, 2, 4, 1, 1, 2, 1, 1, 2, 4, 8, ...
+  var x = i + 1
+  while true:
+    var k = 1
+    while (1 shl k) - 1 < x: inc k
+    if x == (1 shl k) - 1: return 1 shl (k - 1)
+    x -= (1 shl (k - 1)) - 1
+
+const restartUnitDiv* = 2'u
+  ## RFC-0016 INT-138. The restart schedule's unit is the rest of the bound
+  ## over this (`restartSlices`): at R/2 the 4.13.4 fresh seed-0 decision of
+  ## `1022117` (43,384 units) falls inside the first slice and a second,
+  ## independent draw follows; at R/4 (31,250) it does not.
+
+proc restartSlices(s: Z3Solver; rest: uint; seqTheory, smt: bool):
+    tuple[status: Z3Status, units: uint] =
+  ## RFC-0016 INT-138. The rest phase of a `naQfnia` own-context search
+  ## whose first share ran out (`ownContextCheck`), as a truncated Luby
+  ## restart schedule over `rest` units: slice k runs `s`'s assertions,
+  ## translated as one vector into a fresh context of its own (as
+  ## `ownContextSolver`), on the same arm, under `random_seed` k with the
+  ## cheap equality search off, for `lubyTerm(k)` units of `rest div
+  ## restartUnitDiv`; the last slice takes what is left, so the slices
+  ## spend at most `rest`. A slice that decides ends the schedule, and `s`
+  ## takes its solver (`swap`: the caller reads the model, the reason and
+  ## the statistics from the solver it passed, and they are the deciding
+  ## slice's). A slice the clock or a cancel ended short of its units ends
+  ## it undecided; one that stops undecided otherwise (its units spent, or
+  ## incomplete) moves on.
+  ## `units` is every slice's whole step count.
+  let u = max(1'u, rest div restartUnitDiv)
+  let asserts = s.getAssertions()
+  var left = rest
+  var k = 0
+  var decidedBy = -1
+  result.status = zsUnknown
+  while left > 0'u:
+    var budget = min(uint(lubyTerm(k)) * u, left)
+    if left - budget < u: budget = left
+    let prev = currentContext()
+    let own = newContext()
+    setCurrentContext(prev)
+    let v = newAstVector(s.ctx)
+    for a in asserts: v.add toAnyAst(a)
+    let made = translate(v, own)
+    var roots = newSeq[Z3Bool](asserts.len)
+    for i in 0 ..< asserts.len: roots[i] = wrap[Z3Bool](own, made[i])
+    var slice = querySolver(own, roots, budget, seqTheory, false, some(naQfnia))
+    let p = newParams(own)
+    p.set("random_seed", uint(k))
+    if smt: p.set("smt.arith.propagate_eqs", false)
+    slice.setParams(p)
+    let r = solveBounded(slice)
+    let used = spentIn(slice.getStatistics())
+    result.units += used
+    left -= min(left, budget)
+    inc k
+    if r != zsUnknown:
+      result.status = r
+      decidedBy = k - 1
+      swap(s[], slice[])
+      break
+    # Short of its units, the clock or a cancel ends the schedule (a slice
+    # that spent its units reports `canceled` too, and goes on).
+    if used < budget:
+      let why = slice.reasonUnknown()
+      if why == "timeout" or why == "canceled": break
+  when defined(symexQueryStats):
+    symexStepStats.add SymexStepStat(step: "restart", status: $result.status,
+                                     units: int(result.units), slices: k,
+                                     seed: decidedBy)
 
 proc ownContextCheck*(s: Z3Solver;
                      assumptions: openArray[Z3Bool] = []): Z3Status =
@@ -4672,6 +4761,30 @@ proc ownContextCheck*(s: Z3Solver;
   ## still was. At seven eighths `r4_strip` runs 82.0 s / 81.6 s against the
   ## unsplit 108.2 s / 107.5 s and S8bm's 84.0 s / 83.8 s (eos, Z3 5.1, side
   ## by side, 2 reps; units unchanged).
+  ##
+  ## RFC-0016 INT-138. On the `naQfnia` arm, with no assumptions, the rest
+  ## is a truncated Luby restart schedule (`restartSlices`): fresh own
+  ## contexts, slice k under `random_seed` k, the equality search off as
+  ## above, R/2 then R/2 for the R the first share left. Nonlinear search
+  ## run times are heavy-tailed (Gomes, Selman and Kautz 1998/2000), and
+  ## randomised restarts cure such a tail within a log factor of the best
+  ## fixed cutoff (Luby, Sinclair and Zuckerman 1993) only when the runs
+  ## are independent: a re-check of the same solver is not (its context's
+  ## history moves the search; 4.13.4, `1022117`: one solver re-checked at
+  ## seed 5 decides in 79,463 units where a fresh one at 125k does not), so
+  ## each slice is a context of its own. Measured over every capped
+  ## `naQfnia` check of 20 suites on Z3 5.1 and 4.13.4, no verdict was
+  ## decided in the same-solver rest phase, so the first share, which keeps
+  ## every verdict reached past three quarters of the bound, is untouched;
+  ## the fresh seed-0 slice decides 4.13.4's `bvIntForm` step of
+  ## `x * y == 1022117` in 43,384 units. The deciding slice's solver is
+  ## swapped into `s`, so a caller's `s.model()`, `reasonUnknown` and
+  ## statistics are the deciding search's; the model is translated back and
+  ## validated as any other. Under assumptions the rest stays on `s` (a
+  ## caller compares the unsat core with its own assumption terms, which a
+  ## slice's context does not hold). The verdict is a function of the
+  ## query, the bound and the Z3 version (the seeds are fixed), and every
+  ## slice's units are charged; the total is at most the bound.
   when defined(symexTestInjectWalkerFault):
     # RFC-0005 batch 8 fault injection (compiled out of every normal build):
     # a query over a parameter named for the shape raises, as `extractLeaf`'s
@@ -4687,27 +4800,31 @@ proc ownContextCheck*(s: Z3Solver;
       discard held
   result = solveBounded(s, assumptions)
   var st = s.getStatistics()
-  proc spentIn(st: Z3Stats): uint =
-    if not st.contains("rlimit count"): 0'u
-    elif st.isInt("rlimit count"): uint(st.getInt("rlimit count"))
-    else: uint(st.getFloat("rlimit count"))
-  var meta: tuple[cap: uint, seqSearch, fmod, smt: bool]
+  var meta: OwnSolverMeta
   let known = ownSolverMeta.pop(cast[pointer](s), meta)
   # RFC-0016 PRC-41b: a tactic solver (`fmodPipeline`) gives no unsat core,
   # so an UNSAT under assumptions cannot say which it needed: undecided.
   if known and meta.fmod and assumptions.len > 0 and result == zsUnsat:
     result = zsUnknown
+  var sliceUnits = 0'u
   if known and meta.cap != 0'u and result == zsUnknown:
     let spent = spentIn(st)
     if spent >= eqsSplitFirst(meta.cap) and spent < meta.cap:
-      let rest = newParams(s.ctx)
-      rest.set("rlimit", meta.cap - spent)
-      if meta.smt: rest.set("smt.arith.propagate_eqs", false)
-      s.setParams(rest)
       when defined(symexQueryStats): inc symexEqsSplits
-      result = solveBounded(s, assumptions)
-      st = s.getStatistics()
-  var units = spentIn(st)
+      if meta.nia and assumptions.len == 0:
+        # RFC-0016 INT-138: the rest as fresh-context restart slices.
+        let r = restartSlices(s, meta.cap - spent, meta.seqTheory,
+                               meta.smt)
+        result = r.status
+        sliceUnits = r.units
+      else:
+        let rest = newParams(s.ctx)
+        rest.set("rlimit", meta.cap - spent)
+        if meta.smt: rest.set("smt.arith.propagate_eqs", false)
+        s.setParams(rest)
+        result = solveBounded(s, assumptions)
+        st = s.getStatistics()
+  var units = spentIn(st) + sliceUnits
   ownContextRawUnits += int(units)
   if known and meta.seqSearch and units >= seqSearchUnitsFloor:
     units *= seqSearchUnitWeight   # RFC-0016 HANG-1, see `seqSearchUnitWeight`

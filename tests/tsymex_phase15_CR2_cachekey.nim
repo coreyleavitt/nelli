@@ -2178,7 +2178,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## `=copy`, a redefinition first `=sink`; a closure regrow past the entry
     ## length lands in the buffer the call left).
     check parseInt(symexWalkerVersion) >= 1032
-    check symexWalkerVersion == "1032"
+    ## RFC-0016 INT-138 (1032->1033: the rest of a naQfnia search past the
+    ## S8ci first share is a truncated Luby restart over fresh own contexts).
+    check parseInt(symexWalkerVersion) >= 1033
+    check symexWalkerVersion == "1033"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

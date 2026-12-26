@@ -444,7 +444,7 @@ run_one() {
 . scripts/mem-sched.sh
 mem_table_load "${NELLI_PEAK_RSS_TABLE:-scripts/ci-suite-peak-rss.tsv}"
 mem_budget="$(mem_budget_mb)"
-echo "sweep: memory budget ${mem_budget} MB (0 = unlimited), ${#MEM_EST[@]} measured tests, unknown tests estimated at ${MEM_MAX} MB, -j $jobs" >&2
+echo "sweep: memory budget ${mem_budget} MB (0 = unlimited), ${#MEM_EST[@]} measured tests, unknown tests estimated at the whole budget (run alone), -j $jobs" >&2
 
 {
   for f in "${run_set[@]}"; do

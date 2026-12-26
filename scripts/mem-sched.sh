@@ -23,28 +23,38 @@
 #     never starved by a stream of small ones. With nothing running the head
 #     always starts, so the loop cannot deadlock.
 #
-# Estimates: the table's value for the test; a test the table lacks counts at
-# the table's maximum (conservative: an unmeasured test is a new or heavy
-# one). With no table every estimate is 0 and only -j limits.
+# Estimates: the table's value for the test, which is the peak of the SUM of
+# RSS over the test's whole process tree (nim, the gcc/cc1 workers, then the
+# test binary; scripts/peak-rss.py, scripts/ci-mem-sampler.sh). A test the
+# table lacks counts at the whole budget, so it runs ALONE. Run 52018862803:
+# unknown tests were admitted at the table maximum (4017 MB) and two of them
+# measured 10.9 GB (k20_probes) and 10.0 GB (hrv13h_mappedtbl); the maximum of
+# a table built from the tests that happened to finish says nothing about one
+# that has not been measured, and the survivors of a kill are the light ones.
+# With no table every estimate is 0 and only -j limits.
 #
 # Budget (mem_budget_mb): MemTotal (or the cgroup limit if smaller) minus a
-# reserve. The reserve defaults to 2560 MB, from two measurements of run
-# 52016067823: the idle runner already holds used=898..1298MB at shard start
-# (agent, sampler, checkout), and the table records the peak of the LARGEST
-# single process, so the C compiler running under a live nim process (~1.25 GB
-# for a large generated file) is not in the estimate. NELLI_MEM_RESERVE_MB
-# overrides the reserve; NELLI_MEM_BUDGET_MB sets the budget outright.
+# reserve of 1445 MB, taken from the sampler logs of runs 52016067823 and
+# 52018862803 (10 shard logs, ~2600 samples): the idle runner holds
+# used=859..1002 MB at steady state and 1340 MB in the first sample of a
+# shard (agent, sampler, checkout); the largest process outside any test is the
+# apport coredump handler at 105 MB (the runner agent 192 MB and provjobd
+# 119 MB are already inside the idle figure). 1340 + 105 = 1445. The compiler
+# running under nim is NOT part of the reserve: the per-test estimate is a
+# tree sum and already includes it. NELLI_MEM_RESERVE_MB overrides the reserve;
+# NELLI_MEM_BUDGET_MB sets the budget outright.
 #
 # Usage: sourced by sweep.sh. `scripts/mem-sched.sh --self-test` checks the
 # scheduler against a fake runner.
 
 declare -gA MEM_EST=()
 MEM_MAX=0
+MEM_UNKNOWN=0           # estimate of a test the table lacks; set by mem_schedule
 
 # mem_table_load FILE: fill MEM_EST (test stem -> MB) and MEM_MAX.
 mem_table_load() {
   local f="$1" name mb
-  MEM_EST=(); MEM_MAX=0
+  MEM_EST=(); MEM_MAX=0; MEM_UNKNOWN=0
   [ -r "$f" ] || return 0
   while IFS=$'\t' read -r name mb; do
     case "$name" in ''|'#'*) continue ;; esac
@@ -52,18 +62,21 @@ mem_table_load() {
     MEM_EST["$name"]="$mb"
     [ "$mb" -gt "$MEM_MAX" ] && MEM_MAX="$mb"
   done < "$f"
+  MEM_UNKNOWN="$MEM_MAX"
   return 0
 }
 
-# mem_est_mb FILE: the estimate for a tests/<stem>.nim path or a stem.
+# mem_est_mb FILE: the estimate for a tests/<stem>.nim path or a stem; a test
+# the table lacks counts at MEM_UNKNOWN (the whole budget once mem_schedule has
+# run; the table maximum before, and 0 with no table).
 mem_est_mb() {
   local n="${1##*/}"; n="${n%.nim}"
-  printf '%s' "${MEM_EST[$n]:-$MEM_MAX}"
+  printf '%s' "${MEM_EST[$n]:-$MEM_UNKNOWN}"
 }
 
 # mem_budget_mb: print the budget in MB.
 mem_budget_mb() {
-  local total cg reserve="${NELLI_MEM_RESERVE_MB:-2560}"
+  local total cg reserve="${NELLI_MEM_RESERVE_MB:-1445}"
   if [ -n "${NELLI_MEM_BUDGET_MB:-}" ]; then printf '%s' "$NELLI_MEM_BUDGET_MB"; return; fi
   total=$(awk '/^MemTotal:/ { printf "%d", $2 / 1024 }' /proc/meminfo 2>/dev/null)
   [ -n "$total" ] || { printf '0'; return; }          # unknown host: no memory limit
@@ -87,6 +100,9 @@ mem_schedule() {
   local jobs="$1" budget="$2" runner="$3"
   local -a B=() F=() T=() E=() started=()
   local b f t i n=0
+  # A test with no measurement counts at the whole budget (runs alone); with
+  # no memory rule or no table it counts 0.
+  if [ "$budget" -gt 0 ] && [ "${#MEM_EST[@]}" -gt 0 ]; then MEM_UNKNOWN="$budget"; else MEM_UNKNOWN=0; fi
   while IFS= read -r -d '' b && IFS= read -r -d '' f && IFS= read -r -d '' t; do
     B+=("$b"); F+=("$f"); T+=("$t"); E+=("$(mem_est_mb "$f")"); started+=(0); n=$((n + 1))
   done
@@ -178,6 +194,31 @@ mem_sched_self_test() {
   viol=$(awk '$1=="S"{s+=$3; if(s>100)print "over " $2} $1=="E"{s-=$3}' "$ev")
   [ -z "$viol" ] || { echo "FAIL heavy-head: $viol"; fail=1; }
   [ "$(printf '%s\n' "$out" | grep -c '^0 ')" -eq 6 ] || { echo "FAIL: heavy-head set incomplete"; fail=1; }
+  # An unmeasured test counts at the whole budget and runs alone: neither
+  # does anything start beside it, nor does it start beside anything. Budget
+  # 100, so UNKNOWN estimates 100 (the table maximum is only 150, and a
+  # maximum of measured tests is no bound on an unmeasured one).
+  : > "$ev"
+  mem_table_load "$tbl"
+  out="$(for n in SMALL SMALL2 NEWTEST C D SMALL; do printf 'c\0tests/%s.nim\0900\0' "$n"; done | mem_schedule 4 100 fake_run)"
+  [ "$(printf '%s\n' "$out" | grep -c '^0 ')" -eq 6 ] || { echo "FAIL: unknown set incomplete"; fail=1; }
+  # fake_run runs in the scheduler's subshell and logs the estimate it was admitted at.
+  [ "$(awk '$1=="S" && $2 ~ /NEWTEST/ { print $3 }' "$ev")" = 100 ] || { echo "FAIL: unknown not admitted at the budget (100)"; fail=1; }
+  viol=$(awk '$1=="S"{ if ($2 ~ /NEWTEST/) { if (cnt != 0) print "unknown-started-beside-others"; unk=1 }
+                       else if (unk) print "started-beside-unknown " $2
+                       cnt++ }
+              $1=="E"{ cnt--; if ($2 ~ /NEWTEST/) unk=0 }' "$ev")
+  [ -z "$viol" ] || { echo "FAIL unknown-alone: $viol"; fail=1; }
+  # The estimate a test is admitted at must be its whole process tree, not the
+  # largest single process: two 150 MB children of one command sum to over 260 MB, one alone is ~160.
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -I scripts/peak-rss.py "$dir/rss" python3 -c "
+import subprocess, time
+ps = [subprocess.Popen(['python3', '-c', 'b = bytearray(150 << 20); import time; time.sleep(1.5)']) for _ in range(2)]
+[p.wait() for p in ps]"
+    local kb; kb=$(cat "$dir/rss" 2>/dev/null || echo 0)
+    [ "$kb" -ge 260000 ] || { echo "FAIL tree-sum peak $kb kB (two 150 MB children)"; fail=1; }
+  fi
   rm -rf "$dir"
   if [ "$fail" -eq 0 ]; then echo "mem-sched self-test: ok"; return 0; fi
   return 1

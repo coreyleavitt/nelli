@@ -2157,6 +2157,8 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 1033
     # RFC-0016 PRC-41b, the binade refinement (994->1036): a refuted abstraction point is refined to its binade pair, where fmod is a d-step circuit, and the exact query asked there before the point is blocked; x > 1e20 and x mod 7.0 == 1.0 is decided in the hook's first round. Verdicts change (sxUnknown -> trusted sxSat).
     check parseInt(symexWalkerVersion) >= 1036
+    # RFC-0016 INT-43 (994->1032, a placeholder number): every own-context solver is built from an explicit tactic with no memory or wall-clock stage (`nelli/smt/pipeline`), so a solve's units no longer follow the process's Z3 memory. Verdicts and unit counts change; key bytes do not.
+    check parseInt(symexWalkerVersion) >= 1032
     check symexWalkerVersion == "1036"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

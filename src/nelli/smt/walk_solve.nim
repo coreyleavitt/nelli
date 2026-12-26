@@ -53,6 +53,7 @@ import ./regex_parser
 import ./z3check
 import ./heap_model
 import ./string_lower_support
+import ./pipeline
 import ./runtime_strings
 from std/importutils import privateAccess
 privateAccess(RawWitness)     ## its fields stay private to walk_types (see its header)
@@ -4237,36 +4238,6 @@ proc mergeMemberships*(ctx: Z3Context; roots: openArray[Z3Bool]):
       outs.add b
     result.add(if not changed: r else: wrap[Z3Bool](ctx, andOf(outs).raw))
 
-var theoryFreeNeedsSimple* {.threadvar.}: tuple[ready: bool, simple: bool]
-  ## RFC-0005 S8r. Whether `querySolver`'s `seqTheory = false` must use
-  ## Z3's simple solver: probed once per thread against the linked Z3
-  ## (`theoryFreeSimple`).
-
-proc theoryFreeSimple*(): bool =
-  ## RFC-0005 S8r. True when the linked Z3's default solver ignores
-  ## `smt.string_solver = none` set as a solver parameter. Z3 4.13.4 (the
-  ## symex-mingw leg's build) does: its default (combined) solver keeps the
-  ## sequence theory, so `checkCapped`'s step 1b ran the UNCAPPED string
-  ## query -- the search `maxSeqLen` exists to avoid, which does not poll
-  ## `rlimit` -- and on `tsymex_163rev_intoffset_range` it grew past 10 GB
-  ## (the corpus shard 2 runner loss since S8k). Z3 5.1's default solver
-  ## honours the parameter; the simple solver honours it on both. Probe:
-  ## `str.len(x) < 0` is UNSAT only under the sequence theory's length
-  ## axiom, so a theory-free solver answers SAT.
-  if not theoryFreeNeedsSimple.ready:
-    let ctx = probeContext()   # RFC-0005 S8bp
-    let x = mkStringVar(ctx, "__s8r_theory_free_probe")
-    let lenX = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_seq_length(ctx.raw, x.raw))
-    let s = newSolver(ctx)
-    let p = newParams(ctx)
-    p.set("rlimit", 100_000'u)
-    p.set("random_seed", 0'u)
-    p.set("smt.string_solver", "none")
-    s.setParams(p)
-    s.add lenX < mkInt(ctx, 0)
-    theoryFreeNeedsSimple = (ready: true, simple: s.check() != zsSat)
-  theoryFreeNeedsSimple.simple
-
 const stallBackstopMs* {.intdefine: "nelliStallBackstopMs".} = 600_000
   ## RFC-0016 INT-57. The solver stall backstop: the wall-clock bound, in
   ## milliseconds, on the step-bounded solves (`rlimit` non-zero) of ONE run
@@ -4476,14 +4447,21 @@ proc querySolver*(ctx: Z3Context; roots: openArray[Z3Bool];
   ## none`): every string / seq operation Z3's rewriter does not evaluate
   ## is an uninterpreted function, so the query's models are a SUPERSET of
   ## the real ones -- its UNSAT is the query's own, and it never searches
-  ## for a string at all. RFC-0005 S8r: on a Z3 whose default solver
-  ## ignores that parameter (4.13.4, `theoryFreeSimple`) it runs on the
-  ## simple solver, which honours it.
+  ## for a string at all. RFC-0016 INT-43: the solver is built from
+  ## `nelliDefaultPipeline` (`nelli/smt/pipeline`), the default tactic with
+  ## no memory or wall-clock stage, so the units are a function of the query
+  ## and the Z3 version; `seqTheory = false` is `string_solver = none` on
+  ## its `smt` stage, honoured on 5.1 and 4.13.4 alike (it replaces S8r's
+  ## simple solver).
+  ## INT-43 slice 2c (arms parked in `nelli/smt/pipeline`): the qfnia
+  ## `nla2bv` SAT arm is restored (it gains a Z3 5.1 verdict); the qflia
+  ## ilp, pb, quasi-pb and bounded arms are not: restoring quasi-pb (the
+  ## only one any of the 28 inventory suites reaches) changed no verdict on
+  ## either Z3, so a restored arm would be dormant.
   ## RFC-0016 PRC-41b: `fmod` (an `fmodBits` circuit and no sequence term)
   ## runs on `fmodPipeline`.
   result = if fmod: newSolverFromTactic(ctx, fmodPipeline(ctx))
-           elif not seqTheory and theoryFreeSimple(): newSimpleSolver(ctx)
-           else: newSolver(ctx)
+           else: newSolverFromTactic(ctx, nelliDefaultPipeline(ctx, seqTheory))
   let solverParams = newParams(ctx)
   solverParams.set("rlimit", rlimit)
   # RFC-0005 S8bu: and the run's wall-clock backstop (`queryTimeoutMs`).
@@ -4578,8 +4556,9 @@ proc ownContextSolver*(ctx: Z3Context; roots: openArray[Z3Bool];
   ## RFC-0016 S8ci: the roots are translated as one vector (one cache), so
   ## the query's terms are made in the new context in Z3's own translation
   ## order, a function of the query alone. The order moves the search, so
-  ## the units as well as the wall time a unit costs (and the units follow
-  ## the process's Z3 memory too, RFC-0016 S8cj). Three orders were
+  ## the units as well as the wall time a unit costs (the units no longer
+  ## follow the process's Z3 memory: RFC-0016 INT-43, `nelli/smt/pipeline`).
+  ## Three orders were
   ## measured over 54 (suite, Z3) cells, the heaviest solver-bound tsymex
   ## suites on Z3 5.1 and 4.13.4: S8by's (the roots in order, each term's
   ## arguments last to first) 1,992.7M Z3 units; the walk context's
@@ -8750,7 +8729,7 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     extractionErrors, unknownExnWarnings, ptrLeafAims,
     symexTargetSolveStats, ownContextUnits, ownContextRawUnits, symexZ3CallCount, satModels,
     seqCapDeclKinds, byteDomainKinds, deepTermsLeftAlone,
-    theoryFreeNeedsSimple, queryTimeoutMsCur, nativeStackCutFlag,
+    queryTimeoutMsCur, nativeStackCutFlag,
     queryTimedOutFlag, walkerWorkBase, walkUnitsBase, walkRLimitCur,
     walkWorkExhausted, tailUnitsCeil, tailWorkExhausted, tailUnitsRun,
     intDivDeclKinds, int2bvDeclKind, eqDeclKind, ctxPruneLog,

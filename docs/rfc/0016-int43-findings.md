@@ -139,6 +139,14 @@ Findings:
    passes on CI because 5.1's figure for this walk happens not to move
    between the regimes the test reaches, so the pin is regime-sensitive on
    one Z3 and not the other. Same fix.
+   [SUPERSEDED] (correction, INT-43 2c session 5: this is not a memory regime. 786,490 predates
+      HANG-1 (dacf81aa), which charged raw sequence-search units at
+      `seqSearchUnitWeight` = 16 and re-pinned only the 5.1 line. 5,992,405 - 786,490
+      = 15 x 347,061: the 16x charge on 347,061 raw units. eos A/B, Z3 4.13.4 c:
+      i43g-prehang1 (dacf81aa^) passes 786,490; i43g-hang1 (dacf81aa) gives
+      5,992,405. Explicit pipeline: 5,875,054.)
+   The 7.6x is the HANG-1 weight, not a memory regime; the leak fix
+   does not change line 290.
 
 ## 4. Design: what a budget verdict may depend on
 
@@ -215,8 +223,8 @@ are not budget work (sections 2 and 3.3) filed as their own rows.
    Z3s, c and cpp): with no leak the process never crosses the line
    during suite (1), `base` and every `r` run in one regime and the exact
    equality is expected to hold again on both Z3s; line 290's 4.13.4
-   figure must be re-recorded in the single regime (the 786,490 was
-   measured in whatever regime the then-leaking test reached). Only if a
+   figure must be re-recorded (the 786,490 is a pre-HANG-1 count, not a
+   regime reading: see the correction under finding 4). Only if a
    residual difference survives the leak fix is the pin's statement
    revisited, and then by pinning the invariant the product owes
    (outcome, infeasible units, and units within the measured residual),
@@ -250,9 +258,10 @@ are not forks.
 - The holder of the leaked per-thread context is named as a lead, not
   verified.
 - eos 5.1 baseline of the three suites (label `int43-base1`, snapshot
-  `8f1cef40`) had not reported when this was committed; the brief's
-  statement that all three are green on eos with 5.1 is taken as given.
-  The 4.13.4 eos run (`er-l4r-z413`) is the one quoted: fieldoff and
+  `8f1cef40`, c): all three green (`rc=0 failed=0`), so on 5.1 the eos
+  test binary's crossing solve shows no delta, like the local probe;
+  `unittest` prints checkpoints only on failure, so its unit figures are
+  not in the log. The 4.13.4 eos run (`er-l4r-z413`) is the one quoted: fieldoff and
   w1d3 green (the forked child's frames land on the scrubbed bytes under
   that image's build of the test), s8by red at 219 and 290.
 - No `z3 -st` / `z3 -p` diff: with one build in play there is no second

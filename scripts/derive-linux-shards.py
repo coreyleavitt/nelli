@@ -23,8 +23,7 @@ DERIVED MODE (symex-linux). When NELLI_WORKFLOW and NELLI_JOB name a job, the
 shard count is not a target but follows from that job's own `timeout-minutes`:
     shards >= ceil(total_seconds / JOBS / (timeout_min * 60 / headroom))
 where total_seconds is the sum of each test's seconds in NELLI_TIMES (a test the
-table does not list counts at the mean of the ones it does; the mean, not the
-median, because a killed shard leaves its heavy tests unlisted), JOBS is the
+table does not list counts at the table's 90th percentile and is printed as UNTIMED), JOBS is the
 sweep's -j (the seconds are per test while JOBS tests share the runner), and
 headroom is NELLI_HEADROOM. symex-linux uses
 scripts/ci-suite-seconds-linux.tsv (measured on hosted runners, run
@@ -115,18 +114,39 @@ def main():
     known = sorted(meas[n] for n in names if n in meas)
     derived = bool(WORKFLOW)
     if derived:
-        default = sum(known) / len(known) if known else 45.0
+        # CONSERVATIVE default: the 90th percentile of the table, not the mean.
+        # A test the table lacks is a new or heavy one (the 288 untimed tests of
+        # run 51826619412 averaged 140 s against a 109 s mean), and under-
+        # weighting it is what packs a shard past the job limit. It is also
+        # LISTED below (log, annotation, step summary) so the table is refreshed.
+        default = known[min(len(known) - 1, int(len(known) * 0.9))] if known else 45.0
         scale = 1.0
     else:
         default = known[len(known) // 2] if known else 45.0
         scale = TIME_SCALE
     est = {n: meas.get(n, default) * scale for n in names}
+    untimed = [n for n in names if n not in meas]
+    if untimed:
+        msg = ("%d registered tests are not in %s and are planned at %.1f s each: %s"
+               % (len(untimed), TIMES, default * scale, " ".join(untimed)))
+        print("UNTIMED " + msg, file=sys.stderr)
+        print("::warning title=untimed tests::" + msg[:3000])
+        summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary:
+            with open(summary, "a") as f:
+                f.write("### derive: %d untimed tests\n\nPlanned at %.1f s each (still sharded; "
+                        "refresh with scripts/refresh-linux-seconds.py):\n\n```\n%s\n```\n"
+                        % (len(untimed), default * scale, "\n".join(untimed)))
+    stale = sorted(set(meas) - set(registered()))
+    if stale:
+        print("STALE %d rows in %s name no registered test: %s" % (len(stale), TIMES, " ".join(stale)),
+              file=sys.stderr)
     total = sum(est.values())
     if derived:
         timeout_min = job_timeout(WORKFLOW, JOB)
         window = timeout_min * 60.0 / HEADROOM
         count = max(1, math.ceil(total / JOBS / window))
-        print("derivation: %d tests, %d timed, %d untimed at the mean %.1f s, %.0f core-min of work; "
+        print("derivation: %d tests, %d timed, %d untimed at the p90 %.1f s, %.0f core-min of work; "
               "window %g min / %g = %.1f min at -j %d; shards = ceil(%.0f / %d / %.1f) = %d"
               % (len(names), len(known), len(names) - len(known), default, total / 60,
                  timeout_min, HEADROOM, window / 60, JOBS, total / 60, JOBS, window / 60, count),

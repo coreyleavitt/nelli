@@ -8890,6 +8890,7 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
   when defined(symexQueryStats):
     releaseToDefault(
       symexQueryStats, symexQueryStatsPaused, symexFactsFirstOff,
-      symexStepStats, symexPerturbConsts, perturbSerial, symexEqsSplits)
+      symexStepStats, symexPerturbConsts, perturbSerial, symexEqsSplits,
+      symexRestartLog)
 
 registerThreadStateRelease(releaseThreadState)

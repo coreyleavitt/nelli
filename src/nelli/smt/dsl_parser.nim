@@ -1144,7 +1144,8 @@ proc emitStmt*(s: IRStmt): NimNode =
     newCall(bindSym"mkLet", newLit(s.lname), emitIRType(s.lty), emitExpr(s.lvalue),
             newLit(s.lIsIntOffsetLocal), newLit(s.lIsVarCopy))  ## PRC-05j
   of isAssign:
-    newCall(bindSym"mkAssign", newLit(s.aname), emitExpr(s.avalue))
+    newCall(bindSym"mkAssign", newLit(s.aname), emitExpr(s.avalue),
+            newLit(s.aMove))   ## RFC-0016 HRV-79o S4
   of isWhile:
     newCall(bindSym"mkWhile", emitExpr(s.wcond), emitStmt(s.wbody),
             newLit(s.wHasAssumedBound), newLit(s.wCounted))
@@ -6025,6 +6026,142 @@ proc parseRoutineBody(ctx: ParseCtx; n: NimNode; checkOpts: RoutineChecks;
   discard ctx.assertsOff.pop()
   withCheckDeclines(ctx, n, checkOpts, parsed)
 
+proc lambdaSeqMoves(body: NimNode; captures: seq[string]):
+    seq[tuple[dst, src: string; mv: AssignMove]] =
+  ## RFC-0016 HRV-79o S4. The compiler's move analysis for a whole seq
+  ## assignment `dst = t` in a lambda body, where `t` is a seq local of the
+  ## body and `dst` a captured name, decided only where its rule is plain:
+  ##
+  ## - `amCopy`: `t` is a cursor. `var`/`let t = c` of a capture `c` (after
+  ##   lambda lifting `env.c`, whose root is the hidden env parameter, which
+  ##   `varpartitions` never registers, so nothing rejects the cursor),
+  ##   whose only other mention is the whole value of `c = t` in the very
+  ##   next statement. A cursor is never moved (`isAnalysableFieldAccess`
+  ##   refuses `sfCursor`), so the assignment is `=copy`: `dst` keeps its
+  ##   payload (`sameSeqPayload` returns early when it is `c`'s own).
+  ##   Probed (c and cpp, nimcache): x2, d8 emit `t = env.s0; eqcopy(&env.s0,
+  ##   t)`, capacity 4 and 3.
+  ## - `amSink`: `t` owns its buffer (bound from a call returning a seq:
+  ##   `ownsData`; or passed by `var`: `preventCursor`), and `dst = t` is a
+  ##   top-level statement after which `t` is not mentioned: `isLastRead`,
+  ##   so `=sink(dst, t); wasMoved(t)`. Probed: g1 emits `eqsink(&env.s0,
+  ##   t)`, capacity 3, and ASan reports the store at 3 as a heap overflow;
+  ##   with `t` read after (`eqcopy`) the capacity is 4.
+  ##
+  ## Anything else (a name with two bindings, a mention inside a nested
+  ## routine or a `defer`, a loop or branch around the assignment) is left
+  ## `amUnknown`, where the walker believes only what both readings agree on.
+  var list = body
+  # An expression body is `result = (...)`, bare or alone in a StmtList
+  # (probed: the typed body of `proc (): int = (s.delete(0); ...; 5)` is a
+  # bare `Asgn(result, StmtListExpr)`).
+  if list.kind == nnkStmtList and list.len == 1: list = list[0]
+  if list.kind in {nnkAsgn, nnkFastAsgn} and list[1].kind == nnkStmtListExpr:
+    list = list[1]
+  if list.kind notin {nnkStmtList, nnkStmtListExpr}: return
+  # Every mention of each symbol, with whether it sits inside a nested
+  # routine or a `defer`, under an address (a `var` argument), and its parent.
+  type Occ = tuple[node, parent: NimNode; nested, addrd: bool]
+  var occs: seq[Occ]
+  var bindings: Table[string, seq[NimNode]]
+  proc scan(x, parent: NimNode; nested: bool) =
+    if x.kind == nnkSym:
+      let nm = macros.strVal(x)
+      var l = bindings.getOrDefault(nm)
+      var known = false
+      for b in l:
+        if b == x: known = true
+      if not known:
+        l.add x
+        bindings[nm] = l
+      occs.add (node: x, parent: parent, nested: nested,
+                addrd: parent != nil and parent.kind in {nnkHiddenAddr, nnkAddr})
+      return
+    let inner = nested or x.kind in RoutineNodes or x.kind == nnkDefer
+    for c in x: scan(c, x, inner)
+  scan(list, nil, false)
+  proc mentions(x, sym: NimNode): bool =
+    if x.kind == nnkSym: return x == sym
+    for c in x:
+      if mentions(c, sym): return true
+    false
+  for i in 0 ..< list.len:
+    let sec = list[i]
+    if sec.kind notin {nnkVarSection, nnkLetSection} or sec.len != 1 or
+       sec[0].kind != nnkIdentDefs or sec[0].len != 3 or
+       sec[0][0].kind != nnkSym:
+      continue
+    let t = sec[0][0]
+    let tName = macros.strVal(t)
+    if bindings.getOrDefault(tName).len != 1 or t.typeKind != ntySequence or
+       strVal(t) in captures:
+      continue
+    let val = sec[0][2]
+    var others: seq[Occ]
+    var bad = false
+    for o in occs:
+      if o.node == t and o.parent != sec[0]:
+        if o.nested: bad = true
+        others.add o
+    if bad: continue
+    var addrd = false
+    for o in others:
+      if o.addrd: addrd = true
+    proc assignFrom(a: NimNode): string =
+      ## `dst = t` with `dst` a captured name: its name, else "".
+      if a.kind in {nnkAsgn, nnkFastAsgn} and a[1].kind == nnkSym and
+         a[1] == t and a[0].kind == nnkSym and a[0] != t and
+         bindings.getOrDefault(macros.strVal(a[0])).len == 1 and
+         strVal(a[0]) in captures:
+        strVal(a[0])
+      else: ""
+    if val.kind == nnkSym and not addrd and
+       bindings.getOrDefault(macros.strVal(val)).len == 1 and
+       strVal(val) in captures:
+      # The cursor shape: the one other mention is `c = t`, next, back into
+      # the capture it was bound from (the same payload: `=copy` returns at
+      # `sameSeqPayload`, so the spare slots stay `c`'s own too).
+      if others.len == 1 and i + 1 < list.len and
+         others[0].parent == list[i + 1] and
+         list[i + 1].kind in {nnkAsgn, nnkFastAsgn} and list[i + 1][0] == val:
+        let d = assignFrom(list[i + 1])
+        if d.len > 0: result.add (dst: d, src: strVal(t), mv: amCopy)
+      continue
+    let owns = addrd or
+      (val.kind in CallNodes and val.typeKind == ntySequence)
+    if not owns: continue
+    # The last top-level statement mentioning `t` is `dst = t`.
+    var j = -1
+    for k in countdown(list.len - 1, i + 1):
+      if mentions(list[k], t):
+        j = k
+        break
+    if j < 0: continue
+    let d = assignFrom(list[j])
+    if d.len == 0: continue
+    var same = 0   # one `dst = t` in the body: the IR match is unambiguous
+    for o in others:
+      if o.parent.kind in {nnkAsgn, nnkFastAsgn} and o.parent[1] == o.node and
+         o.parent[0].kind == nnkSym and macros.strVal(o.parent[0]) ==
+           macros.strVal(list[j][0]):
+        inc same
+    if same == 1: result.add (dst: d, src: strVal(t), mv: amSink)
+
+proc markSeqMoves(s: IRStmt;
+                  moves: seq[tuple[dst, src: string; mv: AssignMove]]) =
+  ## RFC-0016 HRV-79o S4. Stamp `lambdaSeqMoves`' decisions on the body's
+  ## `dst = src` statements (straight-line blocks only, where the parse
+  ## places a lambda body's top-level statements).
+  if s == nil: return
+  case s.kind
+  of isBlock:
+    for c in s.stmts: markSeqMoves(c, moves)
+  of isAssign:
+    if s.avalue != nil and s.avalue.kind == iekVar:
+      for m in moves:
+        if m.dst == s.aname and m.src == s.avalue.vname: s.aMove = m.mv
+  else: discard
+
 proc parseRoutineToLambda(n: NimNode, ctx: ParseCtx,
                           site: tuple[siteHash: int64, declOrder: int],
                           forceNoCaptures = false): IRExpr =
@@ -6075,6 +6212,8 @@ proc parseRoutineToLambda(n: NimNode, ctx: ParseCtx,
     var seen: HashSet[string]
     collectFreeVarRefs(bodyNode, bound, captures, seen, mutCaptures)
   let bodyIR = parseRoutineBody(ctx, n, checkOpts, bodyNode)
+  if not forceNoCaptures:
+    markSeqMoves(bodyIR, lambdaSeqMoves(bodyNode, captures))   # HRV-79o S4
   # RFC-0005 S8bh: with the summary a call through it needs to apply its
   # `var`/`addr` effects (`lambdaEffects`).
   # RFC-0016 HRV-07h: with its frame key, which `closureEq` compares

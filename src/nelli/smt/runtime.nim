@@ -1766,7 +1766,8 @@ proc seqInPlaceOver(after, before: SymVal): bool =
     if not isStoreChainOver(ctx0, aa[i], ba[i]): return false
   true
 
-proc seqCapNamed(src: SymVal; dst: Option[SymVal]; isAssign: bool): SymVal =
+proc seqCapNamed(src: SymVal; dst: Option[SymVal]; isAssign: bool;
+                 move = amUnknown): SymVal =
   ## RFC-0016 HRV-79o. `src`, a seq read BY NAME, bound to a name: a `var t =
   ## src` (`=dup` exactly `len(src)`, or a cursor alias sharing `src`'s
   ## buffer) or an assignment `dst = src` (`=copy`: `dst` keeps its payload
@@ -1775,18 +1776,24 @@ proc seqCapNamed(src: SymVal; dst: Option[SymVal]; isAssign: bool): SymVal =
   ## is believed only where both readings agree (probed: x1, d7 copy then
   ## sink; x2, d8 a cursor then a copy, nimcache in design section 9).
   ## Otherwise it is unknown and the first reader declines by name.
+  ## HRV-79o S4: where the parse decided the move analysis (`move`, from
+  ## `lambdaSeqMoves`), only that reading is taken: `amCopy` keeps `dst`'s
+  ## payload (grown to fit), `amSink` brings `src`'s.
   result = src
   if src.kind != svSeq: return
   var unknown = src
   unknown.seqCap = SeqCap()
-  if not seqCapacityKnown(src): return unknown
-  let sink = src.seqCap.term
+  let copyOnly = isAssign and move == amCopy
+  if not copyOnly and not seqCapacityKnown(src): return unknown
+  if isAssign and move == amSink: return src
   var copy: Z3Int
   if isAssign:
     if dst.isNone or not seqCapacityKnown(dst.get): return unknown
     copy = seqCapGrow(dst.get.seqCap.term, src.seqLen)   # [placeholder-audited]
   else:
     copy = src.seqLen   # [placeholder-audited]
+  if copyOnly: return withSeqCap(src, copy)
+  let sink = src.seqCap.term
   result = (if foldedBoolValue(copy == sink) == Z3_L_TRUE: src else: unknown)
 
 proc classifyCapture(before, after: SymVal; mark: int;
@@ -4997,7 +5004,7 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         var newEnv = cp0.env
         newEnv[stmt.aname] = (if stmt.avalue.kind == iekVar and av.kind == svSeq:
           seqCapNamed(av, (if cp0.env.hasKey(stmt.aname): some(cp0.env[stmt.aname])
-                           else: none(SymVal)), true)
+                           else: none(SymVal)), true, stmt.aMove)
           else: av)
         out2.add forkPath(cp0, cp0.pc, newEnv)
         # RFC-0016 HRV-79j: under an element store's value, the write-back of

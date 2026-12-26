@@ -86,6 +86,15 @@ type
     uNot                         ## boolean negation
     uNeg                         ## arithmetic negation
 
+  AssignMove* = enum
+    ## RFC-0016 HRV-79o S4. What the compiler's move analysis makes of a
+    ## whole assignment `dst = src` of a seq local in a lambda body
+    ## (`isAssign.aMove`), decided by the parse from the typed body
+    ## (`lambdaSeqMoves`): `varpartitions.computeCursors` and
+    ## `injectdestructors.moveOrCopy`'s `nkSym` arm.
+    amUnknown  ## not decided: the walker believes only what both readings agree on
+    amCopy     ## `=copy`: `src` is a cursor, so `dst` keeps its own buffer
+    amSink     ## `=sink`: the last read of an owning local, `dst` takes its buffer
   ElemHook* = enum
     ## RFC-0016 HRV-79o. What the compiler's own lifetime rule says of an
     ## element type (`isIndexAssign.iaElemHook`): `ast.hasDestructor`, true
@@ -1713,6 +1722,9 @@ type
     of isAssign:
       aname*: string
       avalue*: IRExpr
+      aMove*: AssignMove
+        ## RFC-0016 HRV-79o S4. Set by `lambdaSeqMoves` on `dst = src` of a
+        ## seq local; read by `seqCapNamed`; part of the statement's key.
     of isWhile:
       wcond*: IRExpr
       wbody*: IRStmt
@@ -3518,10 +3530,11 @@ proc mkSetIncl*(recv, elem: IRExpr): IRExpr =
 proc mkSetExcl*(recv, elem: IRExpr): IRExpr =
   IRExpr(kind: iekSetExcl, mutRecv: recv, mutArg: elem)
 
-proc mkAssign*(name: string, value: IRExpr): IRStmt =
+proc mkAssign*(name: string, value: IRExpr;
+               move: AssignMove = amUnknown): IRStmt =
   ## A range target's check is `value`'s own range conversion (RFC-0016
   ## K9e: the assignment carries no target type).
-  IRStmt(kind: isAssign, aname: name, avalue: value)
+  IRStmt(kind: isAssign, aname: name, avalue: value, aMove: move)
 
 proc mkWhile*(cond: IRExpr, body: IRStmt, hasAssumedBound = false,
               counted = false): IRStmt =

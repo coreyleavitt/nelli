@@ -281,7 +281,13 @@ proc d8(a: int) =       # a shrink of s, then s becomes a copy of itself
   var s = @[a, 0, 1]
   let g = proc (): int = (s.setLen(1); var t = s; s = t; 5)
   s[2] = g()
-  if s.len == 1: symexTarget("hit")
+  if s.len == 1 and s[0] == a: symexTarget("hit")
+proc d8d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1]
+  let g = proc (): int = (s.setLen(1); var t = s; s = t; 5)
+  s[2] = g()
+  if s.len != 1 or s[0] != a: symexTarget("hit")
 proc j11(a: int) =      # the copy shape, the index inside the new buffer
   if a > 100 or a < -100: return
   var s = @[a, 0, 1]
@@ -377,9 +383,13 @@ suite "HRV-79j: declined by name":
     sat(d7); unsat(d7d)
     check symexFind(d7, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
           sxUnsat
-  test "a shrink then a copy assigned back, stored past its length (cursor or copy)":
-    pinDecline(d8, declKey, ceCaptureByRefUnmodelled,
-               needle = "depends on move analysis")
+  test "a shrink then a cursor copied back, stored past its length (HRV-79o S4)":
+    # Probed (c and cpp, nimcache): `t` is a cursor (`t = env.s0`) and
+    # `eqcopy(&env.s0, t)` returns at `sameSeqPayload`: capacity 3, the
+    # store at 2 is spare (ASan clean, a setLenUninit regrow shows it).
+    sat(d8); unsat(d8d)
+    check symexFind(d8, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
   test "a copy shrunk then assigned back, stored inside it":
     sat(j11); unsat(j11d)
   test "an add: the store lands in the grown buffer (HRV-79o S3)":

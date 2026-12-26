@@ -176,6 +176,12 @@ proc x2(a: int) =       # a shift, then a copy of the result assigned back
   let g = proc (): int = (s.delete(0); var t = s; s = t; 5)
   s[3] = g()
   if s.len == 3: symexTarget("hit")
+proc x2d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (s.delete(0); var t = s; s = t; 5)
+  s[3] = g()
+  if s.len != 3: symexTarget("hit")
 proc x1i(a: int) =      # the same, the store inside the new length
   if a > 100 or a < -100: return
   var s = @[a, 2, 3, 4]
@@ -272,9 +278,13 @@ suite "HRV-79k/79o: a copy shifted and assigned back":
     # eqsink; ASan clean at index 3): defined, exact.
     check pinFind(x1, tLabel("hit")).status == sxSat
     check pinFind(x1d, tLabel("hit")).status == sxUnsat
-  test "a cursor copied back: the capacity depends on move analysis (declined)":
-    pinDecline(x2, declKey, ceCaptureByRefUnmodelled,
-               needle = "depends on move analysis")
+  test "a cursor copied back: the store at the new length is spare (HRV-79o S4)":
+    # `t` is a cursor and `s = t` is `=copy` of s's own payload (probed,
+    # nimcache): capacity 4, ASan clean at index 3.
+    check pinFind(x2, tLabel("hit")).status == sxSat
+    check pinFind(x2d, tLabel("hit")).status == sxUnsat
+    check symexFind(x2, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
   test "the inside-length twins reach no undefined access":
     check symexFind(x1i, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
           sxUnsat

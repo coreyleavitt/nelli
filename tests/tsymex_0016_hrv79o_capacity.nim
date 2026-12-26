@@ -51,12 +51,32 @@ proc u2(a: int) =       # newSeq is exact
   let g = proc (): int = (s = newSeq[int](1); 5)
   s[2] = g()
   if s.len == 1: symexTarget("hit")
-proc x2(a: int) =       # a cursor copied back: capacity depends on move analysis
+proc x2(a: int) =       # a cursor copied back: `=copy` of s's own payload, capacity 4
   if a > 100 or a < -100: return
   var s = @[a, 2, 3, 4]
   let g = proc (): int = (s.delete(0); var t = s; s = t; 5)
   s[3] = g()
-  if s.len == 3: symexTarget("hit")
+  if s.len == 3 and s[0] == 2 and s[2] == 4: symexTarget("hit")
+proc x2d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (s.delete(0); var t = s; s = t; 5)
+  s[3] = g()
+  if s.len == 3 and s[2] == 5: symexTarget("hit")
+proc x2u(a: int) =      # the spare store shows through a setLenUninit regrow
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (s.delete(0); var t = s; s = t; 5)
+  s[3] = g()
+  s.setLenUninit(4)
+  if s[3] == 5: symexTarget("hit")
+proc x2ud(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (s.delete(0); var t = s; s = t; 5)
+  s[3] = g()
+  s.setLenUninit(4)
+  if s[3] != 5: symexTarget("hit")
 
 proc g3(a: int) =       # newSeq(2) then setLen(3): grow(2, 3) = 4, so index 3 is spare
   if a > 100 or a < -100: return
@@ -70,10 +90,28 @@ proc g3d(a: int) =
   let g = proc (): int = (var t = newSeq[int](2); t.setLen(3); s = t; 5)
   s[3] = g()
   if s.len == 3 and s[0] == 1: symexTarget("hit")
-proc g1(a: int) =       # newSeq(1) then setLen(3): exactly 3, index 3 overflows
+proc g1(a: int) =       # newSeq(1) then setLen(3), sunk (t's last read): exactly 3, index 3 overflows
   if a > 100 or a < -100: return
   var s = @[a, 2, 3, 4]
   let g = proc (): int = (var t = newSeq[int](1); t.setLen(3); s = t; 5)
+  s[3] = g()
+  if s.len == 3: symexTarget("hit")
+proc g1i(a: int) =      # the same sink, the store inside the new length
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = newSeq[int](1); t.setLen(3); s = t; 5)
+  s[2] = g()
+  if s.len == 3 and s[0] == 0 and s[2] == 5: symexTarget("hit")
+proc g1id(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = newSeq[int](1); t.setLen(3); s = t; 5)
+  s[2] = g()
+  if s.len == 3 and s[2] == 0: symexTarget("hit")
+proc g1r(a: int) =      # t read after `s = t`: `=copy` natively (capacity 4), not decided
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (var t = newSeq[int](1); t.setLen(3); s = t; t.len + 2)
   s[3] = g()
   if s.len == 3: symexTarget("hit")
 proc p1(a: int) =       # a copy popped and assigned back keeps the capacity 4
@@ -120,6 +158,7 @@ let capKey = cellKey(faGeneric, "hrv79o")
 suite "HRV-79o S1: the capacity of a seq":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 1029
+    check parseInt(symexWalkerVersion) >= 1038   # HRV-79o S4: the move analysis
   test "a copy shifted and assigned back: the store at the new length is spare":
     check pinFind(x1, tLabel("hit")).status == sxSat
     check pinFind(x1d, tLabel("hit")).status == sxUnsat
@@ -131,9 +170,15 @@ suite "HRV-79o S1: the capacity of a seq":
   test "a slice and newSeq are exact buffers: a store past them is undefined":
     pinDecline(u1, capKey, ubArrayOutOfBounds)
     pinDecline(u2, capKey, ubArrayOutOfBounds)
-  test "a cursor copied back declines by name":
-    pinDecline(x2, capKey, ceCaptureByRefUnmodelled,
-               needle = "depends on move analysis")
+  test "a cursor copied back into its own capture keeps the buffer (HRV-79o S4)":
+    # Probed (c and cpp, nimcache): `t = env.s0; eqcopy(&env.s0, t)`, the
+    # copy returns at `sameSeqPayload`: capacity 4, ASan clean at index 3.
+    check pinFind(x2, tLabel("hit")).status == sxSat
+    check pinFind(x2d, tLabel("hit")).status == sxUnsat
+    check symexFind(x2, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
+    check pinFind(x2u, tLabel("hit")).status == sxSat
+    check pinFind(x2ud, tLabel("hit")).status == sxUnsat
 
 suite "HRV-79o S2: setLen, pop and setLenUninit carry the capacity":
   test "a regrow past the length grows by the resize policy":
@@ -141,7 +186,16 @@ suite "HRV-79o S2: setLen, pop and setLenUninit carry the capacity":
     check pinFind(g3d, tLabel("hit")).status == sxUnsat
     check symexFind(g3, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
           sxUnsat
-    pinDecline(g1, capKey, ceCaptureByRefUnmodelled,   # copy keeps 4, sink brings 3
+  test "the last read of an owning local sinks its buffer (HRV-79o S4)":
+    # Probed (c and cpp, nimcache): `eqsink(&env.s0, t)`, capacity 3; ASan
+    # reports the store at 3 as a heap-buffer-overflow.
+    pinDecline(g1, capKey, ubArrayOutOfBounds)
+    check pinFind(g1i, tLabel("hit")).status == sxSat
+    check pinFind(g1id, tLabel("hit")).status == sxUnsat
+  test "an owning local read after the assignment is not decided":
+    # Natively `eqcopy` (capacity 4, ASan clean at 3); the parse decides a
+    # sink only at the last read, so the readings disagree and it declines.
+    pinDecline(g1r, capKey, ceCaptureByRefUnmodelled,
                needle = "depends on move analysis")
   test "pop keeps the capacity":
     check pinFind(p1, tLabel("hit")).status == sxSat

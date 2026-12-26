@@ -2105,7 +2105,11 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-79o S2c: 1029 -> 1037 (a parameter copy regrown by a
     ## closure under an element store is exact; see the doc comment).
     check parseInt(symexWalkerVersion) >= 1037
-    check symexWalkerVersion == "1037"
+    ## RFC-0016 HRV-79o S4: 1037 -> 1038 (a seq assignment in a lambda body
+    ## takes the compiler's move analysis where its rule is plain: a cursor
+    ## copied back keeps the buffer, the last read of an owning local sinks).
+    check parseInt(symexWalkerVersion) >= 1038
+    check symexWalkerVersion == "1038"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

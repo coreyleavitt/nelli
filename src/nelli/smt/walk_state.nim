@@ -168,6 +168,13 @@ type RegexLimitSite* = object
   subject*: Z3String
   safe*: int
   guarded*: seq[int]
+  litDefs*: seq[int]
+    ## RFC-0016 WIN-F1f. A literal subject read at its value (`literalPastSafe`):
+    ## the ids of the assertions that define `exact` (`exact == value`), true
+    ## only of the exact world.
+  errVals*: seq[Z3AnyAst]
+    ## RFC-0016 WIN-F1f. With `litDefs`: every value the call can take if PCRE
+    ## stops at a limit (a closed list: the miss value, or the three codes).
   what*: string
 
 var currentWalkCtxPtr* {.threadvar.}: pointer

@@ -30,6 +30,11 @@ proc fMissWrong(k: int) =
 proc fHitWrong(k: int) =
   if k == 1 and find(hitSubject, re"(a|b)*c") == -1: symexTarget("hit")
 
+proc fMissSat(k: int) =
+  if k == 1 or find(missSubject, re"(a|b)*c") != -1: symexTarget("hit")
+proc fHitSat(k: int) =
+  if k == 1 or find(hitSubject, re"(a|b)*c") == -1: symexTarget("hit")
+
 const entries = ["contains", "find", "findBoundsFirst", "findBoundsFirstCap",
                  "findBoundsLast"]
 const patterns = ["(a|b)*c", "a+b", "b*", "^a", "a$", "(?m)^b", "a|bc",
@@ -95,4 +100,14 @@ suite "RFC-0016 WIN-F1d: the walker reads a 3000-byte search at its value":
   test "a find that hits is not -1 (refuting twin)":
     let r = pinFind(fHitWrong, tLabel("hit"), pinSettingsConst)
     check r.status == sxUnsat
+    check r.trusted
+  test "the walker is at or past the WIN-F1f version":
+    check parseInt(symexWalkerVersion) >= 1040
+  test "k == 1 is a witness beside a find that misses (sat twin)":
+    let r = pinFind(fMissSat, tLabel("hit"), pinSettingsConst)
+    check r.status == sxSat
+    check r.trusted
+  test "k == 1 is a witness beside a find that hits (sat twin)":
+    let r = pinFind(fHitSat, tLabel("hit"), pinSettingsConst)
+    check r.status == sxSat
     check r.trusted

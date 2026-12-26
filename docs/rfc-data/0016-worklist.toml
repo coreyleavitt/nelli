@@ -6373,6 +6373,19 @@ cells = []
 pins = ["tsymex_0016_int118_heapown", "tsymex_0016_prc05u_strstep", "tsymex_phase15_CR2_cachekey"]
 
 [[row]]
+id = "PRC-60"
+table = "5.2m"
+title = "the merge walks `lenUntouched` and `tabNoDeletion` matched an if-then-else by the name \"ite\", which Z3 prints `if`: a seq resized or a table entry deleted on one branch of a merge read as untouched and skipped the `ptr` decline"
+state = "closed"
+note = "Closed at walker 1024 (placeholder). CLASSIFICATION: reachable from mergeJoinPaths' short-circuit join; the mutation turns js/ju/tj into untrusted verdicts; no trusted wrong verdict was observed. Verdict status, not a measured trusted-wrong verdict. `z3OpName` (`runtime_heap.nim`) is now `\"ite\"` for `Z3_OP_ITE` (kind 0x104) by declaration kind; every other operator it reads (`store`, `select`) keeps the name Z3 gives it, probed correct on 4.13.4 and 5.1. Before, the merge fell to the fallback arm ('the input constant': true). REACHABILITY: a plain `if c:` forks two paths that are never merged, so the earlier `if c:` pins never reached the `ite` arm (they stay green under the mutation; kept as plain behaviour pins). The array-level `ite` is built by the short-circuit join `mergeJoinPaths` (`walk_expr.nim`, `checkedIte(cond, armHeap, skipHeap)` per heap key), so `if c and resize(h)` (operand: `add` then `del`) leaves `ite(c, store(len, o, computed), len)` read by `lenUntouched` (`runtime_heap.nim:3234`); the table twin reaches `tabNoDeletion` (`runtime_heap.nim:2951`) through the table value's present array. The other `checkedIte` producers (the top-level return merge `runtime.nim:9440`, value joins) build no heap read by a later `ptr`. MEASURED (eos c 5.1): with the name unreadable (`z3OpIteKind = 0x7fff`) `sutJoinSat` and `sutJoinUnsat` answer an UNTRUSTED `sxSat` (the decline is still recorded on the resizing path; `sutJoinSat`'s target is unreachable natively, `sutJoinUnsat`'s reachable), the table twin `sxSat`; fixed, all three `sxUnknown` with `feUnsupportedOp` 'may dangle'. No trusted wrong verdict was observed, so this is a status/precision change, not a demonstrated soundness leak; a native shift of table entries was NOT found, so the table half is a conservative decline. Mutation turns three pins red (`js`, `ju`, `tj`). Audit of every Z3 name match in `src/`: `store`, `select`, `and`, `or`, `=`, `=>`, `not` are the names Z3 gives on both builds; `int2bv`/`bv2int` are matched by decl kind (S8o); `to_fp` / `to_fp_unsigned` (`lower_expr.nim` `intSourcedNegative`) are fpa-plugin names, stable across versions and exercised on 4.13.4 and 5.1 by the 114mt and float suites."
+home = "PRC"
+source = "wiring audit of runtime_heap.nim (2026-12-24)"
+moves = "a seq resized or a table entry deleted on one branch of a merge declines a `ptr` of unknown origin; the stored-into twins stay exact; native pins on c and cpp"
+evidence = "RED win_j_red2 (c: the `lm` pin trusted sxSat); GREEN in `tests/tsymex_0016_win_j_itekind.nim`"
+cells = []
+pins = ["tsymex_0016_win_j_itekind"]
+
+[[row]]
 id = "PRC-38b"
 table = "5.2m"
 state = "open"

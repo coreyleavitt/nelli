@@ -5707,15 +5707,8 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
   if sites.len == 0: return
   # The abstraction: each site's term a fresh constant (`Z3_substitute`
   # replaces a site nested in another's operands too).
-  var held: seq[Z3AnyAst]
-  var absSubs: seq[(Z3AnyAst, Z3AnyAst)]   # owned pairs: site term, its constant
-  for i in sites:
-    let term = abstractionSites[i].term
-    held.add wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_fresh_const(ctx.raw,
-      "prc41b_abs", Z3_get_sort(ctx.raw, term.raw)))
-    absSubs.add (term, held[^1])
-  var abstracted: seq[Z3Bool]
-  for r in roots: abstracted.add substitute(r, absSubs)
+  let (held, absSubs, abstractedRoots) = abstractSiteTerms(ctx, sites, roots)
+  var abstracted = abstractedRoots
   for k, i in sites:
     var args: seq[Z3AnyAst]
     for a in abstractionSites[i].args: args.add substitute(a, absSubs)
@@ -5742,16 +5735,7 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
     else:
       check
   var blocks: seq[Z3Bool]
-  proc ground(t: Z3AnyAst): bool =
-    ## `t` has no uninterpreted constant: a value.
-    var st = @[t]
-    while st.len > 0:
-      let u = st.pop()
-      if getAstKind(u) != akApp: continue
-      let app = unpackApp(u)
-      if ord(Z3_get_decl_kind(ctx.raw, app.decl)) == uninterp: return false
-      for a in app.args: st.add a
-    true
+  proc ground(t: Z3AnyAst): bool = groundTerm(ctx, t)
   proc eqAny(a, b: Z3AnyAst): Z3Bool =
     wrap[Z3Bool](ctx, checkedEq(ctx, a.raw, b.raw))
   template atPoint(m: Z3Model; leaves: static bool; bail: untyped) =

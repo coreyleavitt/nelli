@@ -291,15 +291,158 @@ proc probeContext*(): Z3Context =
   result = newContext()
   setCurrentContext(prev)
 
-proc foldedBoolValue*(b: Z3Bool): Z3_lbool =
+type GuardShape* = object
+  plain*: bool    ## only applications and numerals: no bound variable, lambda
+                 ## or quantifier anywhere in the term (a term that is not is
+                 ## still weighed in full)
+  ground*: bool   ## plain, and no uninterpreted constant or function
+  weight*: int    ## distinct subterms, plus the bytes of each distinct string
+                 ## literal (a regex literal's payload is its `str.to_re`
+                 ## string, counted the same way)
+  big*: bool      ## the walk stopped at the cap: `plain`/`ground`/`weight`
+                 ## are then only what it had seen
+
+const guardSimplifyWeight* = 4096
+  ## RFC-0016 WIN-F1d. A guard lighter than this is simplified with NO
+  ## timeout, so the simplifier cannot be cut and its verdict is the same on
+  ## every host; a heavier one is simplified under `simplifyTimeoutMs` and, if
+  ## that returned it unchanged, decided by the solver under an rlimit. The
+  ## figure is a PERFORMANCE knob, not a correctness one: either side of it
+  ## the verdict is the one the default (uncut) simplifier gives. It bounds
+  ## how long an unbounded simplify may run: every guard measured below it
+  ## (1,200+ calls on Z3 4.13.4 and 5.1) simplified in under 100 ms, and the
+  ## one over a second is a 100000-byte literal, which the byte count puts far
+  ## above it.
+
+type IdSet = object
+  ## A set of AST ids (open addressing; `id + 1` stored, 0 is empty). The
+  ## module may import only leaves, so no `std/sets`.
+  slots: seq[int]
+  count: int
+
+proc add(s: var IdSet; id: int): bool =
+  ## True when `id` was not in the set.
+  if s.slots.len == 0: s.slots = newSeq[int](64)
+  if (s.count + 1) * 2 > s.slots.len:
+    let old = s.slots
+    s.slots = newSeq[int](old.len * 2)
+    s.count = 0
+    for v in old:
+      if v != 0: discard s.add(v - 1)
+  let mask = s.slots.len - 1
+  var h = (id * 2654435761) and mask
+  while s.slots[h] != 0:
+    if s.slots[h] == id + 1: return false
+    h = (h + 1) and mask
+  s.slots[h] = id + 1
+  inc s.count
+  true
+
+proc guardShape*(root: Z3Bool; cap = high(int)): GuardShape =
+  ## RFC-0016 WIN-F1d. What kind of term `root` is (see `GuardShape`), and
+  ## how heavy; stops at `cap`. Every subterm on the stack is an owned term.
+  let ctx = root.ctx
+  let probe = mkIntVar(ctx, "__f1d_ground_probe")
+  let uninterp = ord(Z3_get_decl_kind(ctx.raw,
+    Z3_get_app_decl(ctx.raw, Z3_to_app(ctx.raw, probe.raw))))
+  var seen: IdSet
+  var stack = @[toAnyAst(root)]
+  result = GuardShape(plain: true, ground: true)
+  while stack.len > 0:
+    let t = stack.pop()
+    if not seen.add(astId(ctx, t.raw)): continue
+    result.weight += 1
+    case Z3_get_ast_kind(ctx.raw, t.raw)
+    of Z3_APP_AST:
+      if Z3_is_string(ctx.raw, t.raw):
+        result.weight += int(Z3_get_string_length(ctx.raw, t.raw))
+      let app = Z3_to_app(ctx.raw, t.raw)
+      if ord(Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw, app))) ==
+         uninterp: result.ground = false
+      for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
+        stack.add wrap[Z3AnyAst](ctx, Z3_get_app_arg(ctx.raw, app, cuint(i)))
+    of Z3_NUMERAL_AST: discard
+    of Z3_QUANTIFIER_AST:
+      # a quantifier or lambda: weighed through its body, not given up on
+      result.plain = false
+      result.ground = false
+      stack.add wrap[Z3AnyAst](ctx, Z3_get_quantifier_body(ctx.raw, t.raw))
+    else:
+      # a bound variable (or any other node): a leaf of no weight beyond its own
+      result.plain = false
+      result.ground = false
+    if result.weight >= cap:
+      result.big = true
+      return
+
+proc hasSub(s, sub: string): bool =
+  for i in 0 .. s.len - sub.len:
+    if s[i ..< i + sub.len] == sub: return true
+
+proc decideGuardBySolver(cond: Z3Bool; rlimit: uint; ground: bool): Z3_lbool =
+  ## RFC-0016 WIN-F1d. A guard by solver checks under `rlimit`: `not
+  ## cond` unsat is true, `cond` unsat is false, else open. A check the
+  ## resource limit ended is `beSolverUndef` (the kind that names an
+  ## exhausted `queryRLimit`), queued as a lowering degrade, and the guard
+  ## is open.
+  let ctx = cond.ctx
+  var exhausted = false
+  proc unsatUnder(f: Z3Bool): bool =
+    let sv = newSolver(ctx)
+    let p = newParams(ctx)
+    p.set("rlimit", rlimit)
+    p.set("random_seed", 0'u)
+    sv.setParams(p)
+    sv.add f
+    let r = sv.check()
+    if r == zsUnknown:
+      let why = sv.reasonUnknown()
+      if hasSub(why, "resource") or hasSub(why, "canceled"): exhausted = true
+    r == zsUnsat
+  if unsatUnder(not cond): return Z3_L_TRUE
+  if unsatUnder(cond): return Z3_L_FALSE
+  if exhausted:
+    queueDegrade(beSolverUndef,
+      (if ground: "a ground" else: "a free") &
+      " guard the simplifier left as it was is undecided within " &
+      "the solver's resource limit (" & $rlimit & " units, the default " &
+      "`concreteBranchRLimit` of the walker's scratch checks) (beSolverUndef)")
+  Z3_L_UNDEF
+
+proc foldedBoolValue*(b: Z3Bool; timeoutMs: uint = simplifyTimeoutMs;
+                      rlimit: uint = defaultConcreteBranchRLimit): Z3_lbool =
   ## RFC-0016 CRH-09 (HRV-50). `b` simplified, read off the term as a Z3
   ## literal: `Z3_L_TRUE` / `Z3_L_FALSE`, else `Z3_L_UNDEF`. The one reader of a
   ## simplified guard: comparing `$simplify(b)` to `"true"` printed the whole
   ## simplified term whenever it was not a literal, and a term sharing its
   ## subterms (the nested `split` overflow, a folded index chain) prints in
   ## time exponential in its depth (RFC-0005 S8bv: 400 s on one guard).
-  let s = simplifyBounded(b)
-  Z3_get_bool_value(s.ctx.raw, s.raw)
+  ##
+  ## RFC-0016 WIN-F1d. A simplifier cut at its wall-clock bound returns its
+  ## input (named by nothing), which would make this verdict depend on the
+  ## host's speed. So the bound is only applied where it cannot matter:
+  ## - a guard lighter than `guardSimplifyWeight` is simplified with NO
+  ##   timeout (`timeoutMs` is not consulted), so it cannot be cut;
+  ## - a heavier one is simplified under `timeoutMs`; one that came back as it
+  ##   went in (`astId` equal: a cut simplify returns its input, nothing else
+  ##   does) is decided by solver checks
+  ##   under an rlimit (units, the same on every host): `not b` unsat is true,
+  ##   `b` unsat is false (valid or unsatisfiable over every value of its free
+  ##   constants, so sound on any path);
+  ## - a guard with a bound variable, lambda or quantifier is weighed through
+  ##   its body and routed the same way (a solver check takes a quantified
+  ##   assert and the rlimit ends it, so a cut one is `beSolverUndef`, never a
+  ##   host-dependent open).
+  ## `guardSimplifyWeight` only moves cost between those routes.
+  let small = guardShape(b, guardSimplifyWeight)
+  if not small.big:
+    return Z3_get_bool_value(b.ctx.raw, simplifyBounded(b, high(uint32).uint).raw)
+  let s = simplifyBounded(b, timeoutMs)
+  let v = Z3_get_bool_value(s.ctx.raw, s.raw)
+  if v != Z3_L_UNDEF: return v
+  if astId(b.ctx, s.raw) == astId(b.ctx, b.raw):
+    return decideGuardBySolver(b, rlimit, guardShape(b).ground)
+  v
 
 proc foldedIsZero*(i: Z3Int): bool =
   ## RFC-0016 CRH-09 (HRV-50). `i` simplifies to the numeral 0, read off the

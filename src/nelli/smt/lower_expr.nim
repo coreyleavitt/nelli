@@ -2211,7 +2211,8 @@ proc retBindCallEq*(retSym, retVal: SymVal): Z3Bool =
 # ---------------------------------------------------------------------------
 
 
-proc guardLiteral*(cond: Z3Bool): GuardLiteral =
+proc guardLiteral*(cond: Z3Bool; timeoutMs: uint = simplifyTimeoutMs;
+                   rlimit: uint = defaultConcreteBranchRLimit): GuardLiteral =
   ## RFC-0005 S8bl. `cond` simplified to a literal, decided without the
   ## solver as `loopArmInfeasible` decides a loop guard. With a ground scan
   ## (a pinned input, a callee's ground result) most `if` guards fold, and
@@ -2237,8 +2238,9 @@ proc guardLiteral*(cond: Z3Bool): GuardLiteral =
   ## RFC-0016 WIN-F6 read the same rewrite (314k terms; 2 s on Z3 5.1, 55
   ## to 170 s on 4.13.4) off `signbit(a mod b)`. The guard is read by
   ## `foldedAbstractedBool`, the one fold over an abstracted guard (WIN-F1b's
-  ## bounded simplify).
-  case foldedAbstractedBool(cond)
+  ## bounded simplify, WIN-F1d's solver checks under `timeoutMs` and
+  ## `rlimit` on a guard the simplifier returned unchanged).
+  case foldedAbstractedBool(cond, timeoutMs, rlimit)
   of Z3_L_TRUE: glTrue
   of Z3_L_FALSE: glFalse
   else: glOpen

@@ -3206,6 +3206,10 @@ type SelLang* = object
   states*, minStates*: int
     ## RFC-0005 S8bt: the automaton's states, built and minimized (the
     ## size caps' measure)
+  trans: seq[array[nSyms, int32]]
+    ## RFC-0016 WIN-F1d: the minimized automaton `re` was read off (state 0
+    ## the start; -1 dead), what `searchRun` runs on a concrete subject
+  acc: seq[bool]
 
 var selCache {.threadvar.}: Table[string, SelLang]
 
@@ -3299,7 +3303,7 @@ proc langOf(d: Dfa; what: string): SelLang =
   let (trans, acc) = minimize(d)
   let (fine, r) = toRegex(trans, acc)
   result = SelLang(ok: fine, re: r, states: d.trans.len,
-                   minStates: trans.len)
+                   minStates: trans.len, trans: trans, acc: acc)
   if fine: return
   result.why = "the pattern's " & what & " regex is past its size cap (" &
                $maxRegexSize & " nodes)"
@@ -4051,6 +4055,69 @@ proc searchLang*(n: Nfa; cacheKey: string; kind: SearchKind;
   ## RFC-0005 S8bb. `searchLangV` at subject position 0 (`atStart`) or
   ## after an ordinary byte.
   searchLangV(n, cacheKey, kind, (if atStart: pcStart else: pcOther))
+
+proc searchRun*(l: SelLang; s: string; start: int; span: bool):
+    tuple[found: bool; q, e: int] =
+  ## RFC-0016 WIN-F1d. The marks of the one word of `l` (a `skFirst` /
+  ## `skSpan` search language) whose bytes are `s[start..]`: `q`, and `e`
+  ## for `span`, offsets into `s[start..]`. This is `l.re`'s language (the
+  ## automaton `toRegex` reads, whose edges are byte sets: a symbol per
+  ## byte, or per byte-in-context), run as a set of states with the marks
+  ## placed at every offset, in one pass: O(|s| * states), the search
+  ## itself never re-run from each start. Each word has one mark placement
+  ## (the language is a function of the subject), so a state reached by two
+  ## placements has the same future and either's marks stand for it.
+  doAssert l.ok and start >= 0 and start <= s.len
+  if l.trans.len == 0: return   # the empty language: no word, no match
+  var bySym: array[256, seq[int]]
+  for sym in 0 ..< symMark: bySym[ord(symByte(sym))].add sym
+  let levels = (if span: 3 else: 2)
+  let ns = l.trans.len
+  var cur = newSeq[seq[(int, int, int)]](levels)   # (state, q, e)
+  var seen = newSeq[seq[int]](levels)              # stamp per state
+  var where = newSeq[seq[int]](levels)             # index in the list
+  for lv in 0 ..< levels:
+    seen[lv] = newSeq[int](ns)
+    where[lv] = newSeq[int](ns)
+  var stamp = 0
+  cur[0].add (0, -1, -1)
+  proc addTo(lv: int; st, q, e: int; nxt: var seq[seq[(int, int, int)]]) =
+    if seen[lv][st] == stamp:
+      let k = where[lv][st]
+      if q < nxt[lv][k][1]: nxt[lv][k] = (st, q, e)
+    else:
+      seen[lv][st] = stamp
+      where[lv][st] = nxt[lv].len
+      nxt[lv].add (st, q, e)
+  for i in start .. s.len:
+    # the marks at this offset, the first before the second
+    inc stamp
+    var marked = newSeq[seq[(int, int, int)]](levels)
+    for lv in 0 ..< levels: marked[lv] = cur[lv]
+    for lv in 0 ..< levels:
+      for k, it in cur[lv]:
+        seen[lv][it[0]] = stamp
+        where[lv][it[0]] = k
+    for lv in 0 ..< levels - 1:
+      let sym = (if lv == 0: symMark else: symMark2)
+      let src = marked[lv]
+      for it in src:
+        let t = l.trans[it[0]][sym]
+        if t < 0: continue
+        addTo(lv + 1, int t, (if lv == 0: i - start else: it[1]),
+              (if lv == 0: -1 else: i - start), marked)
+    if i == s.len:
+      for it in marked[levels - 1]:
+        if l.acc[it[0]]: return (true, it[1], (if span: it[2] else: -1))
+      return
+    inc stamp
+    var nxt = newSeq[seq[(int, int, int)]](levels)
+    for lv in 0 ..< levels:
+      for it in marked[lv]:
+        for sym in bySym[ord(s[i])]:
+          let t = l.trans[it[0]][sym]
+          if t >= 0: addTo(lv, int t, it[1], it[2], nxt)
+    cur = nxt
 
 # ---- captures -------------------------------------------------------------------
 

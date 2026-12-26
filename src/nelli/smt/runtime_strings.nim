@@ -684,15 +684,8 @@ proc literalCall(sp: RegexSpec; pr: PcreParse; subject, by: Z3String;
 
 type PastSafe = object
   ## RFC-0016 WIN-F1, WIN-F1b. `literalPastSafe`'s reading of a call.
-  unrun: bool          ## a literal past the safe length, a search too long to run
+  unrun: bool          ## a literal past the safe length, a call that is neither linear nor one attempt
   point: RegexPoint    ## its no-limit value, when the automaton was run
-
-const pastSafeAttempts = 2
-  ## RFC-0016 WIN-F1b. The most `match()` attempts (`concreteAttempts`: the
-  ## end of the subject is always one) `literalPastSafe` runs the automaton
-  ## for. A search that makes more is quadratic in the subject
-  ## (`find(<3000 bytes>, re"(a|b)*c")` took 141 s), so its value is left
-  ## to the limit world's site and the walk reads it as a fresh constant.
 
 proc literalPastSafe(sp: RegexSpec; pr: PcreParse; subject: Z3String;
                      start: Z3Int): PastSafe =
@@ -704,11 +697,16 @@ proc literalPastSafe(sp: RegexSpec; pr: PcreParse; subject: Z3String;
   ## literal, is a term Z3's simplifier takes minutes over on 4.13.4 (no
   ## rlimit poll; `guardLiteral`), and a call that is a ground fact needs no
   ## search.
-  ## RFC-0016 WIN-F1b: a search of many attempts is not run (see
-  ## `pastSafeAttempts`): `unrun`. Its value is then any
-  ## the call could have, which the registered limit site (the subject is
-  ## past `reach.safe` and the pattern can reach a limit, checked here)
-  ## declines wherever a verdict rests on it.
+  ## RFC-0016 WIN-F1d: an unanchored search call is read in one pass over
+  ## the subject (`linearEntry`: the search language the encoding is
+  ## verified against), exact at any length. A call that is not linear
+  ## (the language is not built, a counted limit, `endsWith`, `replace`) is
+  ## run only where it makes ONE attempt, which is one pass
+  ## (`concreteAttempts`); a call of more attempts is `unrun`, never a
+  ## quadratic re-run: its value is then any the call could have, which the
+  ## registered limit site (the subject is past `reach.safe` and the
+  ## pattern can reach a limit, checked here) declines wherever a verdict
+  ## rests on it.
   let s = literalStringBytes(subject)
   if not s.ok: return
   let reach = regexReach(sp, pr)
@@ -716,7 +714,9 @@ proc literalPastSafe(sp: RegexSpec; pr: PcreParse; subject: Z3String;
   let st = simplifyBounded(start)
   if not isNumeralAst(st.ctx, st.raw): return
   let at = int(parseBiggestInt(getNumeralString(st)))
-  if concreteAttempts(sp, pr, s.s, at) > pastSafeAttempts:
+  let lin = linearEntry(sp, pr, s.s, at)
+  if lin.ok: return PastSafe(point: lin)
+  if concreteAttempts(sp, pr, s.s, at) > 1:
     return PastSafe(unrun: true)
   PastSafe(point: concreteEntry(sp, pr, s.s, at, ""))
 

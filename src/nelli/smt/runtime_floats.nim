@@ -1295,10 +1295,13 @@ proc abstractedGuard*(cond: Z3Bool): Z3Bool =
   if sites.len == 0: return cond
   abstractSiteTerms(cond.ctx, sites, [cond]).abstracted[0]
 
-proc foldedAbstractedBool*(b: Z3Bool): Z3_lbool =
+proc foldedAbstractedBool*(b: Z3Bool; timeoutMs: uint = simplifyTimeoutMs;
+                           rlimit: uint = defaultConcreteBranchRLimit): Z3_lbool =
   ## RFC-0016 PRC-41b, WIN-F6. The one reader of a folded guard that may hold
   ## an abstraction site (`guardLiteral`'s branch guard, `fpSignLeaf`'s NaN
-  ## test): `foldedBoolValue` (WIN-F1b's bounded simplify) of `b` with every
+  ## test): `foldedBoolValue` (WIN-F1b's bounded simplify, WIN-F1d's solver
+  ## checks on a guard the simplifier returned unchanged, under `timeoutMs`
+  ## and `rlimit`) of `b` with every
   ## non-ground abstraction site replaced by a fresh constant
   ## (`abstractedGuard`). Over free operands Z3's rewriter expands
   ## `fmodBits`'s 2047-step circuit into a 314k-term goal and then decides
@@ -1308,7 +1311,7 @@ proc foldedAbstractedBool*(b: Z3Bool): Z3_lbool =
   ## subterm holds for the real one, and anything else is `Z3_L_UNDEF`,
   ## which every caller treats as "not decided". A site over ground operands
   ## is kept and folds to its value, as before.
-  foldedBoolValue(abstractedGuard(b))
+  foldedBoolValue(abstractedGuard(b), timeoutMs, rlimit)
 
 proc fpSignLeaf[E, S: static int](x: Z3Fp[E, S]): Z3Bool =
   ## RFC-0016 SND-19. The sign bit of a float the operators below do not

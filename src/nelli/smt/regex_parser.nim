@@ -1031,6 +1031,46 @@ proc concreteAttempts*(sp: RegexSpec; pr: PcreParse; s: string;
       inc result
   max(result, 1)
 
+proc linearEntry*(sp: RegexSpec; pr: PcreParse; s: string;
+                  start: int): RegexPoint =
+  ## RFC-0016 WIN-F1d. `concreteEntry` for an unanchored search call
+  ## (`contains`, `find`, `findBoundsFirst`, `findBoundsFirstCap`,
+  ## `findBoundsLast`) in one pass over `s`: the search language the Z3
+  ## encoding reads (`searchLangV`, `skFirst` / `skSpan`, the automaton the
+  ## engine verifies it against) run with its marks placed at every offset
+  ## (`searchRun`), O(|s| * states). `concreteEntry` re-runs the attempt at
+  ## every start position, which is quadratic in `s` where every attempt
+  ## fails (`find` of `(a|b)*c` over 3000 bytes: 141 s). `ok` is false, and
+  ## the caller reads the call another way, where the language is not built
+  ## (a size cap, a pattern that declines), where a limit is counted
+  ## (`leCounted`: the value can be an error code), where the found
+  ## attempt's `ignore_skip_arg` is not unique, and for a subject or start
+  ## that UTF-8 mode answers by error code.
+  if pr.status != psOk: return
+  if sp.entry notin ["contains", "find", "findBoundsFirst",
+                     "findBoundsFirstCap", "findBoundsLast"]: return
+  if start < 0 or start > s.len: return
+  let n = limitNfa(pr, pcreSearchEngine())
+  if not n.ok or limitEffect(n)[0] != leNone: return
+  if n.countArgs and attemptIgns(n).len > 1: return
+  if n.utf and (utf8Error(s) >= 0 or
+      (start > 0 and start < s.len and (ord(s[start]) and 0xC0) == 0x80)):
+    return
+  let span = sp.entry == "findBoundsLast"
+  let pc = classAt(s, start, uAny(n))
+  let key = sp.flag & ":" & sp.pattern & "|room0"
+  let lang = searchLangV(n, key, (if span: skSpan else: skFirst), pc)
+  if not lang.ok: return
+  let r = searchRun(lang, s, start, span)
+  case sp.entry
+  of "contains": RegexPoint(ok: true, b: r.found)
+  of "find", "findBoundsFirst":
+    RegexPoint(ok: true, i: (if r.found: start + r.q else: -1))
+  of "findBoundsFirstCap":
+    RegexPoint(ok: true, i: (if r.found: start + r.q else: -1))
+  else:
+    RegexPoint(ok: true, i: (if r.found: start + r.e - 1 else: 0))
+
 proc lowerRegexEntry*(sp: RegexSpec; pr: PcreParse; s: Z3String;
                       start: Z3Int; fresh: FreshName;
                       arrLen = mkInt(0); old = mkString("");

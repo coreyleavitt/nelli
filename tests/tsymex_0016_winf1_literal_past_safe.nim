@@ -11,6 +11,18 @@
 ## (`literalPastSafe`), a fresh constant the limit world still reads, so the
 ## term holds no membership over the literal.
 ##
+## WIN-F1f: a call that Nim does not evaluate on the witness is not a crash.
+## `k == 1 or <call>(bigSubject, ..)` never runs the call at k == 1 (`or`
+## short-circuits), so the five shapes of that form (hit, startsWith, find,
+## contains, anchored find) are a trusted `sxSat` with the witness k == 1,
+## judged natively by `pinFind`; the walker stamps each over-safe call site with
+## the path condition under which it is evaluated (`RegexLimitSite.evalCond`)
+## and lets a SAT model stand when that condition is false for every such site.
+## The old pins asserted a machine-stack decline for them: conservative, not
+## correct. Each decline moved to a twin whose call is evaluated on every
+## path to the target (`<call> or k == 1`, `k != 1 and <call>`), which still
+## declines by name, as does `rxMiss` (`k != 1 and not match(..)`).
+##
 ## Each shape runs in a child capped at `childCapSecs`: before the fix the
 ## child is still running at the cap (the RED), after it each ends well inside.
 import std/[unittest, strutils, os, osproc, streams, times, re]
@@ -29,6 +41,16 @@ const bigSubject = "ab".repeat(50000)
 
 proc rxHit(k: int) =
   if k == 1 or match(bigSubject, re"(a|b)*c"): symexTarget("hit")
+proc rxHitRuns(k: int) =
+  if match(bigSubject, re"(a|b)*c") or k == 1: symexTarget("hit")
+proc rxStartsRuns(k: int) =
+  if startsWith(bigSubject, re"(a|b)*c") or k == 1: symexTarget("hit")
+proc rxFindPosRuns(k: int) =
+  if find(bigSubject, re"(a|b)*c") == 5 or k == 1: symexTarget("hit")
+proc rxContainsManyRuns(k: int) =
+  if contains(bigSubject, re"(a|b)*c") or k == 1: symexTarget("hit")
+proc rxFindAnchRuns(k: int) =
+  if find(bigSubject, re"^(a|b)*c") == 5 or k == 1: symexTarget("hit")
 proc rxMiss(k: int) =
   if k != 1 and not match(bigSubject, re"(a|b)*c"): symexTarget("hit")
 proc rxStarts(k: int) =
@@ -68,12 +90,17 @@ proc report[T](r: SymexResult[T]) =
 
 if getEnv("WINF1_CHILD").len > 0:
   case getEnv("WINF1_CHILD")
-  of "hit": report symexFind(rxHit, tLabel("hit"), pinSettingsConst)
+  of "hit": report pinFind(rxHit, tLabel("hit"), pinSettingsConst)
+  of "hitruns": report symexFind(rxHitRuns, tLabel("hit"), pinSettingsConst)
   of "miss": report symexFind(rxMiss, tLabel("hit"), pinSettingsConst)
-  of "starts": report symexFind(rxStarts, tLabel("hit"), pinSettingsConst)
-  of "findpos": report symexFind(rxFindPos, tLabel("hit"), pinSettingsConst)
-  of "containsmany": report symexFind(rxContainsMany, tLabel("hit"), pinSettingsConst)
-  of "findanch": report symexFind(rxFindAnch, tLabel("hit"), pinSettingsConst)
+  of "starts": report pinFind(rxStarts, tLabel("hit"), pinSettingsConst)
+  of "startsruns": report symexFind(rxStartsRuns, tLabel("hit"), pinSettingsConst)
+  of "findpos": report pinFind(rxFindPos, tLabel("hit"), pinSettingsConst)
+  of "findposruns": report symexFind(rxFindPosRuns, tLabel("hit"), pinSettingsConst)
+  of "containsmany": report pinFind(rxContainsMany, tLabel("hit"), pinSettingsConst)
+  of "containsmanyruns": report symexFind(rxContainsManyRuns, tLabel("hit"), pinSettingsConst)
+  of "findanch": report pinFind(rxFindAnch, tLabel("hit"), pinSettingsConst)
+  of "findanchruns": report symexFind(rxFindAnchRuns, tLabel("hit"), pinSettingsConst)
   of "findunsat": report pinFind(rxFindUnsat, tLabel("hit"), pinSettingsConst)
   of "unsat": report pinFind(rxUnsat, tLabel("hit"), pinSettingsConst)
   else: discard
@@ -87,10 +114,14 @@ proc judged(name: string): string =
 
 suite "RFC-0016 WIN-F1: a literal subject past the safe length":
   test "the walker is at or past the WIN-F1 version":
-    check parseInt(symexWalkerVersion) >= 1009
+    check parseInt(symexWalkerVersion) >= 1027
 
-  test "match on a 100000-byte literal ends, declining by name (the hit side)":
+  test "WIN-F1f: match on a 100000-byte literal skipped by `or` is a trusted sat (the hit side)":
     let o = judged("hit")
+    check "VERDICT sxSat trusted=true machineStack=false" in o
+
+  test "match on a 100000-byte literal ends, declining by name (the hit side, call evaluated)":
+    let o = judged("hitruns")
     check "machineStack=true" in o
     check "trusted=false" in o
 
@@ -99,24 +130,40 @@ suite "RFC-0016 WIN-F1: a literal subject past the safe length":
     check "machineStack=true" in o
     check "trusted=false" in o
 
-  test "startsWith on the literal ends, declining by name":
+  test "WIN-F1f: startsWith on the literal skipped by `or` is a trusted sat":
     let o = judged("starts")
+    check "VERDICT sxSat trusted=true machineStack=false" in o
+
+  test "startsWith on the literal ends, declining by name (call evaluated)":
+    let o = judged("startsruns")
     check "machineStack=true" in o
 
-  test "WIN-F1b: find on the literal ends, declining by name":
+  test "WIN-F1f: find on the literal skipped by `or` is a trusted sat":
+    let o = judged("findpos")
+    check "VERDICT sxSat trusted=true machineStack=false" in o
+
+  test "WIN-F1b: find on the literal ends, declining by name (call evaluated)":
     # A search of many attempts over a literal past the safe length is not
     # run (quadratic) and not a `str.in_re` (4.13.4's simplify): a bare fresh
     # constant under the limit site, so the path declines like `match`.
-    let o = judged("findpos")
+    let o = judged("findposruns")
     check "machineStack=true" in o
     check "trusted=false" in o
 
-  test "WIN-F1b: contains (a many-attempt bool search) declines by name":
+  test "WIN-F1f: contains on the literal skipped by `or` is a trusted sat":
     let o = judged("containsmany")
+    check "VERDICT sxSat trusted=true machineStack=false" in o
+
+  test "WIN-F1b: contains (a many-attempt bool search) declines by name (call evaluated)":
+    let o = judged("containsmanyruns")
     check "machineStack=true" in o
 
-  test "WIN-F1b: find of an anchored pattern (one attempt) is read and declines":
+  test "WIN-F1f: find of an anchored pattern skipped by `or` is a trusted sat":
     let o = judged("findanch")
+    check "VERDICT sxSat trusted=true machineStack=false" in o
+
+  test "WIN-F1b: find of an anchored pattern (one attempt) is read and declines (call evaluated)":
+    let o = judged("findanchruns")
     check "machineStack=true" in o
 
   test "WIN-F1b: a refuted path over a find on the literal is a trusted unsat":

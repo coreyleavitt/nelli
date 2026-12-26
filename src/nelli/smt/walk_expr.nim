@@ -1864,6 +1864,21 @@ proc claimStrayPendingTaint*() =
     wp[].stmtStrayTaint = wp[].stmtStrayTaint + stray.taint
     wp[].stmtStrayUb = wp[].stmtStrayUb + stray.ub
 
+proc stampLimitSites(p: Path; start: int) =
+  ## RFC-0016 WIN-F1f. The limit sites `lower` recorded from `start` on were
+  ## lowered on `p`: each is evaluated only where `p`'s branch conditions
+  ## hold (`RegexLimitSite.evalCond`). A site a closure body's descent made
+  ## (`mintLogDepth`, the body read per call or over a free index) is left
+  ## for the lowering that made the call, whose path it is evaluated on; a
+  ## site no wrapper stamps stays unknown, which `checkCapped` reads as run.
+  if mintLogDepth > 0: return
+  for i in start ..< regexLimitSites.len:
+    if regexLimitSites[i].evalKnown: continue
+    var c = mkBool(true)
+    for b in p.pc: c = c and b
+    regexLimitSites[i].evalCond = c
+    regexLimitSites[i].evalKnown = true
+
 proc lowerInExpr*(p: Path, e: IRExpr, w: var WalkCtx,
                  proto = none(SymVal)): (SymVal, Path) =
   ## Phase 15 CR-9 Stage 1. Encapsulates the seed → reset-transient-sinks →
@@ -1899,7 +1914,9 @@ proc lowerInExpr*(p: Path, e: IRExpr, w: var WalkCtx,
   w.sinks.raiseOrder = @[]                    # RFC-0005 S8bb: reset the order log
   w.closureRaises = @[]                 # RFC-0005 S7: reset closure-raise sink
   seedCallerHeapThreadvars(p)           # also calls seedCallerHeapInWalkCtx(p)
+  let sites0 = regexLimitSites.len       ## RFC-0016 WIN-F1f
   let sv = lower(p.env, e, proto)
+  stampLimitSites(p, sites0)
   let p2 = drainPendingLowerEffects(p)
   (sv, p2)
 
@@ -1929,7 +1946,9 @@ proc lowerBoolInExpr*(p: Path, e: IRExpr, w: var WalkCtx): (Z3Bool, Path) =
   w.sinks.raiseOrder = @[]                    # RFC-0005 S8bb: reset the order log
   w.closureRaises = @[]                 # RFC-0005 S7: reset closure-raise sink
   seedCallerHeapThreadvars(p)           # also calls seedCallerHeapInWalkCtx(p)
+  let sites0 = regexLimitSites.len       ## RFC-0016 WIN-F1f
   let b = lowerBool(p.env, e)
+  stampLimitSites(p, sites0)
   let p2 = drainPendingLowerEffects(p)
   (b, p2)
 

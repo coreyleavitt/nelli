@@ -2161,7 +2161,11 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 1025
     # RFC-0016 INT-43 NIA (1025->1026): the own-context solver's tactic holds only the arm its probes select (`nelliSelectArm`), so an untaken arm cannot move the taken one. Unit counts change; key bytes do not.
     check parseInt(symexWalkerVersion) >= 1026
-    check symexWalkerVersion == "1026"
+    # RFC-0016 WIN-F1d (1026->1027): an unanchored search over a literal past the safe length is read in one pass (`linearEntry`); `simplifyBounded` unchanged; a ground guard the simplifier returned unchanged is decided by solver checks under an rlimit, not read as open; no key bytes change.
+    check parseInt(symexWalkerVersion) >= 1027
+    # RFC-0016 WIN-F1f (1027->1028): a SAT model stands where every over-safe regex limit site's evaluation condition (`evalCond`, the path's branch conditions) is false: the call is not run on the witness. No key bytes change.
+    check parseInt(symexWalkerVersion) >= 1028
+    check symexWalkerVersion == "1028"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

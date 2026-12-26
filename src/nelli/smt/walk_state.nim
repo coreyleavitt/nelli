@@ -168,6 +168,14 @@ type RegexLimitSite* = object
   subject*: Z3String
   safe*: int
   guarded*: seq[int]
+  evalCond*: Z3Bool
+  evalKnown*: bool
+    ## RFC-0016 WIN-F1f. When `evalKnown`, `evalCond` is a condition the
+    ## program holds whenever it evaluates the call: the branch conditions of
+    ## the path the call was lowered on (`stampLimitSites`), the guards of a
+    ## short-circuit `and`/`or` among them (`lowerShortCircuitParts` lowers
+    ## a later operand inside an `if` on the earlier ones). A model that
+    ## makes it false runs no such call. Not known: the call may run.
   what*: string
 
 var currentWalkCtxPtr* {.threadvar.}: pointer

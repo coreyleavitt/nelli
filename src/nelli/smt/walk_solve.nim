@@ -7460,13 +7460,22 @@ proc checkCapped*(ctx: Z3Context; query: openArray[Z3Bool];
   case result.status
   of zsSat:
     var over = false
+    var run = false
     for i in sites:
       let st = regexLimitSites[i]
       let l = result.m.eval(len(st.subject))
       if not isNumeralAst(ctx, l.raw) or
          parseBiggestInt(getNumeralString(l)) > st.safe:
         over = true
-    if not over: return
+        # RFC-0016 WIN-F1f. A call the model's input does not evaluate
+        # (its `evalCond` false, completed) can stop at no limit and give
+        # no value on that run: `k == 1 or find(<3000 bytes>, re) != -1` at
+        # k == 1. A call whose condition is true, open or unknown may run.
+        if not st.evalKnown or
+           Z3_get_bool_value(ctx.raw, result.m.eval(st.evalCond).raw) !=
+             Z3_L_FALSE:
+          run = true
+    if not over or not run: return
     var guarded = @query
     for i in sites:
       let st = regexLimitSites[i]

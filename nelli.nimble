@@ -2095,6 +2095,8 @@ task test, "Run the test suite":
             "tsymex_0016_winf1c_square_overflow",
             # RFC-0016 WIN-F1e: a chain of x * x + k steps is decided inside the integer form's budget on both pinned Z3s.
             "tsymex_0016_winf1e_two_step_chain",
+            "tsymex_0016_winf1d_linear_search",
+            "tsymex_0016_winf1d_simplify_bound",
             # RFC-0016 CRH-11: a call in the index of an assignment target is evaluated once, in order (a[abs(x) mod 4] = v, a[f(x)][g(x)] = v, inc / += through one).
             "tsymex_0016_crh11_indexcall",
             # RFC-0016 W1-b: local pragmas outside the allowlist decline (W-02).

@@ -4435,7 +4435,8 @@ proc fmodPipeline(ctx: Z3Context): Z3Tactic =
   orElse(t, mkTactic(ctx, "qffp"))
 
 proc querySolver*(ctx: Z3Context; roots: openArray[Z3Bool];
-                 rlimit: uint; seqTheory = true; fmod = false): Z3Solver =
+                 rlimit: uint; seqTheory = true; fmod = false;
+                 arm = none(NelliArm)): Z3Solver =
   ## A fresh solver holding `roots`. Z3 bound: deterministic logical-step
   ## count (NOT wall-clock) so the same SUT + Z3 build produces identical
   ## outcomes across machines. `rlimit = 0` is Z3's documented
@@ -4460,8 +4461,18 @@ proc querySolver*(ctx: Z3Context; roots: openArray[Z3Bool];
   ## either Z3, so a restored arm would be dormant.
   ## RFC-0016 PRC-41b: `fmod` (an `fmodBits` circuit and no sequence term)
   ## runs on `fmodPipeline`.
-  result = if fmod: newSolverFromTactic(ctx, fmodPipeline(ctx))
-           else: newSolverFromTactic(ctx, nelliDefaultPipeline(ctx, seqTheory))
+  ## RFC-0016 INT-43 NIA: the pipeline holds only the arm its probes select
+  ## for `roots` (`nelliSelectArm`), or `arm` when the caller selected it
+  ## (`ownContextSolver`'s `selectAlso`), so an untaken arm cannot move the
+  ## taken one (`nelliDefaultPipeline`).
+  ## An arm with no `smt` stage takes no `smt.*` key (`nelliArmRunsSmt`).
+  var runsSmt = true
+  result =
+    if fmod: newSolverFromTactic(ctx, fmodPipeline(ctx))
+    else:
+      let a = if arm.isSome: arm.get else: nelliSelectArm(ctx, roots)
+      runsSmt = nelliArmRunsSmt(a)
+      newSolverFromTactic(ctx, nelliDefaultPipeline(ctx, a, seqTheory))
   let solverParams = newParams(ctx)
   solverParams.set("rlimit", rlimit)
   # RFC-0005 S8bu: and the run's wall-clock backstop (`queryTimeoutMs`).
@@ -4470,7 +4481,7 @@ proc querySolver*(ctx: Z3Context; roots: openArray[Z3Bool];
     # RFC-0016 INT-57: no run clock; the run's stall deadline bounds it.
     solverParams.set("timeout", stallTimeoutMs())
   solverParams.set("random_seed", 0'u)
-  if not seqTheory:
+  if not seqTheory and runsSmt:
     solverParams.set("smt.string_solver", "none")
   result.setParams(solverParams)
   for c in roots: result.add(c)
@@ -4520,7 +4531,7 @@ proc eqsSplitFirst*(rlimit: uint): uint =
   ## bound cannot overflow.
   rlimit - (rlimit div eqsSplitShare.den) * (eqsSplitShare.den - eqsSplitShare.num)
 
-var ownSolverMeta* {.threadvar.}: Table[pointer, tuple[cap: uint, seqSearch, fmod: bool]]
+var ownSolverMeta* {.threadvar.}: Table[pointer, tuple[cap: uint, seqSearch, fmod, smt: bool]]
   ## RFC-0016 S8ci / HANG-1. What `ownContextCheck` needs to know of each
   ## `ownContextSolver` solver not yet checked, keyed by the solver, in one
   ## record: `cap`, the whole bound (`0` none; the solver itself carries only
@@ -4543,7 +4554,8 @@ proc plainSeqBounded*(ctx: Z3Context; roots: openArray[Z3Bool]): bool =
   queryShape(ctx, roots).seqMention
 
 proc ownContextSolver*(ctx: Z3Context; roots: openArray[Z3Bool];
-                      rlimit: uint; seqTheory = true): Z3Solver =
+                      rlimit: uint; seqTheory = true;
+                      selectAlso: openArray[Z3Bool] = []): Z3Solver =
   ## RFC-0005 S8bm. `querySolver`'s solver for `roots`, in a fresh Z3
   ## context of its own: `roots` (terms of the walk's context `ctx`) are
   ## translated into it, so its search starts from the query's text alone
@@ -4569,6 +4581,14 @@ proc ownContextSolver*(ctx: Z3Context; roots: openArray[Z3Bool];
   ## order costs `r4_strip` wall time (118.7 s against S8by's 108.5 s and
   ## S8bm's 86.7 s, Z3 5.1, side by side); its units are the same in
   ## every order (a budget-out step).
+  ##
+  ## RFC-0016 INT-43 NIA: `selectAlso` (terms of `ctx`, not asserted) are
+  ## what the caller asserts on the solver after it is built; the pipeline's
+  ## arm is selected for `roots` and them, as the `cond` chain selected it on
+  ## the goal the check runs (`nelliSelectArm`, in a context of its own, so
+  ## neither `ctx` nor the solver's context gains a term or a step).
+  ## The arm is selected here, so that `ownContextCheck` knows whether it
+  ## takes `smt.*` keys (`nelliArmRunsSmt`).
   let prev = currentContext()
   let own = newContext()
   setCurrentContext(prev)
@@ -4594,7 +4614,10 @@ proc ownContextSolver*(ctx: Z3Context; roots: openArray[Z3Bool];
       let weighted = max(1'u, left div seqSearchUnitWeight)
       if bound == 0'u or weighted < bound: bound = weighted
   let fmod = shape.fmod and not shape.seqMention
-  result = querySolver(own, inOwn, bound, seqTheory, fmod)
+  let arm = if fmod: none(NelliArm)
+            else: some(nelliSelectArm(ctx, @roots & @selectAlso))
+  let smt = arm.isNone or nelliArmRunsSmt(arm.get)
+  result = querySolver(own, inOwn, bound, seqTheory, fmod, arm)
   # RFC-0016 S8ci: Z3's defaults get the first share of the bound; the
   # rest is `ownContextCheck`'s, without the cheap equality search.
   # RFC-0016 PRC-41b: not on `fmodPipeline`, which has no equality search
@@ -4607,7 +4630,7 @@ proc ownContextSolver*(ctx: Z3Context; roots: openArray[Z3Bool];
     cap = bound
   if cap != 0'u or seqSearch or fmod:
     ownSolverMeta[cast[pointer](result)] = (cap: cap, seqSearch: seqSearch,
-                                            fmod: fmod)
+                                            fmod: fmod, smt: smt)
 
 when defined(symexTestInjectWalkerFault):
   proc injectedSolveFaultTerms*(s: Z3Solver): seq[Z3Bool] =
@@ -4668,7 +4691,7 @@ proc ownContextCheck*(s: Z3Solver;
     if not st.contains("rlimit count"): 0'u
     elif st.isInt("rlimit count"): uint(st.getInt("rlimit count"))
     else: uint(st.getFloat("rlimit count"))
-  var meta: tuple[cap: uint, seqSearch, fmod: bool]
+  var meta: tuple[cap: uint, seqSearch, fmod, smt: bool]
   let known = ownSolverMeta.pop(cast[pointer](s), meta)
   # RFC-0016 PRC-41b: a tactic solver (`fmodPipeline`) gives no unsat core,
   # so an UNSAT under assumptions cannot say which it needed: undecided.
@@ -4679,7 +4702,7 @@ proc ownContextCheck*(s: Z3Solver;
     if spent >= eqsSplitFirst(meta.cap) and spent < meta.cap:
       let rest = newParams(s.ctx)
       rest.set("rlimit", meta.cap - spent)
-      rest.set("smt.arith.propagate_eqs", false)
+      if meta.smt: rest.set("smt.arith.propagate_eqs", false)
       s.setParams(rest)
       when defined(symexQueryStats): inc symexEqsSplits
       result = solveBounded(s, assumptions)
@@ -6802,7 +6825,8 @@ proc checkExact*(ctx: Z3Context; query: openArray[Z3Bool];
     if counted("1d", ownContextCheck(sIm)) == zsUnsat:
       return (zsUnsat, s1, nil, "")
     # Step 2: is the UNSAT the query's own?
-    let s2 = ownContextSolver(ctx, roots, rl)
+    # RFC-0016 INT-43 NIA: checked under `capLit`, the goal holds `all`.
+    let s2 = ownContextSolver(ctx, roots, rl, selectAlso = [all])
     let capLit = mkBoolVar(s2.ctx, "__s8k_seq_len_cap")
     s2.add implies(capLit, translate(all, s2.ctx))
     let r2 = counted("2", ownContextCheck(s2, [capLit]))

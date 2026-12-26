@@ -29,11 +29,21 @@ import ./s8cu_helpers
 when not defined(symexQueryStats):
   {.error: "tsymex_rfc0005_s8bp_isolation needs -d:symexQueryStats (its .nim.cfg)".}
 
+# The factoring constant, 826277 = 907 * 911 (RFC-0016 INT-43 NIA): a query
+# that Z3 decides under every seed, so that no pin here rests on one seed's
+# draw. The wrapped `bvIntForm` query of `plainNl`, under the walker's split
+# check (the S8ci 7/8 share of the 1M `bvIntFormRLimit`), is SAT under
+# `random_seed` 0 to 5 on Z3 4.13.4 (worst seed 183,559 units) and on 5.1
+# (worst 250,593), within the 25% margin (0.75 x 875,000 = 656,250), on the
+# `naQfnia` arm. Until 2026-12-26 it was 1022117 = 1009 * 1013, which is a
+# seed lottery at that bound: UNKNOWN under seed 0 on 4.13.4 and under seeds
+# 4 and 5 on 5.1. The "Before S8bp" figures below were measured on that
+# constant. The table is in the INT-43 NIA handoff.
 proc lastNl(s, t: string; x, y: int) =
   ## A `rfind` query refuted only by the cap (step 1 UNSAT), so step 3
   ## decides it, with a factoring search in every step.
   if t.len > 10 and s.rfind("bc") == 1 and x > 1 and y > 1 and x < 2000 and
-     y < 2000 and x * y == 1022117:
+     y < 2000 and x * y == 826277:
     symexTarget("s8bp_lastnl")
 
 proc preSufNl(s: string; x, y: int) =
@@ -42,20 +52,20 @@ proc preSufNl(s: string; x, y: int) =
   ## search in every step. RFC-0005 S8by: after its facts-first SAT neither
   ## (1b) nor (1c) runs; with the facts-first check off, every step up to
   ## (1d) does.
-  if x > 1 and y > 1 and x < 2000 and y < 2000 and x * y == 1022117 and
+  if x > 1 and y > 1 and x < 2000 and y < 2000 and x * y == 826277 and
      s.startsWith("ab") and s.endsWith("ba") and s.len == 2:
     symexTarget("s8bp_presuf")
 
 proc ownCoreNl(s: string; x, y: int) =
   ## UNSAT on its own with no bound on `s`, so step 1d cannot show the caps
   ## implied and step 2's core decides it, with a factoring search.
-  if x > 1 and y > 1 and x < 2000 and y < 2000 and x * y == 1022117 and
+  if x > 1 and y > 1 and x < 2000 and y < 2000 and x * y == 826277 and
      s.startsWith("ab") and s.startsWith("ba"):
     symexTarget("s8bp_owncore")
 
 proc plainNl(x, y: int) =
   ## No string: the `plain` query.
-  if x > 1 and y > 1 and x < 2000 and y < 2000 and x * y == 1022117:
+  if x > 1 and y > 1 and x < 2000 and y < 2000 and x * y == 826277:
     symexTarget("s8bp_plain")
 
 proc endsWithRun(s: string) =
@@ -167,7 +177,7 @@ suite "S8bp (1): no step's search moves with unrelated walk state":
     ## `bvIntForm` and `bvIntFormPinned` are RFC-0016 CRH-10's steps (0b366c72,
     ## walker 601): a query that multiplies two bit-vector terms is asked
     ## first over the integers. Every SUT here is a factoring query
-    ## (`x * y == 1022117`), so both walks reach them by design.
+    ## (`x * y == 826277`), so both walks reach them by design.
     check seen == toHashSet(["plain", "factsFirst", "1", "1b", "1c",
                              "1c-capped", "1d", "2", "3", "bvIntForm",
                              "bvIntFormPinned"])

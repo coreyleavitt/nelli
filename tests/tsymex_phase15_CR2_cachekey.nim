@@ -2159,7 +2159,9 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 1024
     # RFC-0016 INT-43 (1024->1025): every own-context solver is built from an explicit tactic with no memory or wall-clock stage (`nelli/smt/pipeline`), so a solve's units no longer follow the process's Z3 memory. Verdicts and unit counts change; key bytes do not.
     check parseInt(symexWalkerVersion) >= 1025
-    check symexWalkerVersion == "1025"
+    # RFC-0016 INT-43 NIA (1025->1026): the own-context solver's tactic holds only the arm its probes select (`nelliSelectArm`), so an untaken arm cannot move the taken one. Unit counts change; key bytes do not.
+    check parseInt(symexWalkerVersion) >= 1026
+    check symexWalkerVersion == "1026"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

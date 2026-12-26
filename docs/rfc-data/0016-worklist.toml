@@ -6966,3 +6966,16 @@ source = "WIN-F3a"
 evidence = "Walker 1004 -> 1020. Local c Z3 5.1: win_f3e_importc (4 tests) rc=0. Batch results (c 5.1, c 4.13.4, cpp 5.1) and the mutation are in the 2026-12-24 WIN-F3e handoff entry."
 cells = []
 pins = ["tsymex_0016_win_f3e_importc"]
+
+[[row]]
+id = "INT-138"
+table = "5.8c"
+title = "a qfnia query whose result at its bound is a seed lottery declines as UNKNOWN where another `random_seed` would decide it within the budget (the s8bp factoring query `x * y == 1022117`, 1009 * 1013)"
+class = "precision (a sound decline; no verdict is wrong)"
+state = "open"
+note = "Measured on eos under the walker's own split check (an own-context solver, the S8ci 7/8 first share of the 1M `bvIntFormRLimit`, then the rest without `smt.arith.propagate_eqs`), on the wrapped `bvIntForm` form of `x > 1 and y > 1 and x < 2000 and y < 2000 and x * y == N`, arm `naQfnia`, `random_seed` 0 to 5. N = 1022117 is UNKNOWN at 1M under seed 0 on Z3 4.13.4 (seeds 1 to 5 SAT, 39,254 to 856,053 units) and under seeds 4 and 5 on 5.1 (the others SAT, 73,275 to 937,008). The walk asks seed 0 only, so the step declines on 4.13.4 and decides on 5.1, and which Z3 version decides it is a draw: the base's 4.13.4 green and the fix's 5.1 green were both lucky. Of eleven balanced semiprimes from 10403 to 2264989, only 826277 (907 * 911) was SAT under all six seeds on both versions, so `tsymex_rfc0005_s8bp_isolation` now uses it; every other candidate had an UNKNOWN seed on at least one version. Candidate design: when a qfnia check ends UNKNOWN at its bound, a seed portfolio, with each further seed searching within what the walk's budget has left and every unit charged. It is sound: any SAT is model-checked (`bvIntFormPinned`, or the walk's own model check), and an UNSAT is a refutation, independent of the seed. Closes when the 1022117 query is decided on both Z3 versions within the walker's bound, pinned with an `sxSat` twin and an `sxUnsat` twin (3995989, a prime), with no ceiling raised."
+source = "INT-43 NIA (seed spread, `wip/w7-nia`)"
+evidence = "Seed spread at plain 1M, no split (INT-43 NIA agent 6; alone = the `naQfnia` arm alone, cond = the old `cond` chain): 4.13.4 alone 894,932 / 45,415 / 856,053 / 109,353 / 358,163 / 39,254 (all SAT); 4.13.4 cond 24,186 / 56,644 / 828,998 / 113,445 / 101,855 / 118,475 (all SAT); 5.1 alone SAT 73,275 / UNK / SAT 649,676 / UNK / UNK / UNK; 5.1 cond UNK / UNK / SAT 664,842 / UNK / UNK / SAT 53,545. Under the split check (labels nia7-p413, nia7-p51), the 1022117 pin: 4.13.4 UNK / 45,415 / 856,053 / 109,353 / 358,163 / 39,254; 5.1 73,275 / 937,008 / 649,676 / 932,450 / UNK / UNK. The full candidate x seed x version table is in the INT-43 NIA handoff (`nia-handoff.txt`, AGENT 7). The pin: `tsymex_0016_int43_memregime` asks the 1022117 query at seed 0 and 1M, SAT on both Z3 versions."
+home = "W7"
+cells = []
+pins = ["tsymex_0016_int43_memregime"]

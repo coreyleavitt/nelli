@@ -2386,39 +2386,97 @@ proc tableStoreIfSV*(recv: SymVal; active: Z3Bool; keySV, val: SymVal): SymVal =
   ## (an `OrderedTable` the concolic assist builds, PRC-42h) is carried the
   ## same way, the stamps and the counter merged under `active`; an unknown
   ## one stays unknown (fails closed).
+  ##
+  ## RFC-0016 WIN-F6 (hrv13h). The concolic assist chains one of these per
+  ## growth slot, so each component is built to mention the receiver's own
+  ## term ONCE as an operand of the merge, never as both branches of an
+  ## `ite`: the merged form `ite(active, store(A, k, x), A)` and the size
+  ## `ite(active, ite(w, s, s + 1), s)` made the term's tree grow as 2^N and
+  ## 3^N over N slots, and Z3 4.13.4 spent a 14M-rlimit flip (and 380-671 s)
+  ## on a query 5.1 decides in under a second. The forms used, each equal
+  ## to the merged one at every point (`w` = the key was present, `put` =
+  ## the store writes the key, `fresh` = the store adds an entry):
+  ## - an array `A` that `tableStoreSV` stores `x` into at `k` (and leaves
+  ##   alone for a NaN key): `store(A, k, ite(active and put, x, A[k]))`.
+  ##   At an index other than `k` both are `A[i]`; at `k` both are `x` when
+  ##   the store happens under `active`, else `A[k]`. The presence array is
+  ##   the case `x = true`: `store(P, k, (active and put) or w)`.
+  ## - the size: `s + ite(active and fresh, 1, 0)`; `tableStoreSV`'s size
+  ##   is `s + 1` exactly when `fresh` (`not w`, or `nan or not w` for a
+  ##   NaN key), else `s`.
+  ## - the order stamps: `store(S, k, ite(active and not w, next, S[k]))`,
+  ##   as `tableStoreSV` stores `ite(w, S[k], next)`; the counter
+  ##   `next + ite(active and not w [and next >= 0 when gated], 1, 0)`.
+  ## - the slot count keeps the merged `ite` (it is no array, no query of
+  ##   the growth twins reads it, and its update reads the count and the
+  ##   slots several times, which no single-mention form expresses).
   let stored = tableStoreSV(recv, keySV, val)
   if stored.kind != svTable: return stored
+  let kOpt = tabKeyTerm(keySV, recv.tabKeyTy)
+  let vOpt = tabValTerms(val, recv.tabValTy)
+  if kOpt.isNone or vOpt.isNone: return stored   # tableStoreSV declined
   let ctx = recv.tabSize.ctx
+  let k = kOpt.get
+  let vs = vOpt.get
+  let wasPresent = wrap[Z3Bool](ctx,
+    checkedSelect(ctx, recv.tabPresentRaw.raw, k.raw))
+  let nanOpt = tabKeyNaN(keySV, recv.tabKeyTy)
+  let put = if nanOpt.isSome: active and not nanOpt.get else: active
+  let fresh = if nanOpt.isSome: active and (nanOpt.get or not wasPresent)
+              else: active and not wasPresent
+  proc storeIf(arr: Z3AnyAst; x: Z3AnyAst): Z3AnyAst =
+    wrap[Z3AnyAst](ctx, checkedStore(ctx, arr.raw, k.raw,
+      checkedIte(ctx, put.raw, x.raw, checkedSelect(ctx, arr.raw, k.raw))))
   var more: seq[Z3AnyAst]
   for i, m in recv.tabDataMore:
-    more.add wrap[Z3AnyAst](ctx, checkedIte(ctx, active.raw, stored.tabDataMore[i].raw, m.raw))
+    more.add storeIf(m, vs[i + 1])
   result = SymVal(kind: svTable,
-    tabDataRaw: wrap[Z3AnyAst](ctx, checkedIte(ctx, active.raw,
-      stored.tabDataRaw.raw, recv.tabDataRaw.raw)),
+    tabDataRaw: storeIf(recv.tabDataRaw, vs[0]),
     tabDataMore: more,
-    tabPresentRaw: wrap[Z3AnyAst](ctx, checkedIte(ctx, active.raw,
-      stored.tabPresentRaw.raw, recv.tabPresentRaw.raw)),
-    tabSize: ite(active, stored.tabSize, recv.tabSize),
+    tabPresentRaw: wrap[Z3AnyAst](ctx, checkedStore(ctx,
+      recv.tabPresentRaw.raw, k.raw, (put or wasPresent).raw)),
+    tabSize: recv.tabSize + ite(fresh, mkInt(1), mkInt(0)),
     tabKeyTy: recv.tabKeyTy, tabValTy: recv.tabValTy)
   if tabCapacityKnown(recv) and tabCapacityKnown(stored):
     result = result.withTabCap(simplifyBounded(ite(active, stored.tabCap, recv.tabCap)))
   if tabOrderKnown(recv) and tabOrderKnown(stored):
+    let newKey = active and not wasPresent
+    let next = recv.tabOrdNext
     result.tabOrdKnown = true
-    result.tabOrdStamp = wrap[Z3AnyAst](ctx, checkedIte(ctx, active.raw,
-      stored.tabOrdStamp.raw, recv.tabOrdStamp.raw))
-    result.tabOrdNext = ite(active, stored.tabOrdNext, recv.tabOrdNext)
+    result.tabOrdStamp = wrap[Z3AnyAst](ctx, checkedStore(ctx,
+      recv.tabOrdStamp.raw, k.raw, checkedIte(ctx, newKey.raw, next.raw,
+        checkedSelect(ctx, recv.tabOrdStamp.raw, k.raw))))
+    let advance = if recv.tabOrdGated: newKey and not (next < mkInt(0))
+                  else: newKey
+    result.tabOrdNext = next + ite(advance, mkInt(1), mkInt(0))
     result.tabOrdGated = recv.tabOrdGated
     result.tabOrdFor = result.tabPresentRaw
 
 proc setInclIfSV*(recv: SymVal; active: Z3Bool; elemSV: SymVal): SymVal =
   ## RFC-0016 HRV-13e item 2. `if active: s.incl(x)` as one value.
+  ##
+  ## RFC-0016 WIN-F6 (hrv13h), as `tableStoreIfSV`: the receiver's terms are
+  ## each mentioned once, not as both branches of an `ite`. `setInclSV`
+  ## stores `true` at `x` and adds 1 to the size exactly when `x` was no
+  ## member (or is a NaN, which is always a new entry), so the merged
+  ## `ite(active, store(M, x, true), M)` is `store(M, x, active or M[x])`
+  ## (equal at `x`, and `M[i]` elsewhere) and the merged size
+  ## `ite(active, ite(w, s, s + 1), s)` is `s + ite(active and fresh, 1, 0)`.
   let stored = setInclSV(recv, elemSV)
   if stored.kind != svSet: return stored
+  let elemOpt = setElemTerm(elemSV, recv.setElemTy)
+  if elemOpt.isNone: return stored   # setInclSV declined
+  let elem = elemOpt.get
   let sctx = recv.setMembersRaw.ctx
+  let wasMember = wrap[Z3Bool](sctx,
+    checkedSelect(sctx, recv.setMembersRaw.raw, elem.raw))
+  let nanOpt = tabKeyNaN(elemSV, recv.setElemTy)
+  let fresh = if nanOpt.isSome: active and (nanOpt.get or not wasMember)
+              else: active and not wasMember
   SymVal(kind: svSet,
-    setMembersRaw: wrap[Z3AnyAst](sctx, checkedIte(sctx, active.raw,
-      stored.setMembersRaw.raw, recv.setMembersRaw.raw)),
-    setSize: ite(active, stored.setSize, recv.setSize),
+    setMembersRaw: wrap[Z3AnyAst](sctx, checkedStore(sctx,
+      recv.setMembersRaw.raw, elem.raw, (active or wasMember).raw)),
+    setSize: recv.setSize + ite(fresh, mkInt(1), mkInt(0)),
     setElemTy: recv.setElemTy)
 
 proc tagTableCapacity(sv: SymVal; slots: int64): SymVal =

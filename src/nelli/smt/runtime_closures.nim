@@ -42,8 +42,13 @@ func closureRetStructured*(t: IRType): bool =
   ## S8s adds an `array` (`retBindEq` binds it element-wise). RFC-0005 S8cd
   ## adds a `Table`, `HashSet` and `set` (`retBindEq`'s arms), so `f(k).len`
   ## over a proc value of each resolves as a seq result's does.
+  ## RFC-0016 HRV-79o: a `distinct` result (`DistInt(5)`, the parser's
+  ## identity on the base) is a fresh `svDistinct`, which `retBindEq` binds;
+  ## `symValFromRawAst` has no arm for it, so a closure returning one
+  ## degraded every call through it (a captured seq it grew was never
+  ## written back).
   t != nil and t.kind in {itVariant, itMultiVariant, itTuple, itString, itSeq,
-                          itArray, itTable, itSet, itBitSet}
+                          itArray, itTable, itSet, itBitSet, itDistinct}
 
 proc sortFingerprint(sorts: openArray[RawZ3Sort]): string =
   ## A stable per-context fingerprint of a sort list (the `Z3_get_sort_id`s,

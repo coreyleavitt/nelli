@@ -1875,6 +1875,29 @@ proc elemAsgnClass(t: IRType): ElemAsgnClass =
     else: eacUnknown
   else: eacUnknown
 
+proc elemStoreClass(hook: ElemHook; t: IRType; cpp: bool): ElemAsgnClass =
+  ## RFC-0016 HRV-79o. Whether the store `s[i] = call()` of an element of
+  ## type `t` takes its address before the call (`eacPlain`: a write into the
+  ## old buffer when the call reallocated it), takes the call into a
+  ## temporary first (`eacHooked`: exact), or is not classified. The parse
+  ## says what the compiler's rules make of the element type (`elemHookOf`).
+  ## cpp: a destructor-less element is `dest = call` (ccgcalls `fixupCall`).
+  ## c: the call is stored through a temporary (`isHarmlessStore`) unless the
+  ## return type is `isInvalidReturnType` (ccgtypes.nim:255: size over
+  ## `floatSize*3` = 24 bytes, an array, or an object with a type header),
+  ## when `fixupCall` passes the destination's address to the callee: the same
+  ## write. The parse reads the size by `sizeof` in the caller's scope; what
+  ## stays undecidable is a type whose size or shape the parse cannot read
+  ## (`ehUnknown`), which declines on c, and a non-nimcall/closure/inline call
+  ## convention, which the walker's callees never have.
+  case hook
+  of ehHooked: eacHooked
+  of ehPlainPtr: eacPlain
+  of ehPlain: (if cpp: eacPlain else: eacHooked)
+  of ehUnknown:
+    let c = elemAsgnClass(t)
+    if c == eacPlain and not cpp: eacUnknown else: c
+
 proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
     w: var WalkCtx): Survivors {.noinline.} =
   ## RFC-0005 batch 6. `walkStmt`'s `isIndexAssign` arm, in a proc of its
@@ -2087,7 +2110,8 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
             if m == cmGrown:
               grown = true
               grownLens = replacedLens
-        if grown and not capDecline and buildSemantics.backend == beCpp:
+        if grown and not capDecline and
+           buildSemantics.backend in {beC, beCpp}:
           # RFC-0016 HRV-79o S3, native on the cpp backend (ASan probe w7p/s3
           # outg.log): the store address `s0.p->data[i]` is loaded BEFORE a
           # direct (non-closure) call in the value, and read AFTER a capturing
@@ -2104,12 +2128,13 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
             vp0.env[stmt.iaVal.ccCallee].closureEnv[].kind == svTuple and
             vp0.env[stmt.iaVal.ccCallee].closureEnv[].fieldNames.len > 0
           # The store address is read before the call exactly when the store
-          # is a plain `dest = call` (see `elemAsgnClass`): a hook-free
-          # element. A hooked element (string, an object holding one) takes
-          # the call into a temporary first, so the store is exact. c always
-          # routes a raising call through a temporary (ccgcalls.nim
-          # `isHarmlessStore`), so c is exact for every element type.
-          let eacl = elemAsgnClass(recvSV.seqElemTy)
+          # is a plain `dest = call` (see `elemStoreClass`): a destructor-less
+          # element on cpp, and on c one returned through a pointer (an
+          # array, a record over 24 bytes). An element with a destructor
+          # takes the call into a temporary first (`=sink`), so the store is
+          # exact; so is a small record on c (`isHarmlessStore`).
+          let eacl = elemStoreClass(stmt.iaElemHook, recvSV.seqElemTy,
+                                    buildSemantics.backend == beCpp)
           if eacl == eacHooked:
             discard
           elif eacl == eacUnknown:
@@ -2126,7 +2151,7 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
                 (if stmt.iaLoc.len > 0: stmt.iaLoc & ": " else: "") &
                 "an element store `" & displayName(stmt.iaRecvName) &
                 "[i] = v` whose value directly calls a proc that may grow " &
-                "the seq past its capacity: the cpp backend took the store " &
+                "the seq past its capacity: the backend took the store " &
                 "address before the call, so the write lands in freed memory",
                 w)
               if foldedBoolValue(realloc) == Z3_L_TRUE: continue

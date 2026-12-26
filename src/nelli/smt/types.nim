@@ -86,6 +86,18 @@ type
     uNot                         ## boolean negation
     uNeg                         ## arithmetic negation
 
+  ElemHook* = enum
+    ## RFC-0016 HRV-79o. What the compiler's own lifetime rule says of an
+    ## element type (`isIndexAssign.iaElemHook`): `ast.hasDestructor`, true
+    ## for a type that is or holds a string, seq, ref or closure, or has a
+    ## user `=destroy`/`=copy`/`=sink`/`=dup`/`=wasMoved`/`=trace`.
+    ehUnknown  ## not read (a later pass of the macro reads it)
+    ehPlain    ## no destructor: the store stays a plain assignment
+    ehPlainPtr ## as ehPlain, and c returns the type through a pointer
+               ## (ccgtypes `isInvalidReturnType`): array, over 24 bytes, or
+               ## an object with a type header
+    ehHooked   ## a destructor: ARC lowers the store to `=sink(dest, tmp)`
+
   IRTypeKind* = enum
     itInt    ## Any fixed-width Nim integer
     itBool
@@ -1961,6 +1973,8 @@ type
       iaLo*:       int64   ## RFC-0005 S8z. `ixLo`'s twin: an array
                             ## receiver's first index (0 for a seq).
       iaUnchecked*: bool   ## RFC-0016 PRC-07. `ixUnchecked`'s twin.
+      iaElemHook*: ElemHook ## RFC-0016 HRV-79o. The element type's lifetime
+                            ## class, read by the parse (`elemHookOf`).
       iaEntryLen*: string  ## RFC-0016 HRV-79o. The `let` holding the seq's
                             ## length read BEFORE the value was parsed, set
                             ## only when parsing the value hoisted statements
@@ -5561,12 +5575,13 @@ proc mkIndexStmt*(retName: string, arr, idx: IRExpr, elemTy: IRType,
 proc mkIndexAssignStmt*(recvName: string, idx, val: IRExpr,
                          loc: string = ""; lo: int64 = 0;
                          unchecked = false;
-                         entryLen: string = ""): IRStmt =
+                         entryLen: string = "";
+                         elemHook = ehUnknown): IRStmt =
   ## N14: `xs[idx] = val` on a seq-typed local/param `recvName`.
   ## RFC-0005 S8z: or an array one (`lo` its first index).
   IRStmt(kind: isIndexAssign, iaRecvName: recvName, iaIdx: idx,
          iaVal: val, iaLoc: loc, iaLo: lo, iaUnchecked: unchecked,
-         iaEntryLen: entryLen)
+         iaEntryLen: entryLen, iaElemHook: elemHook)
 
 proc mkSeqPopStmt*(recvName, retName: string, loc: string = "",
                    elemTy: IRType = nil): IRStmt =

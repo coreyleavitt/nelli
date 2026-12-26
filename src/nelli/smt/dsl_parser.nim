@@ -1212,7 +1212,8 @@ proc emitStmt*(s: IRStmt): NimNode =
             newLit(s.iaRecvName), emitExpr(s.iaIdx),
             emitExpr(s.iaVal), newLit(s.iaLoc), newLit(s.iaLo),   # RFC-0005 S8z
             newLit(s.iaUnchecked),   # RFC-0016 PRC-07
-            newLit(s.iaEntryLen))   # RFC-0016 HRV-79o
+            newLit(s.iaEntryLen),   # RFC-0016 HRV-79o
+            newLit(s.iaElemHook))
   of isSeqPop:
     newCall(bindSym"mkSeqPopStmt",
             newLit(s.spRecvName), newLit(s.spRetName), newLit(s.spLoc),
@@ -4924,6 +4925,8 @@ proc exnHeapRaise(v: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt 
   reads.add mkIf(arms, ctx.declineMarker(eeUnknownExnType, why, halt = true))
   mkIf(@[mkBranch(mkBinop(bNe, mkVar(cell), mkNil(o)), mkBlock(reads))],
        ctx.declineMarker(eeUnknownExnType, why, halt = true))
+proc elemHookOf(t: NimNode; ctx: ParseCtx): ElemHook
+  ## RFC-0016 HRV-79o (fwd; defined with the hook probes, `dupHookProbes`)
 proc parseDupSite(n: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr
   ## RFC-0016 PRC-44 (fwd; defined with the route proof's `dupScan`)
 proc dupValue(src: IRExpr; t: NimNode; preamble: var seq[IRStmt];
@@ -39806,7 +39809,8 @@ proc parseAsgn(n: NimNode, rhsOverride: IRExpr,
           preamble.insert(mkLet(entryLen, tInt(64, signed = true),
                                 mkSeqLen(mkVar(recv.strVal))), rhsMark)
         return mkIndexAssignStmt(recv.strVal, idxIR, valIR, siteLoc(n),
-                                 entryLen = entryLen)
+                                 entryLen = entryLen,
+                                 elemHook = elemHookOf(lhs.getTypeInst, ctx))
     # RFC-0005 S8ap (S8ao's remainder): an element assignment on a DOTTED
     # field (`o.s[i] = v`, `a.b.s[i] = v`, a ref/ptr object's `p.s[i] = v`)
     # was the "unsupported nnkAsgn shape" decline below. It now takes the
@@ -45965,6 +45969,10 @@ var routeRuns {.compileTime.}: seq[RouteRun]
 var unprovedTypes {.compileTime.}: HashSet[string]
   ## Per nominal type: a probe that says nothing about which hook runs.
 var mayHideTypes {.compileTime.}: HashSet[string]
+var bigRetTypes {.compileTime.}: HashSet[string]
+  ## RFC-0016 HRV-79o. Probed types with `sizeof` over 24 bytes.
+var sizeUnreadTypes {.compileTime.}: HashSet[string]
+  ## RFC-0016 HRV-79o. Probed types whose `sizeof` the probe could not read.
   ## Per nominal type: a copy hook a probe elsewhere cannot rule out.
 
 proc routeModuleOf(s: NimNode): NimNode =
@@ -49208,6 +49216,12 @@ proc readHooks(run: var RouteRun; hooks: seq[NimNode]) =
 
 proc symexHookUnproved*() = discard
   ## RFC-0005 S8cs. Never called: names a probe that could not resolve the hook.
+proc symexBigRet*() = discard
+  ## RFC-0016 HRV-79o. Never called: names a type whose `sizeof` exceeds three
+  ## words (ccgtypes `isInvalidReturnType`: returned through a pointer on c).
+proc symexSizeUnread*() = discard
+  ## RFC-0016 HRV-79o. Never called: names a type whose `sizeof` the probe's
+  ## scope cannot evaluate.
 proc symexHookMayHide*() = discard
   ## RFC-0005 S8cs. Never called: names a type that is not plain bits, so it may
   ## have a copy hook. `=copy`, `=sink`, `=dup`, `=wasMoved` and `=trace` resolve
@@ -49259,6 +49273,8 @@ macro symexHookProbe*(key: static string; probes: typed): untyped =
   typeHooks[key] = hooks
   if not probeShapeKnown(probes): unprovedTypes.incl key
   if probeNames(probes, "symexHookMayHide"): mayHideTypes.incl key
+  if probeNames(probes, "symexBigRet"): bigRetTypes.incl key
+  if probeNames(probes, "symexSizeUnread"): sizeUnreadTypes.incl key
   newEmptyNode()
 
 proc hookProbes(t: NimNode): NimNode =
@@ -49284,6 +49300,118 @@ proc hookProbes(t: NimNode): NimNode =
     nnkElifBranch.newTree(newCall(bindSym"supportsCopyMem", newCall(bindSym"typeof", lv())),
                           nnkDiscardStmt.newTree(newEmptyNode())),
     nnkElse.newTree(newCall(bindSym"symexHookMayHide")))
+  # RFC-0016 HRV-79o: the size `isInvalidReturnType` compares to 3 words.
+  let sz = newCall(bindSym"sizeof", newCall(bindSym"typeof", lv()))
+  result.add nnkWhenStmt.newTree(
+    nnkElifBranch.newTree(
+      newCall(bindSym"not", newCall(bindSym"compiles", copyNimTree(sz))),
+      newCall(bindSym"symexSizeUnread")),
+    nnkElifBranch.newTree(
+      newCall(bindSym">", sz, newLit(24)),
+      newCall(bindSym"symexBigRet")),
+    nnkElse.newTree(nnkDiscardStmt.newTree(newEmptyNode())))
+
+proc distinctBaseOf(t: NimNode): NimNode =
+  ## The type a distinct type wraps, or nil when it cannot be read. `getTypeImpl`
+  ## of a distinct type is `distinct[base]` (a bracket expression) and a
+  ## `distinct` written in place is an `nnkDistinctTy`; the compiler's own
+  ## `skipTypes(abstractInst)` resolves either to the base.
+  let impl = t.getTypeImpl
+  case impl.kind
+  of nnkDistinctTy:
+    if impl.len == 1: return impl[0]
+  of nnkBracketExpr:
+    if impl.len == 2 and impl[0].kind in {nnkSym, nnkIdent} and
+       macros.strVal(impl[0]) == "distinct": return impl[1]
+  else: discard
+  nil
+
+proc plainShapeRead(t: NimNode; depth = 0): bool =
+  ## RFC-0016 HRV-79o. `t` holds only what the walk reads as plain bits: no
+  ## base type or pragma on an object (an object with a type header is
+  ## returned through a pointer by c: ccgtypes `isInvalidReturnType`), and
+  ## fields, elements and bases that are themselves read here.
+  if t.isNil or depth > 8: return false
+  case t.typeKind
+  of ntyBool, ntyChar, ntyInt, ntyInt8, ntyInt16, ntyInt32, ntyInt64,
+     ntyUInt, ntyUInt8, ntyUInt16, ntyUInt32, ntyUInt64, ntyFloat,
+     ntyFloat32, ntyFloat64, ntyEnum, ntyRange:
+    return true
+  of ntyObject, ntyTuple, ntyArray: discard
+  of ntyDistinct:
+    return plainShapeRead(distinctBaseOf(t), depth + 1)
+  else: return false  # k2: fail-closed: false: a shape not read here stays unknown
+  let impl = t.getTypeImpl
+  case impl.kind
+  of nnkObjectTy:
+    if impl.len < 3 or impl[0].kind != nnkEmpty or impl[1].kind != nnkEmpty or
+       impl[2].kind != nnkRecList:
+      return false
+    for d in impl[2]:
+      if d.kind != nnkIdentDefs or not plainShapeRead(d[^2], depth + 1):
+        return false
+    true
+  of nnkTupleTy, nnkTupleConstr:
+    for d in impl:
+      if not plainShapeRead(if d.kind == nnkIdentDefs: d[^2] else: d,
+                            depth + 1):
+        return false
+    true
+  of nnkBracketExpr:
+    impl.len == 3 and plainShapeRead(impl[2], depth + 1)
+  else: false  # k2: fail-closed: false: an unread shape
+
+proc elemHookOf(t: NimNode; ctx: ParseCtx): ElemHook =
+  ## RFC-0016 HRV-79o. Whether Nim 2.2.10 lowers a store of a value of type
+  ## `t` to `=sink(dest, tmp)` (`ehHooked`) or leaves it a plain assignment
+  ## (`ehPlain`), by the compiler's own rule: `ast.hasDestructor(t)`, that is
+  ## `tfHasAsgn in t.flags`, which `semtypes` sets for `seq` (`mSeq`), `ref`
+  ## and a closure under arc/orc, which `semstmts` `bindTypeHook` and
+  ## `bindDupHook` set for any user `=destroy`/`=copy`/`=sink`/`=dup`/
+  ## `=wasMoved`/`=trace`, and which `ast.propagateToOwner` carries to the
+  ## object, tuple, array, distinct, seq or set that holds one.
+  ## `types.supportsCopyMem` is `not containsGarbageCollectedRef and not
+  ## hasDestructor`, and `system.supportsCopyMem` exposes it: the hook probe
+  ## (`hookProbes`) asks it of the type itself in the caller's scope, so a
+  ## type whose probe names `symexHookMayHide` has a destructor. A type not
+  ## probed yet is noted (`dupUnprobed`) and the entry macro expands again.
+  ## `ehUnknown` for a shape the walk does not read (the result declines).
+  if t.isNil or ctx.isNil: return ehUnknown
+  case t.typeKind
+  of ntyBool, ntyChar, ntyInt, ntyInt8, ntyInt16, ntyInt32, ntyInt64,
+     ntyUInt, ntyUInt8, ntyUInt16, ntyUInt32, ntyUInt64, ntyFloat,
+     ntyFloat32, ntyFloat64, ntyEnum, ntyRange:
+    return ehPlain
+  of ntyString, ntySequence, ntyRef: return ehHooked
+  of ntyObject, ntyTuple, ntyArray, ntyDistinct: discard
+  else: return ehUnknown  # k2: fail-closed: ehUnknown: not read
+  if routeUninstantiated(t): return ehUnknown
+  let tk = routeTypeKey(t)
+  if tk.len == 0: return ehUnknown
+  if tk notin typeHooks:
+    var known = false
+    for u in ctx.dupUnprobed:
+      if routeTypeKey(u) == tk: known = true
+    if not known: ctx.dupUnprobed.add t
+    return ehUnknown
+  if tk in mayHideTypes: return ehHooked
+  if tk in sizeUnreadTypes: return ehUnknown   # undecidable: size not readable
+  # No destructor. cpp: a plain `dest = call`. c: ccgtypes `isInvalidReturnType`
+  # (size over 3 words, or an array, or an object with a type header, i.e. one
+  # with a base) returns through a pointer, the same store; otherwise exact.
+  if tk in bigRetTypes: return ehPlainPtr
+  var u = t
+  while u.typeKind == ntyDistinct:
+    u = distinctBaseOf(u)
+    if u.isNil: return ehUnknown
+  if u.typeKind == ntyArray: return ehPlainPtr
+  if u.typeKind == ntyObject:
+    let ui = u.getTypeImpl
+    if ui.kind == nnkObjectTy and ui.len >= 2 and ui[1].kind != nnkEmpty and
+       ui[0].kind == nnkEmpty:
+      return ehPlainPtr   # `object of Base`: carries a type header
+  if plainShapeRead(t): ehPlain else: ehUnknown
+
 
 proc dupHookProbes*(p: ParseResult): NimNode =
   ## RFC-0016 PRC-44. nil when the parse read the hooks of every type it met at
@@ -49714,4 +49842,5 @@ proc parseEntryImpl*(fn: NimNode, apiName: string, maxInst: int): ParseResult =
                                   newCall(bindSym"symexGlobalRoutes", fn,
                                           routeSiteMarker(),
                                           newLit(dupModelledKeys(result))))
+
 

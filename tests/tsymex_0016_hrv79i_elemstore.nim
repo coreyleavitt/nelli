@@ -214,6 +214,112 @@ proc q1d(a: int) =
 # d2 (shrink), d3 (replace) and d4 (pop) are exact since HRV-79j; see
 # tsymex_0016_hrv79j_elemshrink.
 
+# HRV-79o S3d: element types the parse classifies by the compiler's own
+# lifetime rule (`elemHookOf`). Probe w7p/s3o (ASan, orc): cpp stores a named
+# all-plain object into the OLD buffer (s[0] stays 1), an array and a distinct
+# int are heap-use-after-free writes; a type with a user `=copy`/`=sink` and a
+# seq store exactly. c: an object, a distinct int, a hooked object and a seq
+# are exact; an ARRAY is a heap-use-after-free write on c as well (ccgtypes
+# `isInvalidReturnType`: the call receives the destination's address).
+type
+  PlainObj = object
+    a: int
+    b: bool
+  HookObj = object
+    a: int
+  DistInt = distinct int
+  Arr2 = array[2, int]
+  Rec24 = object   # 24 bytes: not returned through a pointer on c
+    a, b, c: int
+  Rec32 = object   # 32 bytes: over `floatSize*3`, returned through a pointer
+    a, b, c, d: int
+proc `=copy`(d: var HookObj, s: HookObj) = d.a = s.a
+proc `=sink`(d: var HookObj, s: HookObj) = d.a = s.a
+proc po1(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[PlainObj(a: 1, b: false), PlainObj(a: 1, b: false)]
+  let g = proc (): PlainObj = (s.add PlainObj(a: 1, b: false); PlainObj(a: 5, b: true))
+  let h = proc (k: proc (): PlainObj): PlainObj = k()
+  s[0] = h(g)
+  if s[0].a == 5 and s.len == 3 and a > 0: symexTarget("hit")
+proc po1d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[PlainObj(a: 1, b: false), PlainObj(a: 1, b: false)]
+  let g = proc (): PlainObj = (s.add PlainObj(a: 1, b: false); PlainObj(a: 5, b: true))
+  let h = proc (k: proc (): PlainObj): PlainObj = k()
+  s[0] = h(g)
+  if s[0].a == 1 and a > 0: symexTarget("hit")
+proc ho1(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[HookObj(a: 1), HookObj(a: 1)]
+  let g = proc (): HookObj = (s.add HookObj(a: 1); HookObj(a: 5))
+  let h = proc (k: proc (): HookObj): HookObj = k()
+  s[0] = h(g)
+  if s[0].a == 5 and s.len == 3 and a > 0: symexTarget("hit")
+proc ho1d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[HookObj(a: 1), HookObj(a: 1)]
+  let g = proc (): HookObj = (s.add HookObj(a: 1); HookObj(a: 5))
+  let h = proc (k: proc (): HookObj): HookObj = k()
+  s[0] = h(g)
+  if s[0].a == 1 and a > 0: symexTarget("hit")
+proc ar1(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[[1, 1], [1, 1]]
+  let g = proc (): Arr2 = (s.add [1, 1]; [5, 5])
+  let h = proc (k: proc (): Arr2): Arr2 = k()
+  s[0] = h(g)
+  if s[0][0] == 5 and s.len == 3 and a > 0: symexTarget("hit")
+proc ar1d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[[1, 1], [1, 1]]
+  let g = proc (): Arr2 = (s.add [1, 1]; [5, 5])
+  let h = proc (k: proc (): Arr2): Arr2 = k()
+  s[0] = h(g)
+  if s[0][0] == 1 and a > 0: symexTarget("hit")
+proc r24(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[Rec24(a: 1), Rec24(a: 1)]
+  let g = proc (): Rec24 = (s.add Rec24(a: 1); Rec24(a: 5))
+  let h = proc (k: proc (): Rec24): Rec24 = k()
+  s[0] = h(g)
+  if s[0].a == 5 and s.len == 3 and a > 0: symexTarget("hit")
+proc r24d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[Rec24(a: 1), Rec24(a: 1)]
+  let g = proc (): Rec24 = (s.add Rec24(a: 1); Rec24(a: 5))
+  let h = proc (k: proc (): Rec24): Rec24 = k()
+  s[0] = h(g)
+  if s[0].a == 1 and a > 0: symexTarget("hit")
+proc r32(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[Rec32(a: 1), Rec32(a: 1)]
+  let g = proc (): Rec32 = (s.add Rec32(a: 1); Rec32(a: 5))
+  let h = proc (k: proc (): Rec32): Rec32 = k()
+  s[0] = h(g)
+  if s[0].a == 5 and s.len == 3 and a > 0: symexTarget("hit")
+proc r32d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[Rec32(a: 1), Rec32(a: 1)]
+  let g = proc (): Rec32 = (s.add Rec32(a: 1); Rec32(a: 5))
+  let h = proc (k: proc (): Rec32): Rec32 = k()
+  s[0] = h(g)
+  if s[0].a == 1 and a > 0: symexTarget("hit")
+proc di1(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[DistInt(1), DistInt(1)]
+  let g = proc (): DistInt = (s.add DistInt(1); DistInt(5))
+  let h = proc (k: proc (): DistInt): DistInt = k()
+  s[0] = h(g)
+  if int(s[0]) == 5 and s.len == 3 and a > 0: symexTarget("hit")
+proc di1d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[DistInt(1), DistInt(1)]
+  let g = proc (): DistInt = (s.add DistInt(1); DistInt(5))
+  let h = proc (k: proc (): DistInt): DistInt = k()
+  s[0] = h(g)
+  if int(s[0]) == 1 and a > 0: symexTarget("hit")
+
 let declKey = cellKey(faGeneric, "hrv79i")
 
 template sat(f: untyped) =
@@ -272,9 +378,25 @@ suite "HRV-79o S3c: growth under a non-int element":
           sxUnsat
   test "a tuple holding a string (=sink): exact on both":
     sat(o1); unsat(o1d)
-  test "an unclassified element (seq): exact on c, declined on cpp":
-    when defined(cpp):
-      pinDecline(q1, declKey, ceCaptureByRefUnmodelled,
-                 needle = "changed the length of the captured seq or replaced it")
-    else:
-      sat(q1); unsat(q1d)
+  test "a seq element (a destructor: =sink after a temporary): exact on both":
+    sat(q1); unsat(q1d)
+
+suite "HRV-79o S3d: the element's lifetime class decides the store":
+  test "a named all-plain object: cpp writes the old buffer, c is exact":
+    when defined(cpp): cppUb(po1, po1d)
+    else: sat(po1); unsat(po1d)
+  test "an object with a user =copy/=sink: exact on both":
+    sat(ho1); unsat(ho1d)
+    check symexFind(ho1, tUndefined({UbKind(ubArrayOutOfBounds)})).status ==
+          sxUnsat
+  test "an array of ints: a write into the old buffer on both":
+    cppUb(ar1, ar1d)
+  test "a 24-byte record is exact on c; a 32-byte one writes the old buffer":
+    # Native (w7p/s3p, ASan, orc): c m24 s0=5, m32 heap-use-after-free WRITE
+    # of 32 bytes; cpp m24 s0=1 (lost store), m32 the same free write.
+    when defined(cpp): cppUb(r24, r24d)
+    else: sat(r24); unsat(r24d)
+    cppUb(r32, r32d)
+  test "a distinct int: cpp writes the old buffer, c is exact":
+    when defined(cpp): cppUb(di1, di1d)
+    else: sat(di1); unsat(di1d)

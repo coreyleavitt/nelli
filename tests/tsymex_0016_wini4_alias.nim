@@ -166,6 +166,11 @@ proc pWriteRead(k: int) =
   gAp[] = 7
   if k == 3 and gAp[] != 7: symexTarget("t")
 
+proc hasKind(errs: seq[SymexErrorInfo]; k: SymexErrorKind): bool =
+  ## `named` filters to run-tainting errors; hePtrFamily is a sevHint.
+  for e in errs:
+    if e.kind == k: return true
+
 proc showErrs(errs: seq[SymexErrorInfo]): string =
   for e in errs: result.add $e.kind & ": " & e.msg[0 ..< min(e.msg.len, 80)] & " | "
 
@@ -184,4 +189,4 @@ suite "WIN-I5: the search verdict through a ptr global that aliases (recorded)":
     checkpoint $miss.status & " " & showErrs(miss.errors)
     check miss.status == sxUnknown
     check not miss.trusted
-    check miss.errors.named(hePtrFamily)
+    check miss.errors.hasKind(hePtrFamily)

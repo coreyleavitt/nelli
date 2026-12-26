@@ -184,3 +184,4 @@ suite "WIN-I5: the search verdict through a ptr global that aliases (recorded)":
     checkpoint $miss.status & " " & showErrs(miss.errors)
     check miss.status == sxUnknown
     check not miss.trusted
+    check miss.errors.named(hePtrFamily)

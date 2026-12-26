@@ -6896,6 +6896,18 @@ cells = []
 pins = ["tsymex_0016_win_f3d_modsign"]
 
 [[row]]
+id = "WIN-F6"
+table = "5.8c"
+title = "The Z3 4.13.4 red group after WIN-F2: prc_ctr_b, prc41_libm_tab, prc05l_tableview, hrv13h (set, seed 6)"
+class = "precision (a verdict decided correctly, past its clock)"
+state = "open"
+note = "Done (walker 1020, 1021 after renumbering; wip/w6-f6 99ac9693, bf3ee050): prc_ctr_b, a followed `while` now exits on its guard after the unwind bound (`tsymex_0016_win_f6_padbound`); prc41_libm_tab, the walker's own simplify of a guard or `signbit(a mod b)` leaf over a non-ground `fmodBits` circuit (a 314k-term rewrite, 55 to 170 s each on 4.13.4) now reads each non-ground circuit term as a fresh constant (`tsymex_0016_win_f6_foldcircuit`; at integration this is PRC-41b's `abstractedGuard`, read by `foldedAbstractedBool`). Open: prc05l_tableview (3 pins `ubTailUnverified`: the tail budget is spent on the signed `bv2int` bridge in the table query, 479k units, 43k with the int2bv inverse form; re-measure after WIN-F3b's read-back by kind in `bvTermToZ3Int`) and hrv13h (set, seed 6; suspected flip past `defaultFlipRLimit` 14M on 4.13.4, not started)."
+source = "WIN-F2"
+evidence = "eos 4.13.4 c: prc41_libm_tab green after bf3ee050 (probe 180 to 360 s -> 2.5 s), mutation (no abstraction) red; win_f6_padbound and win_f6_foldcircuit green on 5.1 c at the integration (int3-m7a). prc05l_tableview and hrv13h not re-measured since 2026-12-24."
+cells = []
+pins = ["tsymex_0016_win_f6_padbound", "tsymex_0016_win_f6_foldcircuit"]
+
+[[row]]
 id = "WIN-F3c"
 table = "5.8c"
 title = "The string sat twins of WIN-F2's permutation pins (`pt1s`, `pt2s`: `sorted(s)` over strings, a model exists) are `sxUnknown` on Z3 5.1 as well as 4.13.4"

@@ -109,9 +109,9 @@ suite "PRC-41b: symbolic fmod shapes":
     check r.status == sxSat
     check r.trusted
   test "the walker records the binade refinement (version floor)":
-    # RFC-0016 PRC-41b, the binade refinement (994->1036): see
+    # RFC-0016 PRC-41b, the binade refinement (1023->1024): see
     # `symexWalkerVersion`'s lineage.
-    check parseInt(symexWalkerVersion) >= 1036
+    check parseInt(symexWalkerVersion) >= 1024
   test "a table arm with pinned operands is decided by the abstraction alone":
     # The abstraction's point fixes the operands; the refinement pins them,
     # the remainder takes its value there, and the point is blocked.

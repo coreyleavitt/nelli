@@ -35,7 +35,7 @@ proc hinted(r: SymexResult; k: SymexErrorKind): bool =
 
 suite "WIN-F3e":
   test "walker floor":
-    check parseInt(symexWalkerVersion) >= 1020
+    check parseInt(symexWalkerVersion) >= 1018
 
   test "native: the stub writes 7":
     let b = Box(v: 0)

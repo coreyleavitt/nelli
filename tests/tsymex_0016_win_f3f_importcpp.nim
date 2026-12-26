@@ -60,7 +60,7 @@ proc hinted(r: SymexResult; k: SymexErrorKind): bool =
 
 suite "WIN-F3f":
   test "walker floor":
-    check parseInt(symexWalkerVersion) >= 1022
+    check parseInt(symexWalkerVersion) >= 1019
 
   when haveCpp:
     test "importcpp: a hit the foreign effect allows is a confirmed sat":

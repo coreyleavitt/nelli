@@ -36,7 +36,7 @@ proc sutFeasible(v: int) =
 
 suite "W-71h: an unconditional undefined halt asks its path":
   test "version floor":
-    check parseInt(symexWalkerVersion) >= 1033
+    check parseInt(symexWalkerVersion) >= 1023
 
   test "the conversion on an infeasible path is no undefined behaviour":
     let r = pinFind(sutInfeasible, tUndefined(ubObj))

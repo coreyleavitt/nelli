@@ -72,7 +72,7 @@ proc raisesOverflow(f: proc()): bool =
 
 suite "WIN-F3a":
   test "walker floor":
-    check parseInt(symexWalkerVersion) >= 1004
+    check parseInt(symexWalkerVersion) >= 1017
 
   test "native: the twins' own runs":
     for f in [proc() = r1(999_993)]:

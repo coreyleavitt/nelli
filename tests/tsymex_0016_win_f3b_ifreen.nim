@@ -40,7 +40,7 @@ proc iFreeN(r: SRef; s: string) =
 
 suite "WIN-F3b (iFreeN): an Int term moved through the byte image":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 1026
+    check parseInt(symexWalkerVersion) >= 1015
   test "the image reads back the Int it was given":
     when defined(cpp):
       check pinFind(iFreeEq, tLabel("hit")).status != sxUnsat

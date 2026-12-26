@@ -29,7 +29,7 @@ proc dfBareDead(x: float) =
 
 suite "WIN-F3b (dfBare): the padded float text":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 1028
+    check parseInt(symexWalkerVersion) >= 1016
   test "native":
     let x = 1.5
     check fmt"{x:8}" == "     1.5"

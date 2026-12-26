@@ -16,8 +16,8 @@ import z3
 
 suite "WIN-F3b: walker version":
   test "floor":
-    check parseInt(symexWalkerVersion) >= 1005
-    check parseInt(symexWalkerVersion) >= 1023   # (b) the fmod residue path
+    check parseInt(symexWalkerVersion) >= 1013
+    check parseInt(symexWalkerVersion) >= 1014   # (b) the fmod residue path
 
 proc byteDomain(x: Z3String): Z3Bool =
   let ctx = x.ctx

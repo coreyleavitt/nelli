@@ -14,7 +14,7 @@ import ./s8cu_helpers
 
 suite "WIN-F3c: walker version":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 1023
+    check parseInt(symexWalkerVersion) >= 1014
 
 proc pt1s(s: seq[string]) =
   let t = sorted(s)

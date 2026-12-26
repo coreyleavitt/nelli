@@ -128,7 +128,7 @@ template run(p: untyped; reaches: bool) =
 
 suite "WIN-I4: a ptr that aliases memory the program names":
   test "the walker is at the WIN-I5 floor":
-    check parseInt(symexWalkerVersion) >= 1021
+    check parseInt(symexWalkerVersion) >= 1006
   test "(a) write through the ptr, branch on the global":
     gAp = addr gA2
     run(aWritePT, false)       # native: gA2 is 7, so not reached

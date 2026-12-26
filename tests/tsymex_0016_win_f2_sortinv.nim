@@ -16,7 +16,7 @@ import ./s8cu_helpers
 
 suite "WIN-F2: walker version":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 1000
+    check parseInt(symexWalkerVersion) >= 1012
 
 # the witnesses (W-36k ss3s, W-36l sl2s)
 proc ws1(s: seq[string]) =

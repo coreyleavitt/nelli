@@ -2100,66 +2100,66 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 993
     # RFC-0016 INT-137 (993->994): a variant constructor's omitted field is zeroed from its declared type, so an omitted Table/HashSet field is the empty container, not a tuple of its raw layout. Verdicts change (sxUnknown -> sxSat/sxUnsat).
     check parseInt(symexWalkerVersion) >= 994
-    # RFC-0016 PRC-60 (994->1024, a placeholder number): the merge walks `lenUntouched` and `tabNoDeletion` read an if-then-else by its Z3 declaration kind, not by the name "ite" (Z3 names it `if`), so a seq resized or a table entry deleted on one branch of a merge declines a `ptr` of unknown origin. Verdicts change (exact -> sxUnknown).
-    check parseInt(symexWalkerVersion) >= 1024
-    # RFC-0016 PRC-38b (994->995): `getCurrentException() of T` is decided over the in-flight raised type id. Verdicts change (sxUnknown -> sxSat/sxUnsat).
+    # RFC-0016 PRC-60 (994->995): the merge walks `lenUntouched` and `tabNoDeletion` read an if-then-else by its Z3 declaration kind, not by the name "ite" (Z3 names it `if`), so a seq resized or a table entry deleted on one branch of a merge declines a `ptr` of unknown origin. Verdicts change (exact -> sxUnknown).
     check parseInt(symexWalkerVersion) >= 995
-    # RFC-0016 PRC-38c (995->996): `e of T` over an `except ... as e` binding is decided over the record the arm caught, as `getCurrentException() of T` is. Verdicts change (sxUnknown -> sxSat/sxUnsat).
+    # RFC-0016 PRC-38b (995->996): `getCurrentException() of T` is decided over the in-flight raised type id. Verdicts change (sxUnknown -> sxSat/sxUnsat).
     check parseInt(symexWalkerVersion) >= 996
-    # RFC-0016 PRC-38d (996->998): `f of T` over a `let f = e` copy of an `except ... as e` binding is decided over the record the arm caught. Verdicts change (sxUnknown -> sxSat/sxUnsat).
-    check parseInt(symexWalkerVersion) >= 998
-    # RFC-0016 PRC-38e (998->1002): a copy of an `except ... as e` binding (a never-written `var`, a copy of a copy) is the binding for `of`, `raise` and `.msg`.
-    check parseInt(symexWalkerVersion) >= 1002
-    # RFC-0016 PRC-38f (1002->1006): an escaping `as e` binding (a reassigned var copy, a call argument) is a heap object tagged from the arm's record.
-    check parseInt(symexWalkerVersion) >= 1006
-    # RFC-0016 PRC-38g (1006->1011): an escaping `as e` arm's raise of `e` and read of `e.msg` go through the cell.
-    # RFC-0016 PRC-38h (1011->1012): a cast of a record-held `as e` declines by name.
-    check parseInt(symexWalkerVersion) >= 1011
-    # RFC-0016 PRC-38h (1012->1017): a raise carries its object; `as e` binds it.
-    # RFC-0016 PRC-38j (1017->1018): `addr` of a `ref` local keeps a cell.
-    check parseInt(symexWalkerVersion) >= 1018
-    # RFC-0016 WIN-I4 (994->1019): a re-executed replay (Windows) hands the child a non-nil `ptr` to data by value, a read-only global it already holds is not written again, and a module's hook for one type opens only a footprint that names that type. A cached `:unk` that was one of those declines (`replay not marshallable`, or the crash of a write into read-only data) is stale.
-    check parseInt(symexWalkerVersion) >= 1019
-    # RFC-0016 WIN-I5 (1019->1021): a re-executed replay child re-points a by-value `ptr` at its own copy of the object it overlaps (same offset), so an aliased case confirms or refutes as a forked child does. A cached `:unk` that was a `replay not marshallable` decline of one is stale.
-    check parseInt(symexWalkerVersion) >= 1021
-    # RFC-0016 WIN-E (994->997): a re-executed replay child leaves a module-level `let` its own initialiser already made alone (a constant array or tuple is read-only data), so the ambient read confirms there as in a fork. Verdicts change (sxUnknown -> sxSat rsAmbient, re-exec builds).
+    # RFC-0016 PRC-38c (996->997): `e of T` over an `except ... as e` binding is decided over the record the arm caught, as `getCurrentException() of T` is. Verdicts change (sxUnknown -> sxSat/sxUnsat).
     check parseInt(symexWalkerVersion) >= 997
-    # RFC-0016 WIN-F1 (997->1001): a regex call on a literal subject past the safe length is read at its no-limit value (a fresh constant), not as a `str.in_re` over the literal, which Z3 4.13.4's simplifier did not finish. Verdicts do not change.
-    check parseInt(symexWalkerVersion) >= 1001
-    # RFC-0016 WIN-F1b (1001->1007): a many-attempt search over a literal past the safe length is a bare fresh constant under its limit site, not run and not a `str.in_re`.
-    # RFC-0016 WIN-F1e (1009->1013): `bvIntForm` states each nonlinear product as an atom and the unconditional bounds of an unwrapped square, so a chain of `x * x + k` steps is decided on Z3 4.13.4.
-    # RFC-0016 WIN-F1c (1007->1009): `bvIntForm` states the square lemmas (`x * x >= 0`, the root bound), so the add side of `x * x + k` is decided on Z3 4.13.4.
-    check parseInt(symexWalkerVersion) >= 1013
-    # RFC-0016 WIN-F2 (997->1000): the sorted model drops `rank(find(j)) == j` (a consequence of `find`'s definition), so the string-order witnesses decide on Z3 4.13.4. Verdicts change (sxUnknown -> sxSat there).
+    # RFC-0016 PRC-38d (997->998): `f of T` over a `let f = e` copy of an `except ... as e` binding is decided over the record the arm caught. Verdicts change (sxUnknown -> sxSat/sxUnsat).
+    check parseInt(symexWalkerVersion) >= 998
+    # RFC-0016 PRC-38e (998->999): a copy of an `except ... as e` binding (a never-written `var`, a copy of a copy) is the binding for `of`, `raise` and `.msg`.
+    check parseInt(symexWalkerVersion) >= 999
+    # RFC-0016 PRC-38f (999->1000): an escaping `as e` binding (a reassigned var copy, a call argument) is a heap object tagged from the arm's record.
     check parseInt(symexWalkerVersion) >= 1000
-    # RFC-0016 WIN-F3b (1000->1005): a table key's byte-domain membership is dropped when the query holds the key to byte literals. Verdicts change (sxUnknown -> sxUnsat there).
-    check parseInt(symexWalkerVersion) >= 1005
-    # RFC-0016 WIN-F3b (1005->1023): fmod by a ground divisor takes the residue path above the divisor's trailing zeros. The same results, a different circuit.
-    check parseInt(symexWalkerVersion) >= 1023
-    # RFC-0016 WIN-F3b (1023->1026): the byte image drops the identity of a whole cell and an int2bv leaf reads back as its Int term. The same values, a different query.
-    check parseInt(symexWalkerVersion) >= 1026
-    # RFC-0016 WIN-F3a (1000->1004): a refuted candidate through a `{.symexOpaque.}` call is re-solved under the replay child's samples of the call. Verdicts change (sxUnknown -> sxSat/sxRaised).
+    # RFC-0016 PRC-38g (1000->1001): an escaping `as e` arm's raise of `e` and read of `e.msg` go through the cell.
+    # RFC-0016 PRC-38h (1001->1002): a cast of a record-held `as e` declines by name.
+    check parseInt(symexWalkerVersion) >= 1001
+    # RFC-0016 PRC-38h (1002->1003): a raise carries its object; `as e` binds it.
+    # RFC-0016 PRC-38j (1003->1004): `addr` of a `ref` local keeps a cell.
     check parseInt(symexWalkerVersion) >= 1004
-    # RFC-0016 WIN-F3e (1004->1020): a bodiless C `{.symexOpaque.}` callee is observed in the replay child. Verdicts change (sxUnknown -> sxSat/sxRaised).
-    check parseInt(symexWalkerVersion) >= 1020
-    # RFC-0016 WIN-F3f (1020->1022): a bodiless `importcpp` or `dynlib` `{.symexOpaque.}` callee is observed too. Verdicts change (sxUnknown -> sxSat).
-    check parseInt(symexWalkerVersion) >= 1022
-    ## RFC-0016 WIN-F6 (1004->1014): the follow walk of a `while` exits on the
-    ## guard after the unwind bound.
-    ## RFC-0016 WIN-F6 (1014->1015): a guard or signbit leaf over a non-ground
-    ## fmod circuit is simplified with the circuit read as a fresh constant.
+    # RFC-0016 WIN-I4 (1004->1005): a re-executed replay (Windows) hands the child a non-nil `ptr` to data by value, a read-only global it already holds is not written again, and a module's hook for one type opens only a footprint that names that type. A cached `:unk` that was one of those declines (`replay not marshallable`, or the crash of a write into read-only data) is stale.
+    check parseInt(symexWalkerVersion) >= 1005
+    # RFC-0016 WIN-I5 (1005->1006): a re-executed replay child re-points a by-value `ptr` at its own copy of the object it overlaps (same offset), so an aliased case confirms or refutes as a forked child does. A cached `:unk` that was a `replay not marshallable` decline of one is stale.
+    check parseInt(symexWalkerVersion) >= 1006
+    # RFC-0016 WIN-E (1006->1007): a re-executed replay child leaves a module-level `let` its own initialiser already made alone (a constant array or tuple is read-only data), so the ambient read confirms there as in a fork. Verdicts change (sxUnknown -> sxSat rsAmbient, re-exec builds).
+    check parseInt(symexWalkerVersion) >= 1007
+    # RFC-0016 WIN-F1 (1007->1008): a regex call on a literal subject past the safe length is read at its no-limit value (a fresh constant), not as a `str.in_re` over the literal, which Z3 4.13.4's simplifier did not finish. Verdicts do not change.
+    check parseInt(symexWalkerVersion) >= 1008
+    # RFC-0016 WIN-F1b (1008->1009): a many-attempt search over a literal past the safe length is a bare fresh constant under its limit site, not run and not a `str.in_re`.
+    # RFC-0016 WIN-F1e (1010->1011): `bvIntForm` states each nonlinear product as an atom and the unconditional bounds of an unwrapped square, so a chain of `x * x + k` steps is decided on Z3 4.13.4.
+    # RFC-0016 WIN-F1c (1009->1010): `bvIntForm` states the square lemmas (`x * x >= 0`, the root bound), so the add side of `x * x + k` is decided on Z3 4.13.4.
+    check parseInt(symexWalkerVersion) >= 1011
+    # RFC-0016 WIN-F2 (1011->1012): the sorted model drops `rank(find(j)) == j` (a consequence of `find`'s definition), so the string-order witnesses decide on Z3 4.13.4. Verdicts change (sxUnknown -> sxSat there).
+    check parseInt(symexWalkerVersion) >= 1012
+    # RFC-0016 WIN-F3b (1012->1013): a table key's byte-domain membership is dropped when the query holds the key to byte literals. Verdicts change (sxUnknown -> sxUnsat there).
+    check parseInt(symexWalkerVersion) >= 1013
+    # RFC-0016 WIN-F3b (1013->1014): fmod by a ground divisor takes the residue path above the divisor's trailing zeros. The same results, a different circuit.
+    check parseInt(symexWalkerVersion) >= 1014
+    # RFC-0016 WIN-F3b (1014->1015): the byte image drops the identity of a whole cell and an int2bv leaf reads back as its Int term. The same values, a different query.
     check parseInt(symexWalkerVersion) >= 1015
-    # RFC-0016 WIN-F3b (1026->1028): a float or integer width is the `fmtPad:` text, whose fill count a comparison with a literal reads off the slice the body equals. The same values, a different query.
-    check parseInt(symexWalkerVersion) >= 1028
-    # RFC-0016 INT-43 s5 (994->1034): the replay child scrubs its own stack before the call; replay verdicts on unwritten reads change (sxUnknown -> sxSat).
-    check parseInt(symexWalkerVersion) >= 1034
-    # RFC-0016 W-71h (994->1033; a `case` over an enum with no arm for the byte is an indeterminate read only where the scrutinee is no tag): a bool nested discriminator holding a byte other than 0 and 1 is exact on the write; a read of it forks to `ubIndeterminateRead` on a bad byte (`VariantAxisSym.badByte`); the `$` of an object whose nested enum discriminator holds no tag's byte is the same indeterminate read.
-    check parseInt(symexWalkerVersion) >= 1033
-    # RFC-0016 PRC-41b, the binade refinement (994->1036): a refuted abstraction point is refined to its binade pair, where fmod is a d-step circuit, and the exact query asked there before the point is blocked; x > 1e20 and x mod 7.0 == 1.0 is decided in the hook's first round. Verdicts change (sxUnknown -> trusted sxSat).
-    check parseInt(symexWalkerVersion) >= 1036
-    # RFC-0016 INT-43 (994->1032, a placeholder number): every own-context solver is built from an explicit tactic with no memory or wall-clock stage (`nelli/smt/pipeline`), so a solve's units no longer follow the process's Z3 memory. Verdicts and unit counts change; key bytes do not.
-    check parseInt(symexWalkerVersion) >= 1032
-    check symexWalkerVersion == "1036"
+    # RFC-0016 WIN-F3a (1016->1017): a refuted candidate through a `{.symexOpaque.}` call is re-solved under the replay child's samples of the call. Verdicts change (sxUnknown -> sxSat/sxRaised).
+    check parseInt(symexWalkerVersion) >= 1017
+    # RFC-0016 WIN-F3e (1017->1018): a bodiless C `{.symexOpaque.}` callee is observed in the replay child. Verdicts change (sxUnknown -> sxSat/sxRaised).
+    check parseInt(symexWalkerVersion) >= 1018
+    # RFC-0016 WIN-F3f (1018->1019): a bodiless `importcpp` or `dynlib` `{.symexOpaque.}` callee is observed too. Verdicts change (sxUnknown -> sxSat).
+    check parseInt(symexWalkerVersion) >= 1019
+    ## RFC-0016 WIN-F6 (1019->1020): the follow walk of a `while` exits on the
+    ## guard after the unwind bound.
+    ## RFC-0016 WIN-F6 (1020->1021): a guard or signbit leaf over a non-ground
+    ## fmod circuit is simplified with the circuit read as a fresh constant.
+    check parseInt(symexWalkerVersion) >= 1021
+    # RFC-0016 WIN-F3b (1015->1016): a float or integer width is the `fmtPad:` text, whose fill count a comparison with a literal reads off the slice the body equals. The same values, a different query.
+    check parseInt(symexWalkerVersion) >= 1016
+    # RFC-0016 INT-43 s5 (1021->1022): the replay child scrubs its own stack before the call; replay verdicts on unwritten reads change (sxUnknown -> sxSat).
+    check parseInt(symexWalkerVersion) >= 1022
+    # RFC-0016 W-71h (1022->1023; a `case` over an enum with no arm for the byte is an indeterminate read only where the scrutinee is no tag): a bool nested discriminator holding a byte other than 0 and 1 is exact on the write; a read of it forks to `ubIndeterminateRead` on a bad byte (`VariantAxisSym.badByte`); the `$` of an object whose nested enum discriminator holds no tag's byte is the same indeterminate read.
+    check parseInt(symexWalkerVersion) >= 1023
+    # RFC-0016 PRC-41b, the binade refinement (1023->1024): a refuted abstraction point is refined to its binade pair, where fmod is a d-step circuit, and the exact query asked there before the point is blocked; x > 1e20 and x mod 7.0 == 1.0 is decided in the hook's first round. Verdicts change (sxUnknown -> trusted sxSat).
+    check parseInt(symexWalkerVersion) >= 1024
+    # RFC-0016 INT-43 (1024->1025): every own-context solver is built from an explicit tactic with no memory or wall-clock stage (`nelli/smt/pipeline`), so a solve's units no longer follow the process's Z3 memory. Verdicts and unit counts change; key bytes do not.
+    check parseInt(symexWalkerVersion) >= 1025
+    check symexWalkerVersion == "1025"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

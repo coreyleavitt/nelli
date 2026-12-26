@@ -141,7 +141,7 @@ proc finallyOfSubA(x: int) =    # a `finally` re-routing the raise keeps it
 
 suite "PRC-38b a bound in-flight exception":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 995
+    check parseInt(symexWalkerVersion) >= 996
 
   test "native":
     check "t" in nativeRun(opqOfValueError(1)).hits

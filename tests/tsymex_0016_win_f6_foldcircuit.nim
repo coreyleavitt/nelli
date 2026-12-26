@@ -26,7 +26,7 @@ proc exprs(b: Z3Bool): int =
 
 suite "WIN-F6: guards over an fmod circuit fold without expanding it":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 1015
+    check parseInt(symexWalkerVersion) >= 1021
   test "free operands: the circuit is one constant in the folded guard":
     let ctx = newContext()
     setCurrentContext(ctx)

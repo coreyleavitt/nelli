@@ -15,7 +15,7 @@ proc child(e: ReplayEnding; code: int): ReplayChild =
 
 suite "WIN-E: a Windows access violation under useMalloc":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 997
+    check parseInt(symexWalkerVersion) >= 1007
 
   test "run-dependent under -d:useMalloc":
     check windowsAllocFailure(child(reSignalled, 0xC0000005), true)

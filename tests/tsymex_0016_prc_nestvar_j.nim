@@ -312,7 +312,7 @@ template want(f: untyped; st: SymexStatusKind) =
 suite "PRC-NESTVAR-j: a nested enum discriminator holding no tag's byte":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 716
-    check parseInt(symexWalkerVersion) >= 1033
+    check parseInt(symexWalkerVersion) >= 1023
   test "a value: the byte is the discriminator, every field its bytes":
     want(oW, sxSat)
     want(oWn, sxUnsat)

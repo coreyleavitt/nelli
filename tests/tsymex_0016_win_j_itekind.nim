@@ -273,4 +273,4 @@ suite "PRC-60: a merge read by decl kind, not by the name \"ite\"":
     pinDecline(sutTabJoin, declKey, feUnsupportedOp, tLabel("tj"), "may dangle")
 
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 1024
+    check parseInt(symexWalkerVersion) >= 995

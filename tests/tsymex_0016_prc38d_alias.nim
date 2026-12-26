@@ -324,8 +324,8 @@ proc aliasChain(x: int) =      # an alias of an alias
 suite "PRC-38d an alias of an `as e` binding tested with `of`":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 998
-    check parseInt(symexWalkerVersion) >= 1002
-    check parseInt(symexWalkerVersion) >= 1006
+    check parseInt(symexWalkerVersion) >= 999
+    check parseInt(symexWalkerVersion) >= 1000
 
   test "native":
     check "t" in nativeRun(letSame(1)).hits

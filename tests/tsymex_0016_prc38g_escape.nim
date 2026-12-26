@@ -117,7 +117,7 @@ proc addrOfEOther(x: int) =         # GG[int] does not catch a G[int]
 
 suite "PRC-38g an escaping as-e arm that raises e or reads e.msg":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 1017
+    check parseInt(symexWalkerVersion) >= 1003
 
   test "native":
     check "t" in nativeRun(reraiseType(1)).hits

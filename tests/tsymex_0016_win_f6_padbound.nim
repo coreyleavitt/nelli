@@ -24,7 +24,7 @@ let itsCell = cellKey(axStdlibBody, "strutils.intToStr")
 
 suite "WIN-F6: a loop run of exactly the unwind bound exits":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 1014
+    check parseInt(symexWalkerVersion) >= 1020
   test "a pad of exactly maxLoopUnwind (one digit, minchars 6) is exact":
     check pinExact(padExact, itsCell, domain = idom).status == sxSat
     check pinExact(padExactDead, itsCell, domain = idom).status == sxUnsat

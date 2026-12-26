@@ -152,7 +152,7 @@ proc aliasReassigned(x: int) =  # `e` itself cannot be assigned to
 
 suite "PRC-38c e of T over an `as e` binding":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 996
+    check parseInt(symexWalkerVersion) >= 997
 
   test "native":
     check "t" in nativeRun(litSame(1)).hits

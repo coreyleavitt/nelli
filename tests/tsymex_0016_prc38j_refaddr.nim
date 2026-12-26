@@ -163,7 +163,7 @@ proc raisedAfterWriteStale(x: int) =
 
 suite "PRC-38j addr of a ref-typed variable":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 1018
+    check parseInt(symexWalkerVersion) >= 1004
 
   test "native":
     check "t" in nativeRun(addrPlain(1)).hits

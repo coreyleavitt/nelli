@@ -241,7 +241,7 @@ proc nestedNoLeak(x: int) =
 
 suite "PRC-38h the handler's as-e is the raised object":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 1017
+    check parseInt(symexWalkerVersion) >= 1003
 
   test "native":
     check "t" in nativeRun(fieldRead(8)).hits

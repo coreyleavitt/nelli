@@ -100,8 +100,8 @@ suite "INT-43 (2): the spend does not follow the process's Z3 memory":
         check not (l.contains("mkProbe") and l.contains("\"memory\""))
       check not code.contains("max_memory")
 
-  test "the walker version is at least 1032":
-    check parseInt(symexWalkerVersion) >= 1032
+  test "the walker version is at least 1025":
+    check parseInt(symexWalkerVersion) >= 1025
 
   test "the theory-free smt stage answers SAT on str.len(x) < 0":
     ## `str.len(x) < 0` is UNSAT only under the sequence theory's length axiom.

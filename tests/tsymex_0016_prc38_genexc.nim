@@ -194,7 +194,7 @@ template unsat(fn: untyped; nm: string) =
 
 suite "PRC-38 generic exception model":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 995
+    check parseInt(symexWalkerVersion) >= 996
 
   test "the matching instantiation is caught":
     sat(catchSame, "same-sat")

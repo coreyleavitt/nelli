@@ -31,7 +31,7 @@ proc cost(r: auto): int =
 
 suite "WIN-F1e: a chain of x * x + k":
   test "the version floor":
-    check parseInt(symexWalkerVersion) >= 1013
+    check parseInt(symexWalkerVersion) >= 1011
   test "two steps, SAT":
     symexQueryStats = @[]
     let r = pinFind(twoSat, tLabel("hit"), pinSettingsConst)

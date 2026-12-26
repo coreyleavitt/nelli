@@ -28,6 +28,6 @@ proc modSign(a, b: float) =
 
 suite "WIN-F3h: modSign (open)":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 1028
+    check parseInt(symexWalkerVersion) >= 1016
   test "the unreachable sign shape is never reported sat":
     check pinFind(modSign, tLabel("hit"), short).status != sxSat

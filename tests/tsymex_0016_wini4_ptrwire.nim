@@ -170,4 +170,4 @@ suite "WIN-I4: a hook declared for one type opens only what names that type":
 
 suite "WIN-I4":
   test "the walker's version floor":
-    check parseInt(symexWalkerVersion) >= 1019
+    check parseInt(symexWalkerVersion) >= 1005

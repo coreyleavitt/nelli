@@ -98,4 +98,4 @@ suite "WIN-F3a wire":
     check ss[1].raised == "E"
 
   test "walker floor":
-    check parseInt(symexWalkerVersion) >= 1000
+    check parseInt(symexWalkerVersion) >= 1012

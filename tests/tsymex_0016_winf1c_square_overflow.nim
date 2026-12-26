@@ -46,7 +46,7 @@ const perQueryCeiling = 20_000_000
 
 suite "WIN-F1c: the overflow side of x * x + k":
   test "the version floor":
-    check parseInt(symexWalkerVersion) >= 1009
+    check parseInt(symexWalkerVersion) >= 1010
   test "one step is exact and each query is cheap":
     symexQueryStats = @[]
     let r = pinFind(sqSat, tLabel("hit"), pinSettingsConst)

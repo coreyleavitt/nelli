@@ -34,6 +34,11 @@ proc productNever(a, b: int) =
   if a * b == 1234567 and a > 200 and b > 200: symexTarget("hit")
   else: symexTarget("miss")
 
+# the R26 fixture (`tsymex_g2_flip.nim` `concolicTimeoutGate`): an exact
+# query Z3 cannot decide inside any clock the tests below set
+proc hardGate(a, b, c, d: int) =
+  if a * b * c * d == 1234567: symexTarget("rare")
+
 const quickClock = withSymexSettings() do (s: var SymexSettings):
   s.budget.queryTimeoutMs = 1
 
@@ -83,10 +88,34 @@ suite "HRV-13h flip clock: the collect passes run under the step bound alone":
 
 suite "HRV-13h flip clock: a clock that does cut is reported, not hidden":
   test "a caller's z3TimeoutMs that ends a solve is a counted degrade":
-    # `z3TimeoutMs` is the caller's own wall-clock cap; 1 ms ends the product
-    # query before Z3 answers. The result is an explicit timeout with the cut
-    # counted, never a verdict equal to the uncut one.
-    let r = concolicFlip(productGate, tr(7, 7), binds, 0, z3TimeoutMs = 1)
+    # `z3TimeoutMs` is the caller's own wall-clock cap. The result when it
+    # ends a solve is an explicit timeout with the cut counted, never a
+    # verdict equal to the uncut one.
+    #
+    # The query must not be one a fast host can finish inside the cap: the
+    # earlier fixture (`productGate`, a SAT 2-factor product) can be solved
+    # in under 1 ms by Z3, so whether the 1 ms cap cut it was the host's
+    # speed (the intermittent `cfoSolvedExact` on the Windows mingw leg).
+    # `hardGate` is the 4-factor product of `tsymex_g2_flip.nim`'s R26
+    # suite: its exact query is UNSAT by domain (1234567 = 127 * 9721 and
+    # 9721 is outside every draw's [-1000, 1000]) and Z3 does not decide it
+    # within the step bound there, measured "stays zsUnknown, never reaches
+    # zsUnsat" at `defaultConcreteBranchRLimit` (that file, R26 suite); the
+    # flip's own bound is `defaultFlipRLimit` = 14,000,000 units, about 3 s
+    # at the 4,449 units/ms its doc measures for g2_flip. So no host finishes
+    # the exact query inside the 1 ms cap, and relaxation is off
+    # (`maxRelaxationAttempts = 0`) so no easier relaxed query can solve:
+    # the cap is the only thing that ends the one solve.
+    let hardTrace = @[integerChoice(2, -1000, 1000, 0),
+                      integerChoice(3, -1000, 1000, 0),
+                      integerChoice(5, -1000, 1000, 0),
+                      integerChoice(7, -1000, 1000, 0)]
+    let hardBinds = @[ConcolicParamBinding(kind: cbDrawLinked, drawIndex: 0),
+                      ConcolicParamBinding(kind: cbDrawLinked, drawIndex: 1),
+                      ConcolicParamBinding(kind: cbDrawLinked, drawIndex: 2),
+                      ConcolicParamBinding(kind: cbDrawLinked, drawIndex: 3)]
+    let r = concolicFlip(hardGate, hardTrace, hardBinds, 0, z3TimeoutMs = 1,
+                         maxRelaxationAttempts = 0)
     check r.outcome == cfoTimedOut
     check r.flipCounters.clockCuts >= 1
     check r.flipCounters.clockCuts <= r.flipCounters.solvesRun

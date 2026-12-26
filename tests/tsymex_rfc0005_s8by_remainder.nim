@@ -286,8 +286,17 @@ suite "S8by (3), RFC-0016 S8ci: a query's terms in Z3's own translation order":
     ## RFC-0016 HANG-1: the same walk with its sequence searches (the step 3
     ## model search, 154,580 Z3 units) charged `seqSearchUnitWeight` (16)
     ## times: 3,062,336 units on Z3 5.1 (was 498,821; the verdict is the same).
-    if z351: check w.units == 3_062_336
-    else: check w.units == 786_490
+    ## RFC-0016 INT-43 2b: under the explicit pipeline (no wall-clock or
+    ## memory tactic) the figures are deterministic: 3,057,125 on Z3 5.1
+    ## and 5,875,054 on Z3 4.13.4. The old figures were 3,062,336 (5.1) and
+    ## 786,490 (4.13.4). 786,490 predates HANG-1: the HANG-1 seqSearchUnitWeight
+    ## =16 charge on 347,061 raw sequence-search units gives 5,992,405 on the
+    ## old default (A/B on eos, Z3 4.13.4 c: i43g-prehang1 = dacf81aa^ passes
+    ## 786,490, i43g-hang1 = dacf81aa gives 5,992,405); HANG-1 re-pinned only
+    ## the 5.1 line. The pipeline's figure moves 117,351 units (5,211 on 5.1)
+    ## from the HANG-1 count.
+    if z351: check w.units == 3_057_125
+    else: check w.units == 5_875_054
 
   test "symexWalkerVersion >= 379 (S8ci: Z3's translation order)":
     check parseInt(symexWalkerVersion) >= 379

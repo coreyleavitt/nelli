@@ -74,6 +74,7 @@ CORPUS_FLOOR = 200 if NAME_PREFIX else 500
 WORKFLOW = os.environ.get("NELLI_WORKFLOW", "")   # derived mode: the workflow file ...
 JOB = os.environ.get("NELLI_JOB", "")             # ... and the job whose timeout bounds a shard
 TIMES = os.environ.get("NELLI_TIMES", "scripts/ci-suite-seconds.tsv")
+MATRIX_CAP = 256
 HEADROOM = float(os.environ.get("NELLI_HEADROOM", "1.4"))
 PEAKS = os.environ.get("NELLI_PEAK_RSS", "scripts/ci-suite-peak-rss.tsv")
 MEM_BUDGET = int(os.environ.get("NELLI_MEM_BUDGET_MB", "0")) or (
@@ -125,21 +126,22 @@ def peaks():
     return out
 
 
-def place(names, est, mem, count, budget):
+def place(names, est, mem, count, budget, cap=float('inf')):
     """Longest-first placement that keeps memory-heavy pairs apart.
 
     Returns (shards, loads, pairs): `pairs` counts co-sharded test pairs whose
-    peaks sum past `budget` that no clean shard could avoid."""
+    peaks sum past `budget` that no clean shard could avoid. A shard that the
+    test would push past `cap` wall seconds is taken only when every shard would be."""
     shards = [[] for _ in range(count)]
     loads = [0.0] * count
     pairs = 0
     # A pair can only exceed the budget if one member is over half of it.
-    heavy = sorted((n for n in names if mem[n] * 2 > budget), key=lambda n: (-mem[n], n))
+    heavy = sorted((n for n in names if mem[n] * 2 > budget), key=lambda n: (-est[n], n))
     light = sorted((n for n in names if mem[n] * 2 <= budget), key=lambda n: (-est[n], n))
     for n in heavy + light:
         def clash(k):
             return sum(1 for m in shards[k] if mem[m] + mem[n] > budget)
-        k = min(range(count), key=lambda k: (clash(k) > 0, loads[k], k))
+        k = min(range(count), key=lambda k: (loads[k] + est[n] > cap, clash(k) > 0 and loads[k] + est[n] <= cap, loads[k], k))
         pairs += clash(k)
         shards[k].append(n)
         loads[k] += est[n]
@@ -193,20 +195,39 @@ def main():
     if derived:
         timeout_min = job_timeout(WORKFLOW, JOB)
         window = timeout_min * 60.0 / HEADROOM
-        count = max(1, math.ceil(total / JOBS / window))
+        pk0 = peaks()
+        # The scheduler runs a test at min(JOBS, floor(budget / estimate)) wide;
+        # a test with no measurement counts at the whole budget, so it runs
+        # alone. Wall seconds of a test are its seconds over that width.
+        conc = {n: (min(JOBS, max(1, MEM_BUDGET // max(1, pk0[n]))) if n in pk0 else 1) for n in names}
+        wall = {n: est[n] / conc[n] for n in names}
+        wtotal = sum(wall.values())
+        count = max(1, math.ceil(wtotal / window))
         print("derivation: %d tests, %d timed, %d untimed at the p90 %.1f s, %.0f core-min of work; "
-              "window %g min / %g = %.1f min at -j %d; shards = ceil(%.0f / %d / %.1f) = %d"
+              "window %g min / %g = %.1f min; memory-aware wall %.0f min (%d tests serial, "
+              "%d tests at width < %d); shards = ceil(%.0f / %.1f) = %d"
               % (len(names), len(known), len(names) - len(known), default, total / 60,
-                 timeout_min, HEADROOM, window / 60, JOBS, total / 60, JOBS, window / 60, count),
+                 timeout_min, HEADROOM, window / 60, wtotal / 60,
+                 sum(1 for n in names if conc[n] == 1), sum(1 for n in names if conc[n] < JOBS), JOBS,
+                 wtotal / 60, window / 60, count),
               file=sys.stderr)
     else:
         count = max(1 if only else MIN_SHARDS, -(-int(total) // int(60 * TARGET_SHARD_MIN * JOBS)))
     count = min(count, len(names))
     if derived:
         pk = peaks()
-        pk_default = max(pk.values()) if pk else 0
+        pk_default = MEM_BUDGET if pk else 0
         mem = {n: pk.get(n, pk_default) for n in names}
-        shards, loads, pairs = place(names, est, mem, count, MEM_BUDGET)
+        shards, loads, pairs = place(names, wall, mem, count, MEM_BUDGET, window)
+        # Serial tests are indivisible, so greedy placement can leave the worst
+        # shard over the window the count was sized for: add shards until it
+        # fits or the matrix cap (GitHub allows 256 jobs per matrix) is reached.
+        while max(loads) > window and count < min(MATRIX_CAP, len(names)):
+            count = min(MATRIX_CAP, len(names), count + max(1, count // 20))
+            shards, loads, pairs = place(names, wall, mem, count, MEM_BUDGET, window)
+        if count >= MATRIX_CAP and max(loads) > window:
+            print("derive: at the %d-job matrix cap the worst shard is %.1f min against a %.1f min window"
+                  % (MATRIX_CAP, max(loads) / 60, window / 60), file=sys.stderr)
         print("memory: budget %d MB, %d tests measured, %d unmeasured at %d MB, %d heavy pair(s) "
               "co-sharded unavoidably" % (MEM_BUDGET, len([n for n in names if n in pk]),
                                           len([n for n in names if n not in pk]), pk_default, pairs),
@@ -220,6 +241,8 @@ def main():
             loads[i] += est[n]
     shards = [sorted(s) for s in shards]
     assert sum(len(s) for s in shards) == len(names) == len(set(sum(shards, [])))
+    if derived:
+        loads = [l * JOBS for l in loads]     # loads are wall seconds; the printout below divides by JOBS
     if derived and max(loads) / JOBS > timeout_min * 60.0:
         sys.exit("derive-linux-shards: the longest shard is predicted at %.1f min, over the %g-min job timeout"
                  % (max(loads) / JOBS / 60, timeout_min))

@@ -529,6 +529,8 @@ suite "HRV-79o S2c: a parameter's capacity":
     check pinFind(pquh, tLabel("hit")).status == sxSat
     when defined(cpp):
       check ub.status == sxSat
+      # The freed-buffer write the witness reaches, under ASan.
+      check nativeRunAsanSelf(currentSourcePath(), "pquh:" & ub.witness[0].join(",")).hit
       # The halted side is unexplored, so a refuting twin is not trusted.
       pinDecline(pquhd, capKey, ubArrayOutOfBounds, tLabel("hit"))
     else:
@@ -582,9 +584,14 @@ when defined(cpp):
   # binary, rebuilt under AddressSanitizer, runs the SUT on the witness.
   crashForms:
     let parts = crashForm().split(':')
-    let a = parseBool(parts[1])
     case parts[0]
-    of "fk": fk(a)
+    of "fk": fk(parseBool(parts[1]))
+    of "pquh":
+      # HRV-79p: the parameter's elements, comma-joined
+      var p: seq[int]
+      for e in parts[1].split(','):
+        if e.len > 0: p.add parseInt(e)
+      pquh(p)
     else: discard
 
 suite "HRV-79o S3b: a direct call that may reallocate":

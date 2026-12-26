@@ -2299,6 +2299,9 @@ when defined(symexQueryStats):
     step*:   string
     status*: string
     units*:  int
+    slices*: int  ## RFC-0016 INT-138: on a `"restart"` entry, the slices the
+                  ## rest phase ran (`restartSlices`); 0 on every other
+    seed*:   int  ## and the seed of the slice that decided (-1: none did)
   var symexStepStats* {.threadvar.}: seq[SymexStepStat]
     ## RFC-0005 S8bp. Every `checkCapped` step's search, in call order.
     ## Reset it yourself before a measured region.
@@ -4551,11 +4554,6 @@ when defined(symexQueryStats):
     ## RFC-0016 S8ci. The own-context checks whose first share ran out undecided
     ## and were searched on without Z3's cheap equality search
     ## (`ownContextCheck`). Never reset by the engine.
-  var symexRestartLog* {.threadvar.}: seq[tuple[slices, seed: int]]
-    ## RFC-0016 INT-138. One record per own-context check whose rest phase
-    ## ran as a restart schedule (`ownContextCheck`): the slices it ran and
-    ## the seed of the one that decided (-1: none did). Reset it yourself
-    ## before a measured region.
 
 proc plainSeqBounded*(ctx: Z3Context; roots: openArray[Z3Bool]): bool =
   ## RFC-0016 W-41h. Whether `checkExact`'s uncapped (`plain`) check runs
@@ -4727,7 +4725,9 @@ proc restartSlices(s: Z3Solver; rest: uint; seqTheory, smt: bool):
       let why = slice.reasonUnknown()
       if why == "timeout" or why == "canceled": break
   when defined(symexQueryStats):
-    symexRestartLog.add (slices: k, seed: decidedBy)
+    symexStepStats.add SymexStepStat(step: "restart", status: $result.status,
+                                     units: int(result.units), slices: k,
+                                     seed: decidedBy)
 
 proc ownContextCheck*(s: Z3Solver;
                      assumptions: openArray[Z3Bool] = []): Z3Status =
@@ -8890,7 +8890,6 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
   when defined(symexQueryStats):
     releaseToDefault(
       symexQueryStats, symexQueryStatsPaused, symexFactsFirstOff,
-      symexStepStats, symexPerturbConsts, perturbSerial, symexEqsSplits,
-      symexRestartLog)
+      symexStepStats, symexPerturbConsts, perturbSerial, symexEqsSplits)
 
 registerThreadStateRelease(releaseThreadState)

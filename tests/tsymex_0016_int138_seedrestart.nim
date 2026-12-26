@@ -45,6 +45,12 @@ proc stepUnits(name, status: string): int =
     if s.step == name and s.status == status: return s.units
   -1
 
+proc restarts(): seq[tuple[slices, seed: int]] =
+  ## The restart records (INT-138): one `"restart"` step entry per own-context
+  ## check whose rest phase ran as a schedule.
+  for s in symexStepStats:
+    if s.step == "restart": result.add (slices: s.slices, seed: s.seed)
+
 proc plainAfter(name: string): bool =
   ## Whether a `plain` step (the bit-blast) follows the first step `name`.
   var seen = false
@@ -56,12 +62,11 @@ suite "INT-138: the rest of a naQfnia search is a fresh-context seed restart":
 
   test "1022117 = 1009 * 1013 is decided at bvIntForm within its bound":
     symexStepStats = @[]
-    symexRestartLog = @[]
     let u0 = ownContextUnits
     let r = pinFind(factorSat, tLabel("i138_sat"), defaultSymexSettings())
     let spent = ownContextUnits - u0
     checkpoint "units=" & $spent & " |" & steps()
-    echo "  I138 walk units=", spent, " |", steps(), " restarts=", symexRestartLog
+    echo "  I138 walk units=", spent, " |", steps(), " restarts=", restarts()
     check r.status == sxSat
     let nia = stepUnits("bvIntForm", "zsSat")
     let pinned = stepUnits("bvIntFormPinned", "zsSat")
@@ -90,11 +95,10 @@ suite "INT-138: the rest of a naQfnia search is a fresh-context seed restart":
     var logs: array[2, string]
     for i in 0 .. 1:
       symexStepStats = @[]
-      symexRestartLog = @[]
       let r = pinFind(factorSat, tLabel("i138_sat"), defaultSymexSettings())
       check r.status == sxSat
       for s in symexStepStats: lists[i].add (s.step, s.status, s.units)
-      logs[i] = $symexRestartLog
+      logs[i] = $restarts()
     checkpoint $lists[0] & " / " & logs[0]
     check lists[0] == lists[1]
     check logs[0] == logs[1]
@@ -111,7 +115,7 @@ suite "INT-138: the rest of a naQfnia search is a fresh-context seed restart":
     let roots = @[one < x, one < y, x < lim, y < lim,
                   x * y == mkBigInt(ctx, "4611685975477714963")]
     const bound = 1_000_000'u
-    symexRestartLog = @[]
+    symexStepStats = @[]
     let u0 = ownContextUnits
     let st = ownContextCheck(ownContextSolver(ctx, roots, bound))
     let spent = ownContextUnits - u0
@@ -119,11 +123,12 @@ suite "INT-138: the rest of a naQfnia search is a fresh-context seed restart":
     check st == zsUnknown
     # Every slice is charged and the schedule stops at the bound (its source).
     check spent == int(bound)
-    checkpoint "restarts=" & $symexRestartLog
-    check symexRestartLog.len == 1
-    if symexRestartLog.len == 1:
-      check symexRestartLog[0].slices == 2
-      check symexRestartLog[0].seed == -1
+    checkpoint "restarts=" & $restarts()
+    check restarts().len == 1
+    if restarts().len == 1:
+      check restarts()[0].slices == 2
+      check restarts()[0].seed == -1
+    symexStepStats = @[]
     setCurrentContext(nil)
 
   test "walker version floor":

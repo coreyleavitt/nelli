@@ -2107,8 +2107,7 @@ suite "Phase 15 CR-2 — version bumps":
     # RFC-0016 WIN-F1b (1001->1007): a many-attempt search over a literal past the safe length is a bare fresh constant under its limit site, not run and not a `str.in_re`.
     # RFC-0016 WIN-F1d (1007->1008): an unanchored search over a literal past the safe length is read in one pass (`linearEntry`); `simplifyBounded` unchanged.
     # RFC-0016 WIN-F1d (1008->1027): a ground guard the simplifier returned unchanged is decided by solver checks under an rlimit, not read as open; no key bytes change.
-    # RFC-0016 WIN-F1f (1027->1040): a SAT model past a literal subject's safe length stands when it also holds with that call stopped at each limit value; sxUnknown before. No key bytes change.
-    check symexWalkerVersion == "1040"
+    check symexWalkerVersion == "1027"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

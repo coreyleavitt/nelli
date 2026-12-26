@@ -7155,14 +7155,6 @@ proc limitReason*(ctx: Z3Context; sites: seq[int]): string =
     " PCRE_ERROR_RECURSIONLIMIT, PCRE_ERROR_JIT_STACKLIMIT, or match() off " &
     "the machine stack), which the query does not exclude: " & xs.join("; ")
 
-proc swapTerm(ctx: Z3Context; r: Z3Bool; a, b: RawZ3Ast): Z3Bool =
-  ## RFC-0005 S8cf. `r` with the term `a` replaced by `b`.
-  var froms = [a]
-  var tos = [b]
-  wrap[Z3Bool](ctx, ctx.checkErr Z3_substitute(ctx.raw, r.raw, 1,
-    cast[ptr UncheckedArray[RawZ3Ast]](froms[0].addr),
-    cast[ptr UncheckedArray[RawZ3Ast]](tos[0].addr)))
-
 proc limitWorldRefuted*(ctx: Z3Context; query: openArray[Z3Bool];
                        sites: seq[int]): bool =
   ## RFC-0005 S8cf. True when `query`, already UNSAT with every call read
@@ -7171,6 +7163,12 @@ proc limitWorldRefuted*(ctx: Z3Context; query: openArray[Z3Bool];
   ## search; the other calls are their error value or their exact one, a
   ## superset of the real runs.
   if sites.len > limitWorldSites: return false
+  proc swap(r: Z3Bool; a, b: RawZ3Ast): Z3Bool =
+    var froms = [a]
+    var tos = [b]
+    wrap[Z3Bool](ctx, ctx.checkErr Z3_substitute(ctx.raw, r.raw, 1,
+      cast[ptr UncheckedArray[RawZ3Ast]](froms[0].addr),
+      cast[ptr UncheckedArray[RawZ3Ast]](tos[0].addr)))
   let savedTimeout = queryTimeoutMsCur
   defer: queryTimeoutMsCur = savedTimeout
   # RFC-0016 INT-59: the cut applies under a run clock only. With none
@@ -7183,7 +7181,7 @@ proc limitWorldRefuted*(ctx: Z3Context; query: openArray[Z3Bool];
     var roots: seq[Z3Bool]
     for r in query:
       if astId(ctx, r.raw) notin stopped.guarded:
-        roots.add swapTerm(ctx, r, stopped.exact.raw, stopped.err.raw)
+        roots.add swap(r, stopped.exact.raw, stopped.err.raw)
     for c in stopped.errConds: roots.add c
     roots.add len(stopped.subject) > mkInt(stopped.safe)
     for j in sites:
@@ -7195,7 +7193,7 @@ proc limitWorldRefuted*(ctx: Z3Context; query: openArray[Z3Bool];
       var next: seq[Z3Bool]
       for r in roots:
         next.add(if astId(ctx, r.raw) in other.guarded: ab or r
-                 else: swapTerm(ctx, r, other.exact.raw, v.raw))
+                 else: swap(r, other.exact.raw, v.raw))
       roots = next
       for c in other.errConds: roots.add c
       roots.add (not ab) or (len(other.subject) > mkInt(other.safe))
@@ -7256,32 +7254,6 @@ proc checkCapped*(ctx: Z3Context; query: openArray[Z3Bool];
       guarded.add len(st.subject) <= mkInt(st.safe)
     let r2 = checkExact(ctx, guarded, settings, rlimit)
     if r2.status == zsSat: return r2
-    # RFC-0016 WIN-F1f. A literal subject past its safe length cannot be
-    # shortened, so the retry above is unsatisfiable by construction. Its
-    # SAT stands where ONE site is over, the site names its definition and
-    # its limit values, and the query also holds with that site at each of
-    # them (its definition dropped, every other root kept): then the input
-    # is a witness whether or not PCRE stops at a limit. Before, such a
-    # witness was `zsUnknown` whatever it decided.
-    var litOver = -1
-    var litOk = true
-    for i in sites:
-      let st = regexLimitSites[i]
-      let l = result.m.eval(len(st.subject))
-      if isNumeralAst(ctx, l.raw) and
-         parseBiggestInt(getNumeralString(l)) <= st.safe: continue
-      if litOver >= 0 or st.litDefs.len == 0 or st.errVals.len == 0:
-        litOk = false
-      litOver = i
-    if litOk and litOver >= 0:
-      let st = regexLimitSites[litOver]
-      var both = @query
-      for v in st.errVals:
-        for r in query:
-          if astId(ctx, r.raw) notin st.litDefs:
-            both.add swapTerm(ctx, r, st.exact.raw, v.raw)
-      let r3 = checkExact(ctx, both, settings, rlimit)
-      if r3.status == zsSat: return r3
     result = r2
     result.status = zsUnknown
     result.m = nil

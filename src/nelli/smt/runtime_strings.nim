@@ -895,27 +895,7 @@ proc lowerRegexCall(env: Env, e: IRExpr): SymVal =
       else:
         regexPointSite(sp, pr, recv.str, mkString(""), start, r.i, defIds,
                        light = not r.heavy)
-    let sites0 = regexLimitSites.len
     regexLimitOfCall(sp, pr, recv.str, r, kind, old, oldI)
-    if (past.unrun or past.point.ok) and not capture and
-       regexLimitSites.len == sites0 + 1 and past.point.ok:
-      # RFC-0016 WIN-F1f: the site of a literal read at its value names its
-      # definition and the values a limit can give it, which lets a SAT model
-      # that holds in every limit world stand (`checkCapped`).
-      var vals: seq[Z3AnyAst]
-      if kind == svBool:
-        case sp.entry
-        of "contains", "startsWith": vals = @[toAnyAst(mkBool(false))]
-        of "match": vals = @[toAnyAst(mkBool(true))]
-        else: vals = @[toAnyAst(mkBool(false)), toAnyAst(mkBool(true))]
-      elif sp.entry == "findBoundsLast": vals = @[toAnyAst(mkInt(0))]
-      elif sp.entry == "findBoundsFirstCap": vals = @[toAnyAst(mkInt(-1))]
-      else:
-        vals = @[toAnyAst(mkInt(pcreErrMatchLimit)),
-                 toAnyAst(mkInt(pcreErrRecursionLimit)),
-                 toAnyAst(mkInt(pcreErrJitStackLimit))]
-      regexLimitSites[^1].litDefs = defIds
-      regexLimitSites[^1].errVals = vals
     case kind
     of svBool: SymVal(kind: svBool, bo: r.b)
     of svString: SymVal(kind: svString, str: r.s)

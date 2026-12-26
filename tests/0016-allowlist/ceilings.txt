@@ -26,5 +26,5 @@ rawlife.txt	81
 stdlib.txt	0
 typeclass.txt	0
 typeop.txt	0
-rows=scoped	11
+rows=scoped	10
 no-producer=marked	0

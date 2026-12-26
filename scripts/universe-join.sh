@@ -68,8 +68,35 @@ if [ "${1:-}" = --self-test ]; then
   echo '{}' > "$t/two/s0/p/a.jsonl"; echo '{}' > "$t/two/s1/p/a.jsonl"
   expect 0 "merged 2 record file" "GREEN: same-named files of two shards both merge" -- \
     env UNIVERSE_JOIN_COLLECT_ONLY=1 scripts/universe-join.sh L linux-c "$t/two"
+  # A shard that ran red writes its failed suites to <shard>.failed.txt beside
+  # its records. A join that fails must name them: the cells they would have
+  # evidenced are the "unclassified cell" lines, and without the names the log
+  # shows only the symptom.
+  printf '%s\n' 'echo "unclassified cell pragma:local/x (declined)"' 'exit 1' > "$t/stub.sh"
+  mkdir -p "$t/red/s0"; echo '{}' > "$t/red/s0/a.jsonl"
+  printf 'tsymex_failed_one\ntsymex_failed_two\n' > "$t/red/s0/shard-3.failed.txt"
+  expect nz "tsymex_failed_two" "RED: a failing join names the suites that failed in the shards" -- \
+    env NELLI_HOST=1 NELLI_RUN_ONE="$t/stub.sh" scripts/universe-join.sh L linux-c "$t/red"
+  mkdir -p "$t/onlyfail/s0"
+  printf 'tsymex_failed_one\n' > "$t/onlyfail/s0/shard-3.failed.txt"
+  expect nz "tsymex_failed_one" "RED: zero records names the suites that failed" -- \
+    scripts/universe-join.sh L linux-c "$t/onlyfail"
+  expect 0 "merged 1 record file" "GREEN: a failed-suite list is not a record file" -- \
+    env UNIVERSE_JOIN_COLLECT_ONLY=1 scripts/universe-join.sh L linux-c "$t/red"
   exit $bad
 fi
+
+# failed_suites <records-dir>: names the suites the shards reported as failed or
+# not run (one <shard>.failed.txt each), the usual cause of a cell no record
+# evidences.
+failed_suites() {
+  local f names=""
+  [ -d "$1" ] || return 0
+  while IFS= read -r -d '' f; do
+    names="$names $(tr '\r\n' '  ' < "$f")"
+  done < <(find "$1" -name '*.failed.txt' -type f -size +0 -print0 | sort -z)
+  [ -z "${names// /}" ] || echo "universe-join: suites a shard reported FAILED or NOT RUN (their pin records are missing or partial; an unclassified cell below may be theirs):$names"
+}
 
 partial=0
 if [ "${1:-}" = --partial ]; then partial=1; shift; fi
@@ -82,11 +109,13 @@ merged="$work/merged"
 n=$(collect "$dir" "$merged")
 annotate() { [ -z "${GITHUB_ACTIONS:-}" ] || echo "::error title=universe join ($leg)::$1"; }
 if [ "$n" -eq 0 ]; then
+  failed_suites "$dir"
   echo "universe-join: LEG $leg (row $row) FAILED: ZERO pin records under $dir; a leg that writes no records cannot be joined, and an empty set is not a pass"
   annotate "ZERO pin records under $dir"
   exit 1
 fi
 echo "universe-join: leg $leg (row $row): merged $n record file(s) from $dir$([ $partial = 1 ] && echo ', PARTIAL run')"
+failed_suites "$dir"
 [ -z "${UNIVERSE_JOIN_COLLECT_ONLY:-}" ] || exit 0
 
 out="$work/join.out"
@@ -98,6 +127,7 @@ command grep -E 'universe:|universe census:|census: |unclassified cell|stale all
 if [ "$rc" -ne 0 ]; then
   echo "--- the failing part of the universe test ---"
   command grep -n -B2 -A12 -E '\[FAILED\]|Error:' "$out" | head -120
+  failed_suites "$dir"
   echo "universe-join: LEG $leg (row $row) FAILED: the universe join exited $rc over $n record file(s) (messages above name the cell or record)"
   annotate "join exited $rc over $n record file(s); see the log"
   exit 1

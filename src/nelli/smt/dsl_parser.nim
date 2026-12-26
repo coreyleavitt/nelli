@@ -6969,6 +6969,12 @@ proc hasSymexOpaquePragma(calleeSym: NimNode): bool =
   hasSymexPragma(calleeSym, "symexOpaque") or
     hasSymexPragma(calleeSym, "symexOpaqueMarker")   # RFC-0016 WIN-F3a
 
+const opaqueWrapperKinds = walkableRoutineKinds - {nnkFuncDef}
+  ## The routine kinds `opaqueScanImpl` unwraps: the `symexOpaque` macro
+  ## builds the nested `symexOpaqueBody` as a `nnkProcDef`, and only a
+  ## `nnkProcDef` wrapper has been unwrapped (a `func` wrapper reads as
+  ## itself). A subset of `walkableRoutineKinds`, so membership, not a gate.
+
 proc opaqueScanImpl*(impl: NimNode): NimNode =
   ## RFC-0016 WIN-F3a. `{.symexOpaque.}` wraps a routine: its own body moves
   ## into a nested proc `symexOpaqueBody` (first statement of the wrapper),
@@ -6977,7 +6983,7 @@ proc opaqueScanImpl*(impl: NimNode): NimNode =
   ## may do (effects, raises, Defects, whether a formal stays local) reads the
   ## NESTED proc, or the observer's own global writes and arithmetic would be
   ## the callee's. `impl` itself for any other routine.
-  if impl == nil or impl.kind != nnkProcDef or impl.len <= 6 or
+  if impl == nil or impl.kind notin opaqueWrapperKinds or impl.len <= 6 or
      impl[6].kind != nnkStmtList or impl[6].len < 2: return impl
   var marked = false
   if impl[4].kind == nnkPragma:
@@ -6986,7 +6992,7 @@ proc opaqueScanImpl*(impl: NimNode): NimNode =
         marked = true
   if not marked: return impl
   for c in impl[6]:
-    if c.kind == nnkProcDef and c[0].kind in {nnkSym, nnkIdent} and
+    if c.kind in opaqueWrapperKinds and c[0].kind in {nnkSym, nnkIdent} and
        c[0].strVal == "symexOpaqueBody": return c
   impl
 
@@ -41693,7 +41699,7 @@ proc parseStmtInner(n: NimNode,
       if onlyOf:
         var uc = UnmatchedCase(node: ifNode, scrut: scrutinee)
         if caseTagsOk and caseTags.len > 0:
-          let tags = caseTags
+          var tags = caseTags
           uc.lo = min(tags); uc.hi = max(tags)
           uc.contiguous = (uc.hi - uc.lo + 1) == tags.len and
                           tags.toHashSet.len == tags.len

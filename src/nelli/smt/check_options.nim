@@ -2661,7 +2661,7 @@ proc expSpanIndex(key: int; sc: ExpScope) =
   ## run sharing a single loop budget (`maxLoopIterationsVM`).
   if expSpanBuilt.getOrDefault(key, -1) == sc.entries.len: return
   for i in 0 ..< sc.entries.len:
-    let e = sc.entries[i]
+    var e = sc.entries[i]
     expSpanFiles[(key, pathId(e.file))] = true
     var b = e.first div expSpanBucket
     let bl = e.last div expSpanBucket
@@ -2677,13 +2677,13 @@ proc expSpanning(root: string; sc: ExpScope; file: string;
   let key = pathId(normalPath(root))
   if key notin expScopes:
     for i in 0 ..< sc.entries.len:
-      let e = sc.entries[i]
+      var e = sc.entries[i]
       if e.file == file and e.first <= line and line <= e.last: result.add i
     return
   expSpanIndex(key, sc)
   for i in expSpanBuckets.getOrDefault((key, pathId(file),
                                         line div expSpanBucket)):
-    let e = sc.entries[i]
+    var e = sc.entries[i]
     if e.first <= line and line <= e.last: result.add i
 
 proc expHasFile(root: string; sc: ExpScope; file: string): bool =
@@ -2720,7 +2720,7 @@ proc expOpeners(root: string; sc: ExpScope): seq[int] =
   # this list must not be kept past.
   let s0 = expScopeTaint
   for i in 0 ..< sc.entries.len:
-    let e = sc.entries[i]
+    var e = sc.entries[i]
     if not e.spine: continue
     if isPushPragma(e.node) or isPopPragma(e.node): continue
     if e.node.kind notin expOrderKinds: continue
@@ -2766,12 +2766,12 @@ proc expHiddenPushBefore(root: string; rootScope: ExpScope;
   var posOrd = -1
   if pos.line > 0:
     for i in expSpanning(root, rootScope, pos.file, pos.line):
-      let e = rootScope.entries[i]
+      var e = rootScope.entries[i]
       if posOrd < 0 or e.ord < posOrd:
         posOrd = e.ord
   let placed = posOrd >= 0
   for i in expOpeners(root, rootScope):
-    let e = rootScope.entries[i]
+    var e = rootScope.entries[i]
     let before = if not placed: true
                  elif e.file == pos.file: e.last < pos.line
                  else: e.ord < posOrd

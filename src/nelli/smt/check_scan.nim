@@ -562,7 +562,7 @@ proc scanFileMemo(sc: var Scanner; path, text, key: string) =
   if key in scanMemos:
     for i in 0 ..< scanMemos[key].len:
       if memoFits(scanMemos[key][i], sc):
-        let r = scanMemos[key][i]
+        var r = scanMemos[key][i]
         sc.res.visits.add r.visits
         sc.res.everything = merge(sc.res.everything, r.everything)
         sc.res.importLeak.add r.importLeak
@@ -585,14 +585,14 @@ proc scanFileMemo(sc: var Scanner; path, text, key: string) =
         for t, v in r.reads: sc.reads[t] = v
         return
   let outerReads = sc.reads
-  let ev0 = sc.res.everything
-  let imp0 = sc.res.imports
-  let und0 = sc.res.undecidedDefines
+  var ev0 = sc.res.everything
+  var imp0 = sc.res.imports
+  var und0 = sc.res.undecidedDefines
   let v0 = sc.res.visits.len
   let l0 = sc.res.importLeak.len
   let e0 = sc.res.events.len
   let h0 = sc.res.hiddenPops.len
-  let unk0 = sc.res.unknown
+  var unk0 = sc.res.unknown
   sc.res.everything = CheckState()
   sc.res.imports = @[]
   sc.res.undecidedDefines = @[]

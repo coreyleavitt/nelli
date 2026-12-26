@@ -340,6 +340,17 @@ proc lowerClosureCall(env: Env, e: IRExpr): SymVal
   ## Phase 15 C2b fwd-decl. Defined AFTER `walk` (it descends the lambda body
   ## via `walk`), called from `lower(iekClosureCall)` (defined before `walk`).
 
+proc capturingClosureCall(env: Env, v: IRExpr): bool =
+  ## `v` is a closure call whose callee is bound in `env` to a closure with a
+  ## non-empty captured tuple environment (a capturing closure, evaluated
+  ## before the element store of `dest[i] = cl(..)`). Takes the value node
+  ## itself, so the kind test reads `v.kind`, not a subfield of a statement.
+  v.kind == iekClosureCall and env.hasKey(v.ccCallee) and
+    env[v.ccCallee].kind == svClosure and
+    env[v.ccCallee].closureEnv != nil and
+    env[v.ccCallee].closureEnv[].kind == svTuple and
+    env[v.ccCallee].closureEnv[].fieldNames.len > 0
+
 # ---- Solving a path (`trySolve`, `pathInfeasible`, the witness and the
 # solver budget): in ./walk_solve (RFC-0016 INT-34 B5, region R2).
 
@@ -2227,12 +2238,7 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
           # a direct call takes the address first, and on cpp a reallocating
           # call then writes the freed buffer (probed: heap-use-after-free,
           # the store lost), which depends on the entry capacity: see below.
-          let cloFirstR = stmt.iaVal.kind == iekClosureCall and
-            vp0.env.hasKey(stmt.iaVal.ccCallee) and
-            vp0.env[stmt.iaVal.ccCallee].kind == svClosure and
-            vp0.env[stmt.iaVal.ccCallee].closureEnv != nil and
-            vp0.env[stmt.iaVal.ccCallee].closureEnv[].kind == svTuple and
-            vp0.env[stmt.iaVal.ccCallee].closureEnv[].fieldNames.len > 0
+          let cloFirstR = capturingClosureCall(vp0.env, stmt.iaVal)
           let eaclR = elemStoreClass(stmt.iaElemHook, recvSV.seqElemTy,
                                      buildSemantics.backend == beCpp)
           # HRV-79p: the regrow reallocates exactly when a regrown length
@@ -2275,12 +2281,7 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
           # kind; the write is outside the live container, which is
           # `ubArrayOutOfBounds` (the PRC-07 row for an access the program
           # never checked against the live buffer).
-          let cloFirst = stmt.iaVal.kind == iekClosureCall and
-            vp0.env.hasKey(stmt.iaVal.ccCallee) and
-            vp0.env[stmt.iaVal.ccCallee].kind == svClosure and
-            vp0.env[stmt.iaVal.ccCallee].closureEnv != nil and
-            vp0.env[stmt.iaVal.ccCallee].closureEnv[].kind == svTuple and
-            vp0.env[stmt.iaVal.ccCallee].closureEnv[].fieldNames.len > 0
+          let cloFirst = capturingClosureCall(vp0.env, stmt.iaVal)
           # The store address is read before the call exactly when the store
           # is a plain `dest = call` (see `elemStoreClass`): a destructor-less
           # element on cpp, and on c one returned through a pointer (an

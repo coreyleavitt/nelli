@@ -12,14 +12,16 @@
 ##  - a `case` over it with an `else` arm is a C `switch` whose `default` is
 ##    the `else`: deterministic;
 ##  - a `case` over it with no `else` (every tag named) is a C `switch` whose
-##    `default` is `__builtin_unreachable()`: undefined. So is `$` of the
-##    object (`std/objectdollar` dispatches on the discriminator the same
-##    way). Both are declined by name on their own path;
+##    `default` is `__builtin_unreachable()`: undefined, a user's `case` and
+##    the `$` of the object (`std/objectdollar` dispatches on the
+##    discriminator the same way) alike. Both are an indeterminate read
+##    (`ubIndeterminateRead`, W-71h) where the scrutinee is no tag, and exact
+##    where it is one (the fall-through cannot be reached);
 ##  - a bool nested discriminator holding a byte other than 0 and 1 is a load
-##    of a C `bool` with no value of it: undefined, declined (W-71h).
+##    of a C `bool` with no value of it: undefined on the read (W-71h).
 ##
 ## So the byte is the discriminator's value and the path goes on; only a
-## dispatch with no arm for it, or a bool, declines. The cpp walker keeps no
+## dispatch with no arm for it, or a bool's read, is undefined. The cpp walker keeps no
 ## image (an inactive member read is undefined in C++): never the wrong side.
 import std/[unittest, strutils]
 import nelli
@@ -62,6 +64,18 @@ type
   BRef = ref Bv
 
 let objCell = cellKey(axTypeClass, "object")
+
+template undefPin(fn: untyped) =
+  ## the read halts its path (`haltUndefined`), so `pinUndefined` (which wants
+  ## a surviving, trusted-false sxSat label path) does not apply: `tUndefined`
+  ## finds the read, untrusted, and no trusted sat of the hit may exist.
+  let u = pinFind(fn, tUndefined())
+  check u.status == sxSat
+  check UbKind(ubIndeterminateRead) in u.soundness.undefinedKinds
+  check not u.trusted
+  let h = pinFind(fn, tLabel("hit"))
+  check not (h.status == sxSat and h.trusted)
+
 
 # -- a value: the byte is the discriminator --------------------------------------
 proc oW(a: int) =
@@ -172,6 +186,27 @@ proc cDollar(a: int) =
   var v = Nv(k: la, j: ja, x: a)
   v.z = 5
   if a == 3 and ($v).len > 0: symexTarget("hit")
+proc dIn(a: int; c: uint8) =
+  # a byte that is a tag: the `$` text is exact (read natively)
+  var v = Nv(k: la, j: ja, x: a)
+  if c <= 1:
+    v.z = c
+    if a == 3 and c == 0 and $v == "(k: la, j: ja, x: 3)": symexTarget("hit")
+proc dInN(a: int; c: uint8) =
+  var v = Nv(k: la, j: ja, x: a)
+  if c <= 1:
+    v.z = c
+    if a == 3 and c == 0 and $v == "(k: la, j: jb, y: 3)": symexTarget("hit")
+proc dInB(a: int; c: uint8) =
+  var v = Nv(k: la, j: ja, x: a)
+  if c <= 1:
+    v.z = c
+    if a == 3 and c == 1 and "j: jb" in $v: symexTarget("hit")
+proc dInBN(a: int; c: uint8) =
+  var v = Nv(k: la, j: ja, x: a)
+  if c <= 1:
+    v.z = c
+    if a == 3 and c == 1 and "j: ja" in $v: symexTarget("hit")
 
 # -- through a ref -----------------------------------------------------------------
 proc rW(a: int) =
@@ -221,6 +256,49 @@ proc rbBad(a: int16) =
   r.zb = 2
   if a == 3: symexTarget("hit")
 
+proc bBadN(a: int16) =
+  var v = Bv(k: la, b: true, u: a)
+  v.zb = 2
+  if a == 3 and a == 4: symexTarget("hit")
+proc rbBadN(a: int16) =
+  let r = BRef(k: la, b: true, u: a)
+  r.zb = 2
+  if a == 3 and a == 4: symexTarget("hit")
+# a READ of the bool holding byte 2 is a load of a C `bool` with no value of it
+proc bRd(a: int16) =
+  var v = Bv(k: la, b: true, u: a)
+  v.zb = 2
+  var seen = 0
+  if v.b: seen = 1     # the load is undefined; the hit does not depend on it
+  if seen >= 0: symexTarget("hit")
+proc rbRd(a: int16) =
+  let r = BRef(k: la, b: true, u: a)
+  r.zb = 2
+  var seen = 0
+  if r.b: seen = 1
+  if seen >= 0: symexTarget("hit")
+# the byte is 0 or 1: the read is exact
+proc bIn(a: int16; c: int8) =
+  var v = Bv(k: la, b: true, u: a)
+  if c >= 0 and c <= 1:
+    v.zb = c
+    if v.b == (c == 1) and a == 3: symexTarget("hit")
+proc bInN(a: int16; c: int8) =
+  var v = Bv(k: la, b: true, u: a)
+  if c >= 0 and c <= 1:
+    v.zb = c
+    if v.b != (c == 1) and a == 3: symexTarget("hit")
+proc rbIn(a: int16; c: int8) =
+  let r = BRef(k: la, b: true, u: a)
+  if c >= 0 and c <= 1:
+    r.zb = c
+    if r.b == (c == 1) and a == 3: symexTarget("hit")
+proc rbInN(a: int16; c: int8) =
+  let r = BRef(k: la, b: true, u: a)
+  if c >= 0 and c <= 1:
+    r.zb = c
+    if r.b != (c == 1) and a == 3: symexTarget("hit")
+
 template want(f: untyped; st: SymexStatusKind) =
   ## c: the verdict the compiled object gives (`pinFind` replays a sat and
   ## checks an unsat over the native domain). cpp has no image: never the
@@ -234,6 +312,7 @@ template want(f: untyped; st: SymexStatusKind) =
 suite "PRC-NESTVAR-j: a nested enum discriminator holding no tag's byte":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 716
+    check parseInt(symexWalkerVersion) >= 1033
   test "a value: the byte is the discriminator, every field its bytes":
     want(oW, sxSat)
     want(oWn, sxUnsat)
@@ -261,13 +340,45 @@ suite "PRC-NESTVAR-j: a nested enum discriminator holding no tag's byte":
     want(rJn, sxUnsat)
     want(rMove, sxSat)
     want(rMoveN, sxUnsat)
-  test "a dispatch with no arm for the byte, and a bool, are declined":
+  test "a `case` with no arm for the byte is an indeterminate read (W-71h)":
+    # natively `default: __builtin_unreachable()`: undefined, a user's `case`
+    # as much as the `$` of an object; a byte that is a tag is exact (cIn)
     when not defined(cpp):
-      pinDecline(cNone, objCell, feUnsupportedOp, needle = "__builtin_unreachable")
-      pinDecline(rNone, objCell, feUnsupportedOp, needle = "__builtin_unreachable")
-      pinDecline(cDollar, objCell, feUnsupportedOp)
-      pinDecline(bBad, objCell, feUnsupportedOp, needle = "C `bool`")
-      pinDecline(rbBad, objCell, feUnsupportedOp, needle = "C `bool`")
+      undefPin(cNone)
+      undefPin(rNone)
+      # a byte that is a tag reaches no undefined fall-through
+      check pinFind(cIn, tUndefined()).status == sxUnsat
     else:
       check pinFind(cNone, tLabel("hit")).status != sxSat
+  test "the `$` of a byte no tag has is an indeterminate read; a tag is exact (W-71h)":
+    when not defined(cpp):
+      undefPin(cDollar)
+    else:
       check pinFind(cDollar, tLabel("hit")).status != sxSat
+    want(dIn, sxSat)
+    want(dInB, sxSat)
+    # a byte that is a tag cannot reach the `$` fall-through: the wrong text
+    # is refuted
+    want(dInN, sxUnsat)
+    want(dInBN, sxUnsat)
+  test "a bool holding byte 2: the write is exact, a read of it is undefined (W-71h)":
+    # the store of byte 2 is a plain store (native: defined, nothing reads it)
+    want(bBad, sxSat)
+    want(bBadN, sxUnsat)
+    want(rbBad, sxSat)
+    want(rbBadN, sxUnsat)
+    # a load of the bool is undefined: the witness reaches it, never an
+    # exact verdict
+    when not defined(cpp):
+      # the load halts its path (`haltUndefined`), so `pinUndefined` (which
+      # wants a surviving, trusted-false sxSat label path) does not apply.
+      # `v.zb = 2` is unconditional and every path through the read halts,
+      # which natively is undefined behaviour: no trusted sat of the hit may
+      # exist, and `tUndefined` finds the read, untrusted.
+      undefPin(bRd)
+      undefPin(rbRd)
+    # the byte is 0 or 1: the read is exact
+    want(bIn, sxSat)
+    want(bInN, sxUnsat)
+    want(rbIn, sxSat)
+    want(rbInN, sxUnsat)

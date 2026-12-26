@@ -2153,6 +2153,8 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 1028
     # RFC-0016 INT-43 s5 (994->1034): the replay child scrubs its own stack before the call; replay verdicts on unwritten reads change (sxUnknown -> sxSat).
     check parseInt(symexWalkerVersion) >= 1034
+    # RFC-0016 W-71h (994->1033; a `case` over an enum with no arm for the byte is an indeterminate read only where the scrutinee is no tag): a bool nested discriminator holding a byte other than 0 and 1 is exact on the write; a read of it forks to `ubIndeterminateRead` on a bad byte (`VariantAxisSym.badByte`); the `$` of an object whose nested enum discriminator holds no tag's byte is the same indeterminate read.
+    check parseInt(symexWalkerVersion) >= 1033
     check symexWalkerVersion == "1034"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

@@ -5473,7 +5473,8 @@ type AxisMove* = object
   # move taints nothing.
 
 proc discFromImage*(lay: vl.MultiLayout; ty: IRType; nj: int;
-                    img: seq[Z3BitVec[64]]): Option[tuple[d: SymVal, inR: Z3Bool]] =
+                    img: seq[Z3BitVec[64]]): Option[tuple[d: SymVal, inR: Z3Bool,
+                                         bad: Option[Z3Bool]]] =
   ## RFC-0016 PRC-NESTVAR-f (W-71f slice C). The nested axis `nj`'s
   ## discriminator as its bytes in `img` read, and the condition that those
   ## bytes are a value of its type. RFC-0016 W-71g: an enum's is every byte
@@ -5483,19 +5484,26 @@ proc discFromImage*(lay: vl.MultiLayout; ty: IRType; nj: int;
   ## `else` takes the `else`. Only a `case` with no `else` (and `$` of the
   ## object, whose generated dispatch is one) is undefined, and that `case`
   ## declines on its own path (`dsl_parser.closeUnmatchedCases`). A bool
-  ## holds a byte of 0 or 1: C's `bool` has no other value, and a load of one
-  ## is undefined (the declined side). `none` when the place is neither.
+  ## holds a byte of 0 or 1: C's `bool` has no other value; any other byte is
+  ## the value `byte == 1` and `bad`, the condition a READ of it is
+  ## `ubIndeterminateRead` under (W-71h). `none` when the place is neither.
   let dp = lay.discs[nj]
   let raw = imgReadDef(img, dp.off - lay.unionOff, dp.size)
   case dp.kind
   of vl.pkEnum:
     let d = bitsPlace(raw, dp, none((vl.Place, SymVal)))
     if d.isNone: return
-    some((d.get, mkBool(true)))
+    some((d.get, mkBool(true), none(Z3Bool)))
   of vl.pkBool:
+    # RFC-0016 W-71h. A bool holds a byte of 0 or 1 natively; any other is a
+    # byte the discriminator never holds. The store that left it is a plain
+    # store (defined), so the path stays exact and the value is `byte == 1`;
+    # a LOAD of it is undefined (a C `bool`), which the read decides from
+    # `bad` (`VariantAxisSym.badByte`).
     let one = raw == mkBitVec[64](1'i64)
-    some((ofBool(one), one or (raw == mkBitVec[64](0'i64))))
-  else: none((SymVal, Z3Bool))
+    let bad = not (one or (raw == mkBitVec[64](0'i64)))
+    some((ofBool(one), mkBool(true), some(bad)))
+  else: none((SymVal, Z3Bool, Option[Z3Bool]))
 
 const allArmsTag = low(int)
   ## `axisFromImage`'s `only` for every arm of the axis (-1 is the `else` arm's).
@@ -5532,6 +5540,7 @@ proc axisFromImage(lay: vl.MultiLayout; ty: IRType; axes: var seq[VariantAxisSym
       let boxed = new(SymVal)
       boxed[] = d
       axes[nj].disc = boxed
+      axes[nj].badByte = dd.get.bad
       # the enum's every value is an arm of the axis (no `else` arm, the
       # gate); the bytes are a value of it when one arm's tag equals them
       # (a bool: a byte of 0 or 1)
@@ -5812,6 +5821,7 @@ proc multiFieldStore*(recv: SymVal; vty: IRType; field: string;
               let boxed = new(SymVal)
               boxed[] = dd.get.d
               fresh[nj].disc = boxed
+              fresh[nj].badByte = dd.get.bad
               var conds: seq[Z3Bool]
               if axisFromImage(lay, vty, fresh, nj, allArmsTag,
                                result.mvImage, conds):
@@ -6281,7 +6291,13 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
         var hit = false
         for ax in recv.mvAxes:
           if e.fieldName == ax.discName:
-            found = ax.disc[]; hit = true; break
+            found = ax.disc[]; hit = true
+            # RFC-0016 W-71h: a read of a bool whose byte is no bool.
+            if ax.badByte.isSome:
+              syncArithTrapCond(ArithTrap(cond: ax.badByte.get,
+                ub: some(UbKind(ubIndeterminateRead)),
+                site: "a read of a `bool` discriminator whose byte is neither 0 nor 1"))
+            break
         if hit: found
         else:
           raise newException(ValueError,  # [raise-audited: category-c: documented parser-invariant (see iekField arm above)]

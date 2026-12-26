@@ -2181,6 +2181,8 @@ task test, "Run the test suite":
             "tsymex_0016_int43_ctxleak",
             # RFC-0016 INT-43 (2): an own-context solve is a function of the query and the Z3 version (an explicit tactic with no memory or wall-clock stage).
             "tsymex_0016_int43_memregime",
+            # RFC-0016 INT-138: the rest of a naQfnia search past the S8ci first share is a truncated Luby restart over fresh own contexts.
+            "tsymex_0016_int138_seedrestart",
             "tsymex_0016_s8ckr_threadstate_audit",
             "tsymex_0016_s8ckr_firstwrite_audit",
             "tsymex_0016_s8cpr_shapes",

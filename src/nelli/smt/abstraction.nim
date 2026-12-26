@@ -194,6 +194,8 @@ proc tryEvalInterval*(e: IRExpr, ranges: RangeMap): Option[Interval] =
      iekSeqSplice,                            ## RFC-0005 S8bu: a seq, not int.
      iekSeqConcat,                            ## RFC-0016 INT-80: a seq, not int.
      iekGetCurrentExn, iekGetCurrentExnMsg,   ## Phase 15 E8: no integer interval.
+     iekGetCurrentExnCell,                    ## RFC-0016 PRC-38h: a ref, not int.
+     iekInFlightExnOf,                        ## RFC-0016 PRC-38b: a Bool.
      iekBorrowOp,                             ## Phase 15 G5: distinct borrow —
                                               ## no integer-interval shape.
      iekLambda, iekClosureCall,               ## Phase 15 C1: a closure value /
@@ -380,7 +382,8 @@ proc collectVarRefsImpl(e: IRExpr, into: var HashSet[string];
     for a in e.mathArgs: collectVarRefsImpl(a, into, closure)
   of StrOpKinds:
     for a in e.strArgs: collectVarRefsImpl(a, into, closure)
-  of iekGetCurrentExn, iekGetCurrentExnMsg:
+  of iekGetCurrentExn, iekGetCurrentExnMsg, iekGetCurrentExnCell,
+     iekInFlightExnOf:
     discard  ## Phase 15 E8: no-arg intrinsics reference no variables.
   of iekBorrowOp:   ## Phase 15 G5: recurse into both borrow operands.
     collectVarRefsImpl(e.borrowLhs, into, closure); collectVarRefsImpl(e.borrowRhs, into, closure)
@@ -893,6 +896,7 @@ proc defUse(s: IRStmt; du: var DefUse) =
       discard du.refsOf(s.retExpr)
   of isRaise:
     discard du.refsOf(s.raiseMsg)
+    discard du.refsOf(s.raiseCell)   # RFC-0016 PRC-38h
   of isUnsupported, isUnsafeCast, isBreak, isContinue, isTargetLabel,
      isUndefined:
     # RFC-0016 HRV-24d: a declined statement or an unsafe cast writes what
@@ -1951,6 +1955,8 @@ proc collectBanImpl(s: IRStmt, pol: BanPolicy): HashSet[string] =
   of isRaise:
     if s.raiseMsg != nil:
       collectBanFromExpr(s.raiseMsg, pol, result)
+    if s.raiseCell != nil:
+      collectBanFromExpr(s.raiseCell, pol, result)   # RFC-0016 PRC-38h
   of isTry:
     result.incl collectBanImpl(s.tryBody, pol)
     for h in s.tryHandlers:

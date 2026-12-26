@@ -890,6 +890,12 @@ type
                         ## intrinsic; the walker reads `w.frame.inFlightExn` at
                         ## lower time. Returns an opaque `svUninterpRef` keyed by
                         ## the in-flight type, or `eeNotInHandler` out of a handler.
+    iekInFlightExnOf    ## RFC-0016 PRC-38b: `getCurrentException() of T`. A Bool
+                        ## leaf (`exnOfTy`, T's exception type id): whether the
+                        ## in-flight exception's raised type is T or a descendant,
+                        ## read at lower time against the handler's record.
+    iekGetCurrentExnCell ## RFC-0016 PRC-38h: the heap cell the in-flight raise
+                         ## carries (its raised object), or nil when it carries none.
     iekGetCurrentExnMsg ## Phase 15 E8: `getCurrentExceptionMsg()`. No-arg magic
                         ## intrinsic; returns the in-flight exn's message string
                         ## (or "" if none), or `eeNotInHandler` out of a handler.
@@ -1238,6 +1244,22 @@ type
       ## Phase 15 E8: no-arg magic intrinsics; no payload. Resolved at lower
       ## time against `w.frame.inFlightExn`.
       discard
+    of iekGetCurrentExnCell:
+      ## RFC-0016 PRC-38h: the full `itRef` type of the cell (its nil is the
+      ## answer when the in-flight record carries none).
+      exnCellTy*: IRType
+    of iekInFlightExnOf:
+      ## RFC-0016 PRC-38b: the exception type id the in-flight one is tested
+      ## against.
+      exnOfTy*: string
+      exnOfSlot*: string   ## RFC-0016 PRC-38c: non-empty: `e of T` over a
+                           ## handler's `as e`, the record its arm holds in
+                           ## this slot (`ExceptHandler.bindSlot`), not the
+                           ## in-flight one.
+      exnOfExact*: bool    ## RFC-0016 PRC-38f: the slot's record is of type
+                           ## `exnOfTy` EXACTLY (not a subtype test); a bound
+                           ## record declines. Decides which type's run-type
+                           ## tags an escaping `as e` binding's cell carries.
     of iekBorrowOp:
       ## Phase 15 G5: `{.borrow.}` operator on a `distinct T`.
       borrowOp*:           IRBinop   ## the BASE operator (e.g. bAdd / bLt)
@@ -2043,6 +2065,9 @@ type
       raiseSlot*: string      ## RFC-0016 HRV-21b. Non-empty: `raise e` of a
                               ## handler's `as e`, the exception the arm
                               ## holding `ExceptHandler.bindSlot` caught.
+      raiseCell*: IRExpr      ## RFC-0016 PRC-38h. The raised object (a ref
+                              ## expression) an explicit raise carries to its
+                              ## handler; nil when the raise carries none.
       raiseCrash*: bool       ## RFC-0016 HRV-07g. A native process end that
                               ## no `except` or `finally` sees (`mkCrash`):
                               ## walked as `nilDerefFork`'s nil edge is,
@@ -2557,6 +2582,13 @@ type
                                      ## parse time via `getImpl` ancestor walks
                                      ## up to a known stdlib base. Empty when
                                      ## the SUT uses only stdlib exn types.
+    inFlightOfTargets*: seq[string]
+                                     ## RFC-0016 PRC-38b: the exception type
+                                     ## ids the program tests the in-flight
+                                     ## exception against (`getCurrentException()
+                                     ## of T`), in parse order. `raiseSplit`
+                                     ## splits an abstract raise on each, as it
+                                     ## does on each `try` arm's type.
     parseErrors*: seq[SymexErrorInfo]
                                      ## Phase 15 G1c. Errors discovered during
                                      ## parse-time monomorphization (currently
@@ -3460,6 +3492,17 @@ proc mkContains*(container, key: IRExpr): IRExpr =
 proc mkGetCurrentExn*(): IRExpr =
   ## Phase 15 E8: `getCurrentException()` magic intrinsic node.
   IRExpr(kind: iekGetCurrentExn)
+
+proc mkInFlightExnOf*(typeId: string; slot = ""; exact = false): IRExpr =
+  ## RFC-0016 PRC-38b: `getCurrentException() of T` (`typeId` = T's id).
+  ## PRC-38c: `slot` names the handler binding `e` of `e of T`.
+  IRExpr(kind: iekInFlightExnOf, exnOfTy: typeId, exnOfSlot: slot,
+         exnOfExact: exact)
+
+proc mkGetCurrentExnCell*(refTy: IRType): IRExpr =
+  ## RFC-0016 PRC-38h: the raised object the in-flight raise carries (nil
+  ## when it carries none). `refTy`: the full `itRef` type it is read as.
+  IRExpr(kind: iekGetCurrentExnCell, exnCellTy: refTy)
 
 proc mkGetCurrentExnMsg*(): IRExpr =
   ## Phase 15 E8: `getCurrentExceptionMsg()` magic intrinsic node.
@@ -5593,11 +5636,11 @@ proc mkBranch*(cond: IRExpr, body: IRStmt, edgeSlot = -1): IRBranch =
 proc mkTargetLabel*(name: string): IRStmt =
   IRStmt(kind: isTargetLabel, tname: name)
 
-proc mkRaise*(typeId: string, msg: IRExpr): IRStmt =
+proc mkRaise*(typeId: string, msg: IRExpr, cell: IRExpr = nil): IRStmt =
   ## Phase 15 E1. `raise newException(T, msg)` — `typeId` is the qualified
   ## exception type, `msg` the (already-parsed) message expression (may be nil).
   IRStmt(kind: isRaise, raiseTypeId: typeId, raiseMsg: msg,
-         raiseIsReraise: false)
+         raiseIsReraise: false, raiseCell: cell)
 
 proc mkReraise*(): IRStmt =
   ## Phase 15 E1. Bare `raise` (re-raise the in-flight exception).
@@ -6177,6 +6220,10 @@ proc render*(e: IRExpr): string =
     "str." & e.strOp & "(" & parts.join(", ") & ")"
   of iekGetCurrentExn:    "getCurrentException()"
   of iekGetCurrentExnMsg: "getCurrentExceptionMsg()"
+  of iekGetCurrentExnCell: "getCurrentExnCell()"
+  of iekInFlightExnOf:
+    (if e.exnOfSlot.len > 0: "(@" & e.exnOfSlot & (if e.exnOfExact: " is " else: " of ") & e.exnOfTy & ")"
+     else: "(getCurrentException() of " & e.exnOfTy & ")")
   of iekLambda:           ## Phase 15 C1
     var ps: seq[string]
     for p in e.lambdaParams: ps.add p.name
@@ -6307,7 +6354,8 @@ proc render*(s: IRStmt): string =
     elif s.raiseIsReraise: "raise()"
     elif s.raiseSlot.len > 0: "raise(@" & s.raiseSlot & ")"
     elif s.raiseMsg == nil: "raise(" & s.raiseTypeId & ")"
-    else: "raise(" & s.raiseTypeId & "," & render(s.raiseMsg) & ")"
+    else: "raise(" & s.raiseTypeId & "," & render(s.raiseMsg) & ")" &
+      (if s.raiseCell != nil: "@" & render(s.raiseCell) else: "")
   of isTry:
     var hs = ""
     for h in s.tryHandlers:

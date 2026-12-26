@@ -5,10 +5,34 @@
 # before `lower`'s body. `routeRaise`, raise-walker, and try/finally arms are
 # named procs in `walk` and are NOT moved here.
 import std/options
+import std/tables
 import z3
 import ./types
 import ./symval
 import ./walk_state
+import ./exn_hierarchy
+
+proc inFlightIsA*(raised, target: string; bound: bool;
+                  splitOn: seq[string];
+                  exnTable: Table[string, seq[string]];
+                  userExnHierarchy: Table[string, string]): Option[bool] =
+  ## RFC-0016 PRC-38b. Whether the in-flight exception, raised as `raised`, is
+  ## a `target` (`getCurrentException() of target`): the test a handler arm
+  ## runs (`isSubtypeOf`). `none` when `raised` is neither `target` nor known
+  ## to the hierarchy, so its ancestry cannot be told. A `bound` record (an
+  ## abstract raise's fork: the object may be of a subtype) answers false for
+  ## a strict subtype `target` only if `raiseSplit` split on it (`splitOn`,
+  ## `SymexProgram.inFlightOfTargets`) -- the object of that subtype then has
+  ## a fork of its own; one it did not split on is not told apart, so `none`.
+  if raised == target: some(true)
+  elif isKnownExnType(raised, exnTable, userExnHierarchy):
+    if bound and target notin splitOn and
+       isKnownExnType(target, exnTable, userExnHierarchy) and
+       isSubtypeOf(target, raised, exnTable, userExnHierarchy):
+      none(bool)
+    else:
+      some(isSubtypeOf(raised, target, exnTable, userExnHierarchy))
+  else: none(bool)
 
 proc lowerExnArm*(env: Env, e: IRExpr): SymVal =
   ## Stage 7 (CR-7) Cluster E extraction. Called from `lower`'s case arm for

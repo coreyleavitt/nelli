@@ -2102,7 +2102,22 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 994
     # RFC-0016 PRC-60 (994->1024, a placeholder number): the merge walks `lenUntouched` and `tabNoDeletion` read an if-then-else by its Z3 declaration kind, not by the name "ite" (Z3 names it `if`), so a seq resized or a table entry deleted on one branch of a merge declines a `ptr` of unknown origin. Verdicts change (exact -> sxUnknown).
     check parseInt(symexWalkerVersion) >= 1024
-    check symexWalkerVersion == "1024"
+    # RFC-0016 PRC-38b (994->995): `getCurrentException() of T` is decided over the in-flight raised type id. Verdicts change (sxUnknown -> sxSat/sxUnsat).
+    check parseInt(symexWalkerVersion) >= 995
+    # RFC-0016 PRC-38c (995->996): `e of T` over an `except ... as e` binding is decided over the record the arm caught, as `getCurrentException() of T` is. Verdicts change (sxUnknown -> sxSat/sxUnsat).
+    check parseInt(symexWalkerVersion) >= 996
+    # RFC-0016 PRC-38d (996->998): `f of T` over a `let f = e` copy of an `except ... as e` binding is decided over the record the arm caught. Verdicts change (sxUnknown -> sxSat/sxUnsat).
+    check parseInt(symexWalkerVersion) >= 998
+    # RFC-0016 PRC-38e (998->1002): a copy of an `except ... as e` binding (a never-written `var`, a copy of a copy) is the binding for `of`, `raise` and `.msg`.
+    check parseInt(symexWalkerVersion) >= 1002
+    # RFC-0016 PRC-38f (1002->1006): an escaping `as e` binding (a reassigned var copy, a call argument) is a heap object tagged from the arm's record.
+    check parseInt(symexWalkerVersion) >= 1006
+    # RFC-0016 PRC-38g (1006->1011): an escaping `as e` arm's raise of `e` and read of `e.msg` go through the cell.
+    # RFC-0016 PRC-38h (1011->1012): a cast of a record-held `as e` declines by name.
+    check parseInt(symexWalkerVersion) >= 1011
+    # RFC-0016 PRC-38h (1012->1017): a raise carries its object; `as e` binds it.
+    # RFC-0016 PRC-38j (1017->1018): `addr` of a `ref` local keeps a cell.
+    check symexWalkerVersion == "1018"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

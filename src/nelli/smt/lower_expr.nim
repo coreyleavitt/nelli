@@ -6667,6 +6667,62 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     # Stage 7 (CR-7) Cluster E: exception expression arms extracted into
     # `lowerExnArm` (defined above, before this proc body).
     lowerExnArm(env, e)
+  of iekGetCurrentExnCell:
+    # RFC-0016 PRC-38h. The object the in-flight raise carried (`ExnRecord.cell`,
+    # set from `Path.raiseCell` where the handler took the path), else nil: the
+    # arm's prologue then builds the cell from the record's type and message.
+    var carried = none(SymVal)
+    if currentWalkCtxPtr != nil:
+      let fr = cast[ptr WalkCtx](currentWalkCtxPtr)[].frame.inFlightExn
+      if fr.isSome: carried = fr.get.cell
+    if carried.isSome: carried.get
+    else: lower(env, mkNil(e.exnCellTy))
+  of iekInFlightExnOf:
+    # RFC-0016 PRC-38b. `getCurrentException() of T`: the in-flight record's
+    # raised type id against `T`, by the same subtype test a handler arm runs
+    # (`inFlightIsA`, `isSubtypeOf`). Out of a handler there is no record
+    # (natively nil, so false): declined as `getCurrentException()` itself is,
+    # by lowering that (`eeNotInHandler`).
+    # RFC-0016 PRC-38c: `e of T` over a handler's `as e` reads the record
+    # its arm holds in `exnOfSlot` (a nested arm or a `finally` changes the
+    # in-flight exception, not `e`).
+    var rec = none(ExnRecord)
+    if e.exnOfSlot.len > 0:
+      if currentWalkCtxPtr != nil:
+        let held = cast[ptr WalkCtx](currentWalkCtxPtr)[].frame.boundExns
+        for i in countdown(held.high, 0):
+          if held[i].slot == e.exnOfSlot:
+            rec = some(held[i].exn)
+            break
+    else:
+      if currentInFlightTypeId.isNone:
+        discard lowerExnArm(env, mkGetCurrentExn())
+      if currentWalkCtxPtr != nil:
+        rec = cast[ptr WalkCtx](currentWalkCtxPtr)[].frame.inFlightExn
+    let raised = if rec.isSome: rec.get.typeId else: "<unheld>"
+    var verdict = none(bool)
+    if currentWalkCtxPtr != nil and rec.isSome:
+      let st = cast[ptr WalkCtx](currentWalkCtxPtr)[].statics
+      # RFC-0016 PRC-38f: `exnOfExact` asks whether the record's own type
+      # IS `exnOfTy` (no subtype test); a bound record's own type is
+      # unknown, so it has no verdict.
+      verdict = if e.exnOfExact:
+                  (if rec.get.bound: none(bool)
+                   else: some(raised == e.exnOfTy))
+                else:
+                  inFlightIsA(raised, e.exnOfTy,
+                              rec.get.bound, st.inFlightOfTargets,
+                              st.exnTable, st.userExnHierarchy)
+    if verdict.isSome:
+      ofBool(mkBool(verdict.get))
+    else:
+      degradeAlloc(tBool(), heUnresolvedRef,
+        "`(" & (if e.exnOfSlot.len > 0: "e" else: "getCurrentException()") &
+        ") of " & e.exnOfTy & "` where the in-flight " &
+        "exception's type `" & raised & "` is unknown to the hierarchy, or " &
+        "is only a bound on the raised object's type and the test names a " &
+        "subtype the raise was not split on (RFC-0016 PRC-38b; " &
+        "heUnresolvedRef)", "__exnOfDegrade")
   of iekSeqAdd:
     # RFC-0016 HRV-85g (988->989): an append observes nothing of the seq it
     # appends to (no bounds check, no branch); its parts flow back into the

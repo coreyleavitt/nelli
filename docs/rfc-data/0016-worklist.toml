@@ -4637,7 +4637,7 @@ id = "HRV-21g"
 table = "5.9"
 title = "the whole-object write of an exception object (`x[] = h[]`) and the cast of a reference to one modelled rather than declined; an address of a `ref` local passed on"
 state = "open"
-note = "open, split from HRV-21f. Declined `feUnsupportedOp` at the statement (`exnHeaderWriteDecline`, pinned in `tsymex_0016_hrv21d_engine` and `rcCastRead`): natively `x[] = h[]` copies `h`'s type header, so a later raise of any ref to that object raises `h`'s type. It stays declined because other raises still name a STATIC id (`typeIdOf` of `let e = newException(T)`, the per-local tag plan), so an exact header write would give a false verdict for any alias raised statically. What it takes: every `raise <local>` heap-based (the HRV-21f read of the cell's tags), the header write copying the tag levels with the fields, and handler bindings (`except .. as e`, held by value in a slot, not a heap cell), `getCurrentException()`, a bare `raise` and callee-parameter writes (a formal may be a handler binding) kept declined. The cast (`rcCastRead`) has no pointer provenance model. `rcAddrPassed` (`let p = addr e`, `p` passed to a callee that writes `p[]`) declines `feUnsupportedOp` before the raise (S8ax: the pointer is not kept equal to the variable); exact once `addr` of a `ref` local is modelled."
+note = "open, split from HRV-21f. Declined `feUnsupportedOp` at the statement (`exnHeaderWriteDecline`, pinned in `tsymex_0016_hrv21d_engine` and `rcCastRead`): natively `x[] = h[]` copies `h`'s type header, so a later raise of any ref to that object raises `h`'s type. It stays declined because other raises still name a STATIC id (`typeIdOf` of `let e = newException(T)`, the per-local tag plan), so an exact header write would give a false verdict for any alias raised statically. What it takes: every `raise <local>` heap-based (the HRV-21f read of the cell's tags), the header write copying the tag levels with the fields, and handler bindings (`except .. as e`, held by value in a slot, not a heap cell), `getCurrentException()`, a bare `raise` and callee-parameter writes (a formal may be a handler binding) kept declined. The cast (`rcCastRead`) has no pointer provenance model. `rcAddrPassed` (`let p = addr e`, `p` passed to a callee that writes `p[]`) is exact since PRC-38j (`addr` of a `ref` local keeps an address cell); pinned in `tsymex_0016_hrv21c_engine`."
 home = "W5"
 source = "HRV-21f"
 evidence = "`tests/tsymex_0016_hrv21d_engine.nim` (the header-write shapes: `feUnsupportedOp`), `tests/tsymex_0016_hrv21c_engine.nim` (`rcCastRead`, `rcAddrPassed`)"
@@ -6388,13 +6388,109 @@ pins = ["tsymex_0016_win_j_itekind"]
 [[row]]
 id = "PRC-38b"
 table = "5.2m"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w6-prc38b` (walker 995, a placeholder). Design: `parseOfTest` recognises an `of` whose operand is `getCurrentException()` and emits a Bool leaf `iekInFlightExnOf` carrying the target's exception type id (`typeIdOf`, the id and ancestry the handlers use, so `G[int]` is the full instantiation). `lower` decides it against the in-flight record the handler body mirrors (`currentInFlightTypeId`): the raised id equals the target's, or `isSubtypeOf(raised, target)` over the static table and the user hierarchy, the test a handler arm runs. No new mechanism: the in-flight record, the type ids and `isSubtypeOf` are PRC-38's. Same instantiation: `sxSat`; another instantiation, an ancestor-instantiation test of a base (`of GG[int]` where `G[int]` was raised), `ValueError` against a `G[string]`: `sxUnsat`; the base `B`, `CatchableError` and a descendant instantiation tested against its base instantiation: `sxSat`. Outside a handler (native: nil, `of` false) it declines `eeNotInHandler` exactly as `getCurrentException()` does (pinned by name, a decline not an exact false); a raised type the hierarchy does not know declines `heUnresolvedRef`. `e of T` over an `except ... as e` binding is not modelled: it declines `heUnresolvedRef` (and `feGlobalReadUnmodelled`) and is filed as PRC-38c. Bound in-flight type (same slice): an abstract raise (an opaque call, known by its declared or scanned type) raises a bound, not the object's exact type, so `of ValueError` over a `CatchableError` raise was a false `sxUnsat` (native reaches it). `raiseSplit` now also splits on every type the program tests with `getCurrentException() of T` (`SymexProgram.inFlightOfTargets`, filled by `parseOfTest`), the in-flight record carries `bound` (`Path.raiseBound` set by the split, kept through a re-raise, `raise e` and a `finally`), and a test against a strict subtype a bound record was not split on declines `heUnresolvedRef` rather than answering false. The refuting opaque twins are `sxUnknown` with `feReplayRefuted` (the split fork's hit is replayed and refuted), never `sxSat`; `raise e` of a parameter of static type `CatchableError` declines `eeUnknownExnType` (unchanged). Pins: `tsymex_0016_prc38b_boundexc`."
 home = "CR-A"
 source = "PRC-38 (split 2026-12-11)"
+evidence = "see the handoff entry 2026-12-23 PRC-38b"
 moves = "`getCurrentException() of G[int]` (an `of` test of the in-flight exception against a type) declines `heUnresolvedRef` where the in-flight exception's type is the raised instantiation's: model the test over the handler stack's raised type id, so the same-instantiation twin is `sxSat` and the other `sxUnsat` (native: `tsymex_0016_prc38_genexc`, 'of on getCurrentException')"
 cells = []
-pins = ["tsymex_0016_prc38_genexc"]
+pins = ["tsymex_0016_prc38_genexc", "tsymex_0016_prc38b_boundexc", "tsymex_phase15_CR2_cachekey"]
+
+[[row]]
+id = "PRC-38c"
+table = "5.2m"
+state = "closed"
+note = "closed on `wip/w6-prc38b` (walker 996, a placeholder). Cause of `feGlobalReadUnmodelled`: the walk never declares an `except ... as e` binding as a local, so any read of `e` it does not model (`e.msg` under the HRV-13b gate and `raise e` are) is an unbound name; `e of T` read it, and its `heUnresolvedRef` was the ref-hierarchy path over the unbound ref. The same defect as PRC-38b's, not a separate one. Design: the arm that tests its binding with `of` (`ofTestsSym`, beside `raisesSym`) holds what it caught in the slot HRV-21b made for `raise e` (`ExceptHandler.bindSlot`, `WalkFrame.boundExns`, the record with its `bound` flag); `parseOfTest` finds the binding in `handlerBinds` (innermost first) and emits `iekInFlightExnOf` with `exnOfSlot`; `lower` reads the record from the slot instead of the in-flight one and decides it with PRC-38b's `inFlightIsA`, the target joining `inFlightOfTargets` so `raiseSplit` splits an abstract raise on it. No parallel mechanism: one leaf, one decision function, one slot. A binding of a nested arm's outer `e` stays the outer record (`nestedSame`/`nestedOther`, where the in-flight record is another). `e` cannot be reassigned natively (`'e' cannot be assigned to`, c and cpp), so no `of` follows a new object; a copy `let f = e` or `var f = e; f = other` is a different symbol and is declined by name, filed as PRC-38d. Same instantiation `sxSat`, another `sxUnsat`; an opaque raise's refuting twin is `sxUnknown` with `feReplayRefuted`. Pins: `tsymex_0016_prc38c_boundas`, and `tsymex_0016_prc38_genexc` (its `ofb-sat`/`ofb-unsat` declines now exact)."
+home = "CR-A"
+source = "PRC-38b"
+evidence = "see the handoff entry 2026-12-24 PRC-38c"
+moves = "`e of G[int]` over an `except CatchableError as e` binding declined `heUnresolvedRef` (with `feGlobalReadUnmodelled`, measured on c, `tsymex_0016_prc38_genexc`): the bound exception is a ref the walk does not tie to the handler's raised type id. Tie the binding to the in-flight record so the same-instantiation twin is `sxSat` and the other `sxUnsat`, as PRC-38b does for `getCurrentException() of T`"
+cells = []
+pins = ["tsymex_0016_prc38_genexc", "tsymex_0016_prc38c_boundas", "tsymex_phase15_CR2_cachekey"]
+
+[[row]]
+id = "PRC-38d"
+table = "5.2m"
+state = "closed"
+note = "closed on `wip/w6-prc38b` (walker 998, a placeholder). Cause of `feGlobalReadUnmodelled`: the declaration `let f = e` reads the unbound `e` (PRC-38c). Design: no new mechanism, `f` is another name of the slot the arm already holds for `e`. `exnAliasesOf` finds, in the arm, the `let f = e` copies whose every mention is the operand of an `of` test (`ofOnlyUses`) and that are never written (`neverReassignedLocal`); the arm holds its slot for them (as for `ofTestsSym` of `e`), `ProcScopedCollectors.handlerAliases` (parallel to `handlerBinds`) lists them, `parseOfTest` resolves `f` to the handler's slot exactly as it does `e`, and the copy's own declaration lowers to nothing. An alias used any other way (`raise f`, `f.msg`, passed on, copied again) is not an alias and keeps the PRC-38c decline (`feGlobalReadUnmodelled`), so no read of `f` is ever answered on a record it does not name. Native (c and cpp): `let f = e` is the caught object; `var f = e; f = newException(..)` makes `f` the new one, and that shape is declined (`sxUnknown`), never answered on the old record. `e` passed to a routine that tests it is declined (`heUnresolvedRef`, pinned). Same instantiation `sxSat`, another `sxUnsat`; an opaque raise's refuting twin is `sxUnknown` with `feReplayRefuted`; a nested arm keeps the outer record. Pins: `tsymex_0016_prc38d_alias`; the PRC-38c suite's two alias decline pins are unchanged for the cases still declined. Remainder: PRC-38e."
+home = "CR-A"
+source = "PRC-38c"
+evidence = "see the handoff entry 2026-12-24 PRC-38d"
+moves = "an alias of an `except ... as e` binding (`let f = e`, or `var f = e` later reassigned) tested with `f of T` declines (`feGlobalReadUnmodelled` for the `let` copy, where `e` is read unbound; `heUnresolvedRef` for the `var` copy, measured on c, `tsymex_0016_prc38c_boundas`): native decides each over the object `f` holds (`let f = e` is the caught object, a reassigned `var f` the new one). Hold the copy's record in a slot when `f` is a never-reassigned `let` of `e`, and track the `var` through the HRV-21b tag plan, so the `sxSat` and refuting twins are exact"
+cells = []
+pins = ["tsymex_0016_prc38d_alias", "tsymex_0016_prc38c_boundas", "tsymex_phase15_CR2_cachekey"]
+
+[[row]]
+id = "PRC-38e"
+table = "5.2m"
+state = "closed"
+note = "closed on `wip/w6-prc38b` (walker 1002, a placeholder). Two of the four shapes made exact; the other two are PRC-38f. (1) `assignedAfterInit` read the infix `f of T` as a call handed `f`, so every `var` copy counted as written; an `of` operand is now not a write (the predicate is shared with HRV-21's `raise e` locals, whose suites are unchanged), so a never-written `var f = e` is the binding. (4) A copy used beyond `of` has the binding's treatment: `exnAliasesOf` takes every `let`/`var` copy of the binding or of a copy (a fixpoint) whose every use is an `of` operand, a `raise` operand, a `.msg` read the arm models (`excBodyMsgOnly` now takes the set of names and accepts an `of` operand and a copy's own declaration), or the initializer of another copy (`aliasUsesOk`); `raise f` takes the binding's slot (`mkRaiseBound`), `f.msg` is the in-flight message. A copy with any other use is not an alias and is the unbound read it was. Pins: `tsymex_0016_prc38d_alias` (var never written and its raised and not-descendant twins, `raise f` direct and re-caught with an unsat twin, `f.msg` sat and unsat, a chain sat and unsat, a chain raised)."
+home = "CR-A"
+source = "PRC-38d"
+evidence = "see the handoff entry 2026-12-24 PRC-38e"
+moves = "a copy of an `except ... as e` binding tested, raised or read for `.msg` over the record the arm holds; a `var` copy never written is the binding"
+cells = []
+pins = ["tsymex_0016_prc38d_alias", "tsymex_phase15_CR2_cachekey"]
+
+[[row]]
+id = "PRC-38f"
+table = "5.2m"
+state = "closed"
+note = "closed on `wip/w6-prc38b` (walker 1006, a placeholder). An `except ... as e` binding the arm uses in a way the record model cannot answer (a `var f = e` later reassigned, `e` passed to a user routine) is materialized as a heap object. `exnEscapes` finds such an arm (every mention is an `of` operand, a copy declaration, a copy's reassignment or a user routine's argument, and one is a use `aliasUsesOk` rejects); `exnBindPrologue` opens it with `isNew` of the handler's static pointee, the message (`mkGetCurrentExnMsg`, so a callee's `x.msg` reads the caught message) and, for the allocation (`exnAllocs`, each with its recorded chain, never recomputed from an id) whose type the slot's record IS (`iekInFlightExnOf` with `exnOfExact`, an exact-type test beside the subtype one), the run-type tag levels `sc.len .. chain.len` with the sentinel. Every mention of `e` then parses as an ordinary ref local, so a callee's `x of T` reads the cell's tags, and the tag-path `of` over an exception reference joins `inFlightOfTargets`. A raised `newException(T, ..)` constructor now records its allocation. A bound record or a type no allocation names declines by name. Non-escaping arms keep the PRC-38c/38d/38e slot paths. Pins: `tsymex_0016_prc38d_alias` (reassigned var sat and unsat, merge sat and unsat, passed sat and both refuting twins, a callee reading the message sat and unsat); `tsymex_0016_prc38c_boundas` `aliasReassigned` now `sxUnsat`."
+home = "CR-A"
+source = "PRC-38e"
+evidence = "see the handoff entry 2026-12-24 PRC-38f (built)"
+moves = "an `except ... as e` binding passed to a routine, or copied into a reassigned `var`, is a heap object tagged from the arm's record, so `of`, `raise` and `.msg` over it are decided exactly"
+cells = []
+pins = ["tsymex_0016_prc38d_alias", "tsymex_phase15_CR2_cachekey"]
+
+[[row]]
+id = "PRC-38g"
+table = "5.2m"
+state = "closed"
+note = "closed on `wip/w6-prc38b` (walker 1011, a placeholder). An escaping `as e` arm (PRC-38f) that also raises `e` or a copy, or reads `e.msg`, keeps `e` a heap object for those uses: the raise reads the cell's run-type tags and its message (`exnHeapRaise`, generalised from a `var` local to the arm's binding and copies, `ProcScopedCollectors.escBinds`) and `e.msg` is a field read of the cell. Pins `tsymex_0016_prc38g_escape`: re-raise type and message, `e.msg` beside a passed `e`, each with a refuting twin, native-checked. The earlier attempt's `claimStrayPendingTaint` fault did not reproduce once `e` is an ordinary local of the arm (the binding no longer sits in `handlerBinds` with the in-flight message path); the cause was not isolated further. Remainder PRC-38h."
+home = "CR-A"
+source = "PRC-38f"
+evidence = "local c build of `tsymex_0016_prc38g_escape` green (RED first: walker floor, re-raise and msg pins sxUnknown); see the handoff entry 2026-12-24 PRC-38g"
+moves = "an escaping `as e` arm that raises `e` (or a copy) or reads `e.msg` is decided exactly: the binding is the heap cell for every use in the arm"
+cells = []
+pins = ["tsymex_0016_prc38g_escape", "tsymex_phase15_CR2_cachekey"]
+
+[[row]]
+id = "PRC-38h"
+table = "5.2m"
+state = "closed"
+note = "closed on `wip/w6-prc38b` (walker 1017, a placeholder). The handler's `as e` is the object the raise carried. A raise of an exception type with fields of its own (`exnHasUserFields`) builds the object once at the raise site (the constructor parsed as a value: `isNew` at the dynamic type, its tags, every constructed field, zero for the rest) and carries it: `isRaise.raiseCell` is lowered on the path and held in `Path.raiseCell` (per path: copied by `forkPath`, held across a `finally`'s re-route, a re-raise `raise`/`raise e` carries the record's, consumed at the handler into `ExnRecord.cell`). The new `iekGetCurrentExnCell` reads it (nil when the raise carried none), and an escaping arm's prologue binds `e` to it, else builds the PRC-38f cell, which now declines (`heUnresolvedRef`) for a type with fields of its own: a record backs the tags and `msg` only, and a free read of a field was a false `sxSat`. `escUsesOk` accepts a field of `e` and a conversion of `e` as heap operations. Pins `tsymex_0016_prc38h_object`: `e.code` sat and refuting twins (code 7 and 0 against 8), through a callee, a cast and `let c = (ref CodeErr)(e)`, a re-raise, a `finally` between raise and handler, a per-path fork, a nested try; `tsymex_0016_prc38g_escape` `userField` and `userFieldTyped` now `sxSat`. Two residuals stay declined by name: the abstract raise's residual (PRC-38i) and `addr e` (PRC-38j)."
+home = "CR-A"
+source = "PRC-38g"
+evidence = "see the handoff entry 2026-12-24 PRC-38h (built)"
+moves = "an escaping `as e` arm over a raise of a type with fields of its own reads `e.code` and casts `e` to its dynamic type over the raised object, decided exactly"
+cells = []
+pins = ["tsymex_0016_prc38g_escape", "tsymex_0016_prc38h_object", "tsymex_phase15_CR2_cachekey"]
+
+[[row]]
+id = "PRC-38i"
+table = "5.2m"
+state = "open"
+note = "measured genuine limit, no sound model: an escaping `as e` arm over an abstract raise's residual (a bound record: an opaque call's declared or scanned type, `raiseSplit`'s fork) has no raised object to carry. Fresh havoc fields for it would be free reads, so a verdict over them is only sound if every path through them is also marked incomplete, which is a decline in effect. It stays declined by name (`heUnresolvedRef`), pinned by `opqEscaped` in `tsymex_0016_prc38d_alias`."
+home = "CR-A"
+source = "PRC-38h"
+moves = "an escaping `as e` binding over an abstract raise's residual declines by name (`heUnresolvedRef`)"
+cells = []
+pins = ["tsymex_0016_prc38d_alias"]
+
+[[row]]
+id = "PRC-38j"
+table = "5.2m"
+state = "closed"
+note = "closed on `wip/w6-prc38b` (walker 1018, a placeholder). `addr v` of a `ref`-typed local keeps an address cell as one of a value local does (`walkAddrCell`, RFC-0005 S8ax). The S8ax list of types without a cell (`ref` among them) was an unbuilt case, not a soundness finding: the heap model already holds a `ref` value in a cell (a `ref` field of an object is one), so the variable's slot holds the heap reference term, `addr v` is a fresh pointer to that slot, a read through it reads the slot and a write through it rebinds `v` (the frame's statement sync, and the sync after a raise, are type-generic). The only change in the walk is `itRef` in the accepted pointee kinds; the parser accepts `addr e` of an escaping `as e` arm as a use of the raised object's cell (`escUsesOk`). Pins `tsymex_0016_prc38j_refaddr` (native-checked, each with a refuting twin): a read through the pointer (plain, `e`, free field), a write through it (rebound, `e` rebound, conditional, nil), a write by name after the address was taken, a write before a raise, the original object untouched; `addrOfE` (`tsymex_0016_prc38g_escape`) and `addrSeven`, `addrSevenIs8`, `addrPlain` (`tsymex_0016_prc38h_object`) are native verdicts."
+home = "CR-A"
+source = "PRC-38h"
+evidence = "see the handoff entry 2026-12-24 PRC-38j"
+moves = "`addr v` of a `ref` local, an `except ... as e` binding included, is a pointer to the slot that holds the reference: reads and writes through it read and rebind the variable"
+cells = []
+pins = ["tsymex_0016_prc38g_escape", "tsymex_0016_prc38h_object", "tsymex_0016_prc38j_refaddr", "tsymex_phase15_CR2_cachekey"]
 
 [[row]]
 id = "INT-120"

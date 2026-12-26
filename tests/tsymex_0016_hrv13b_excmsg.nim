@@ -112,14 +112,15 @@ proc eLetNo(x: int) =
   except ValueError as e:
     let m = e.msg & "c"
     if m == "ab": symexTarget("hit")
-# a write to e.msg: not modelled (stays a decline), never the held message
+# a write to e.msg: the binding is a cell (PRC-38f), the write is read back
 proc eWritten(x: int) =
   try:
     if x == 3: raise newException(ValueError, "ab")
   except ValueError as e:
     e.msg = "zz"
     if e.msg == "ab": symexTarget("hit")
-# a nested handler: the outer `e` is not the in-flight exception there
+# a nested handler: the outer `e` is not the in-flight exception there, and
+# is read as the cell it is
 proc eNested(x: int) =
   try:
     if x == 3: raise newException(ValueError, "outer")
@@ -180,14 +181,10 @@ suite "HRV-13b 8: e.msg is the in-flight message":
     sat(eNe); unsat(eEq); unsat(eEqX4)
   test "a let of e.msg":
     sat(eLet); unsat(eLetNo)
-  test "a write to e.msg is not modelled":
-    block:
-      let r = symexFind(eWritten, tLabel("hit"))
-      check r.status == sxUnknown
-      check r.errors.named(feGlobalReadUnmodelled)
-  test "a nested handler is not modelled":
-    block:
-      let r = symexFind(eNested, tLabel("hit"))
-      check r.status == sxUnknown
-      check r.errors.named(feGlobalReadUnmodelled)
+  test "a write to e.msg is read back (PRC-38f: the binding is a cell; was a decline)":
+    # Natively `e.msg == "zz"` after the write, so `== "ab"` is unreachable.
+    unsat(eWritten)
+  test "a nested handler reads the outer e (PRC-38f; was a decline)":
+    # Natively the outer `e` still holds "outer" inside the inner handler.
+    sat(eNested)
 

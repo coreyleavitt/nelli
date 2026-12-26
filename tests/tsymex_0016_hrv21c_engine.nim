@@ -19,8 +19,9 @@
 ## address passed on or a nested routine wrote reads the run-type tags the
 ## object's cell holds (`rcVarWrite`, `rcClosure`, `rcTwoSubtypes`): exact,
 ## replayed natively; a cell no allocation the parse has seen names declines
-## (`rcLate`), never refutes. An address passed on (`rcAddrPassed`) and the
-## cast (`rcCastRead`) stay declined (HRV-21g).
+## (`rcLate`), never refutes. An address passed on (`rcAddrPassed`) is exact
+## since PRC-38j (`addr` of a `ref` local keeps a cell); the cast
+## (`rcCastRead`) stays declined (HRV-21g).
 ## Every verdict that runs natively is pinned with `pinFind` and a refuting
 ## twin; a C++ shape that crashes natively is checked by `symexFind` alone.
 import std/[unittest, strutils]
@@ -245,13 +246,14 @@ suite "RFC-0016 HRV-21c: raise of a rewritten var local":
   test "a var argument written by the callee (refuted)":
     check pinFind(rcVarWrite, tRaisedExn("IOError")).status == sxUnsat
 
-  test "an address passed on stays declined by name":
-    # `let p = addr e` of a `ref` local whose address is passed to a callee
-    # is not modelled (RFC-0005 S8ax: the pointer is not kept equal to the
-    # variable), so the path declines before the raise is read (HRV-21g).
-    let r = symexFind(rcAddrPassed, tRaisedExn("HCErr"))
-    check r.status == sxUnknown
-    check r.errors.named(feUnsupportedOp)
+  test "an address passed on (sat)":
+    # RFC-0016 PRC-38j: `let p = addr e` of a `ref` local keeps an address
+    # cell, so the callee's write through `p` rebinds `e` and the raise reads
+    # the cell's run-type tags: exact (it declined `feUnsupportedOp` before).
+    check pinFind(rcAddrPassed, tRaisedExn("HCErr")).status == sxRaised
+
+  test "an address passed on (refuted)":
+    check pinFind(rcAddrPassed, tRaisedExn("IOError")).status == sxUnsat
 
   test "an address passed on: the declared type (sat)":
     check pinFind(rcAddrPassed, tRaisedExn("ValueError")).status == sxRaised

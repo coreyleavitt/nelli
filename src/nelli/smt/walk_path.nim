@@ -131,7 +131,9 @@ template forkPathTaintPrimitive*(parent: Path; pcExpr: seq[Z3Bool]; envExpr: Env
        viewMarks: parent.viewMarks,                      ## RFC-0005 S8ca
        inPlaceSteps: parent.inPlaceSteps,                ## RFC-0005 S8ca
        nanReads: parent.nanReads,                        ## RFC-0016 SND-19
-       raiseMsgTerm: parent.raiseMsgTerm)                ## RFC-0016 HRV-13e
+       raiseMsgTerm: parent.raiseMsgTerm,                ## RFC-0016 HRV-13e
+       raiseCell: parent.raiseCell,                      ## RFC-0016 PRC-38h
+       raiseBound: parent.raiseBound)                    ## RFC-0016 PRC-38b
 
 template forkPath*(parent: Path; pcExpr: seq[Z3Bool]; envExpr: Env): Path =
   ## R3 hardening: the ONLY spelling ordinary fork sites use to derive a
@@ -983,6 +985,10 @@ proc probeProto*(env: Env, e: IRExpr): Option[SymVal] =
     # surrounding `getCurrentExceptionMsg() == s` lowers the other operand as a
     # string and dispatches through cmpString.
     some(SymVal(kind: svString, str: mkString("")))
+  of iekInFlightExnOf:
+    none(SymVal)   # RFC-0016 PRC-38b: a Bool leaf, never a comparison operand
+  of iekGetCurrentExnCell:
+    none(SymVal)   # RFC-0016 PRC-38h: a ref, compared by its address
   of iekGetCurrentExn:
     # Phase 15 E8: `getCurrentException()` → opaque svUninterpRef; never compared
     # via a literal proto. No useful prototype.

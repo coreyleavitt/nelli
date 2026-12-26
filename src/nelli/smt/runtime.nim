@@ -17520,6 +17520,39 @@ proc flipCheck(ctx: Z3Context; conjuncts: seq[Z3Bool]; target: Z3Bool;
       st.verdicts[key] = FlipVerdict(status: zsUnknown)
   (r.status, r.m, clockCut)
 
+proc minimalGrowthCount*(floor, cur: int;
+                         probe: proc (bound: int): tuple[status: Z3Status, at: int]):
+                         tuple[count: int, probes: int] =
+  ## RFC-0016 WIN-F6 (hrv13h). The least growth count a SAT flip needs,
+  ## searched down from the count `cur` its model chose (a list's length, a
+  ## table's or set's entries) to the recorded `floor`. `probe(b)` asks the
+  ## flip's own query with the count at most `b`; on SAT, `at` is its model's
+  ## count (`<= b`). A binary search over `[floor, cur]`: a SAT probe moves
+  ## the top to its model's count, an UNSAT one moves the bottom past `b`, and
+  ## an UNKNOWN one (the flip's step bound, or a clock) ends the search with
+  ## the best count proven so far, so the result is never worse than the
+  ## solver's first model. When no probe was UNKNOWN, `count` is minimal: it
+  ## is `floor`, or the count `count - 1` was asked and is UNSAT. `probes` is
+  ## how many were asked (`ceil(log2(cur - floor + 1))` at most).
+  ## Why: Z3 picks any satisfying count (5.1 chose two table entries with a
+  ## repeated key where one fresh entry does), so the seed would answer to
+  ## the solver's model choice; the least count is the minimal witness.
+  var lo = floor
+  var hi = cur
+  result.count = cur
+  while lo < hi:
+    let mid = lo + (hi - lo) div 2
+    inc result.probes
+    let (st, at) = probe(mid)
+    case st
+    of zsSat:
+      hi = max(lo, min(at, mid))
+      result.count = hi
+    of zsUnsat:
+      lo = mid + 1
+    of zsUnknown:
+      break
+
 proc evalConcolicDrawInt64(m: Z3Model, sv: SymVal): int64 =
   ## Issue #163 review R24/R25. Evaluate a concolic draw's ACTUAL Z3
   ## representation — the idealized `svInt` Step 2 always allocates, or a
@@ -18203,6 +18236,7 @@ proc runConcolicFlipBody(prog: SymexProgram, trace: seq[ChoiceNode],
   var crossAlt = -1
   var usedPrefix = target.prefixPc
   var usedNegated = negatedTarget
+  var solvedPrefix = target.prefixPc   # the prefix of the query that gave `model`
   if not solved and exactStatus == zsUnsat and collected.crossSplit.len == 1:
     let sp = collected.crossSplit[0]
     var dropPc, dropUn: HashSet[int]
@@ -18229,6 +18263,7 @@ proc runConcolicFlipBody(prog: SymexProgram, trace: seq[ChoiceNode],
         crossAlt = ai
         usedPrefix = pre
         usedNegated = neg
+        solvedPrefix = pre
       of zsUnknown: sawTimeout = true
       of zsUnsat: discard
       if solved: break
@@ -18258,6 +18293,7 @@ proc runConcolicFlipBody(prog: SymexProgram, trace: seq[ChoiceNode],
       of zsSat:
         model = m
         solved = true
+        solvedPrefix = relaxed
       of zsUnknown:
         sawTimeout = true
       of zsUnsat:
@@ -18316,6 +18352,36 @@ proc runConcolicFlipBody(prog: SymexProgram, trace: seq[ChoiceNode],
              astId(ctx, g.lenTerm.raw): isRec = true
         if not isRec: growthsUsed.add g
       growthsUsed.add sp.alts[crossAlt].growths
+    # RFC-0016 WIN-F6 (hrv13h): minimal growth. Each grown container's count
+    # is lowered to the least the same query allows (`minimalGrowthCount`),
+    # in order, each one's least count then held for the next. A probe is
+    # one more `flipCheck` of the query that gave `model` (its prefix,
+    # `usedNegated`, the same per-check step bound and clock), with the count
+    # at most the bound asked; its SAT model replaces `model`. An UNKNOWN
+    # probe ends that container's descent with the model it had.
+    var held: seq[Z3Bool]
+    for g in growthsUsed:
+      let cur = int(model.evalInt(g.lenTerm))
+      if cur > g.recorded:
+        let lenTerm = g.lenTerm
+        let pre = solvedPrefix & held
+        let neg = usedNegated
+        var best = model
+        var cuts = 0
+        let probe = proc (bound: int): tuple[status: Z3Status, at: int] =
+          let (st, m, cut) = flipCheck(ctx, pre & @[lenTerm <= ctx.mkInt(bound)],
+            neg, settings, z3TimeoutMs, queryMemo)
+          if cut: inc cuts
+          if st == zsSat:
+            best = m
+            (st, int(m.evalInt(lenTerm)))
+          else: (st, 0)
+        let probes = minimalGrowthCount(g.recorded, cur, probe).probes
+        result.flipCounters.solvesRun += probes
+        result.flipCounters.growthProbes += probes
+        result.flipCounters.clockCuts += cuts
+        model = best
+      held.add(g.lenTerm == ctx.mkInt(int(model.evalInt(g.lenTerm))))
     result.materialized = materializeConcolicModel(model, trace, collected.drawVars,
       collected.drawOverrides, cappedLen,
       growthsUsed, collected.choices)

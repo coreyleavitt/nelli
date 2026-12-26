@@ -1956,17 +1956,17 @@ proc intBridgeEq(retSym, retVal: SymVal): Option[Z3Bool] =
             else: retSym.bv64.raw
   let ctx = retVal.zi.ctx
   if Z3_get_ast_kind(ctx.raw, raw) != Z3_APP_AST: return none(Z3Bool)
-  let app = Z3_to_app(ctx.raw, raw)
-  if Z3_get_app_num_args(ctx.raw, app) != 0:   # a constant (a numeral is no app)
+  if Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, raw)) != 0:   # a constant (a numeral is no app)
     return none(Z3Bool)
   let W = bvKindWidth(retSym.kind)
   let (lo, hi) =
     if retSym.signed: ("-" & $(1'u64 shl (W - 1)), $((1'u64 shl (W - 1)) - 1))
     elif W == 64: ("0", $high(uint64))
     else: ("0", $((1'u64 shl W) - 1))
-  let intSort = ctx.checkErr Z3_mk_int_sort(ctx.raw)
-  let loT = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw, lo.cstring, intSort))
-  let hiT = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw, hi.cstring, intSort))
+  let loT = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw, lo.cstring,
+                                                      ctx.checkErr Z3_mk_int_sort(ctx.raw)))
+  let hiT = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw, hi.cstring,
+                                                      ctx.checkErr Z3_mk_int_sort(ctx.raw)))
   let asBV = svIntToBV(retVal, retSym.kind)
   let same = case retSym.kind
              of svBV8: retSym.bv8 == asBV.bv8

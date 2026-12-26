@@ -194,39 +194,39 @@ proc moduleStemOf*(sym: NimNode): string =
   normalPath(moduleFileOf(sym, sym.lineInfoObj.filename))
     .extractFilename.changeFileExt("")
 
-var ownMemo {.compileTime.}: Table[string, int8]
-var sysMemo {.compileTime.}: Table[string, int8]
-var stdMemo {.compileTime.}: Table[string, int8]
-  ## 0 = absent, 1 = false, 2 = true: one hash per ask, and no key built.
+var ownMemo {.compileTime.}: seq[int8]
+var sysMemo {.compileTime.}: seq[int8]
+var stdMemo {.compileTime.}: seq[int8]
+  ## Keyed by `pathId` (check_scan.nim): 0 = absent, 1 = false, 2 = true.
   ## The path predicates below, per (predicate, path): each `in` is a substring
   ## search costing hundreds of VM loop iterations, asked of the same few paths
   ## by every routine the compile walk registers.
 
 proc isOwnRuntime(path: string): bool =
   ## Nelli's own engine, which pushes for its own reasons and is not the program.
-  let m = ownMemo.getOrDefault(path)
+  let m = ownMemo.memoGet(pathId(path))
   if m != 0: return m == 2
   result = "/nelli/smt/" in path or path.endsWith("/nelli/engine/markers.nim")
-  ownMemo[path] = if result: 2'i8 else: 1'i8
+  ownMemo.memoSet(pathId(path), result)
 
 proc isSystemFile(path: string): bool =
   ## Compiled before any user code, so no user's import reaches it.
-  let m = sysMemo.getOrDefault(path)
+  let m = sysMemo.memoGet(pathId(path))
   if m != 0: return m == 2
   let rel = libRelPath(path, configuredLibDir)
   result = rel == "system.nim" or rel.startsWith("system/") or
     path.endsWith("/lib/system.nim") or "/lib/system/" in path
-  sysMemo[path] = if result: 2'i8 else: 1'i8
+  sysMemo.memoSet(pathId(path), result)
 
 proc isStdlibFile(path: string): bool =
-  let m = stdMemo.getOrDefault(path)
+  let m = stdMemo.memoGet(pathId(path))
   if m != 0: return m == 2
   let rel = libRelPath(path, configuredLibDir)
   result = isSystemFile(path) or "/lib/pure/" in path or "/lib/std/" in path or
     "/lib/core/" in path or "/lib/impure/" in path or
     rel.startsWith("pure/") or rel.startsWith("std/") or
     rel.startsWith("core/") or rel.startsWith("impure/")
-  stdMemo[path] = if result: 2'i8 else: 1'i8
+  stdMemo.memoSet(pathId(path), result)
 
 proc isStdlibNode*(n: NimNode): bool =
   ## RFC-0016 PRC-STDROWS. `n` is a node of a file of the toolchain's `lib/`.

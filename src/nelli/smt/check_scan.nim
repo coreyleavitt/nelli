@@ -169,17 +169,50 @@ proc deviation*(st: CheckState): set[CheckOption] =
   ## The options on which the code differs from what the walker models.
   (st.maybeOff * defaultOn) + (st.maybeOn * defaultOff)
 
-var normalPaths {.compileTime.}: Table[string, string]
-  ## `normalPath` per path in the compile-time VM, where the character loop of
-  ## `replace` spends the iteration budget on every include of every world.
+var pathIds {.compileTime.}: Table[string, int]
+var pathStrs {.compileTime.}: seq[string]
+var pathNorms {.compileTime.}: seq[string]
+var pathRecent {.compileTime.}: array[8, int]
+var pathRecentAt {.compileTime.}: int
+  ## The path intern table of the compile-time VM. Every distinct path string
+  ## gets one int id (`pathIds` string -> id, `pathStrs` id -> string), and
+  ## the path memos are keyed by that id. The map is a bijection on the exact
+  ## strings given: an id answers for one string and a string has one id, so
+  ## a memo read through an id returns what the same memo keyed by the string
+  ## returned. The VM budget counts one iteration per BYTE of a string hash,
+  ## and a routine asks about the same few ~100 character paths dozens of
+  ## times, so `pathId` first compares the few recent ids' strings (a string
+  ## `==` is one VM op, no byte loop) and hashes only on a miss.
+
+proc pathId*(p: string): int =
+  for k in 0 ..< pathRecent.len:
+    let i = pathRecent[k]
+    if i < pathStrs.len and pathStrs[i] == p: return i
+  result = pathIds.getOrDefault(p, -1)
+  if result < 0:
+    result = pathStrs.len
+    pathIds[p] = result
+    pathStrs.add p
+    pathNorms.add ""
+  pathRecent[pathRecentAt] = result
+  pathRecentAt = (pathRecentAt + 1) mod pathRecent.len
+
+proc memoGet*(memo: var seq[int8]; id: int): int8 =
+  ## 0 = absent, 1 = false, 2 = true.
+  if id < memo.len: memo[id] else: 0'i8
+
+proc memoSet*(memo: var seq[int8]; id: int; v: bool) =
+  while memo.len <= id: memo.add 0'i8
+  memo[id] = if v: 2'i8 else: 1'i8
 
 proc normalPath*(p: string): string =
   ## For comparing: Windows reports `\\`. A file is READ by the path as the
   ## compiler reported it, never one rebuilt from this.
   when nimvm:
-    if p in normalPaths: return normalPaths[p]
+    let id = pathId(p)
+    if pathNorms[id].len > 0: return pathNorms[id]
     result = p.replace('\\', '/')
-    normalPaths[p] = result
+    pathNorms[id] = result   # "" stays "" and is recomputed: free
   else:
     result = p.replace('\\', '/')
 
@@ -768,7 +801,7 @@ proc isOwnSource*(path: string): bool =
   let p = normalPath(path)
   p == src & "/nelli.nim" or p.startsWith(src & "/nelli/")
 
-var libraryFileMemo {.compileTime.}: Table[string, int8]
+var libraryFileMemo {.compileTime.}: seq[int8]
 var libraryFileMemoDir {.compileTime.}: string
   ## `libraryFileMemo` holds the answers for this `libDir` alone (0 = absent,
   ## 1 = false, 2 = true): a new `libDir` empties it. One hash per ask.
@@ -790,12 +823,12 @@ proc isLibraryFile*(path: string; libDir = ""): bool =
   ## The stdlib and installed packages: not the program's own modules.
   ## RFC-0016 PRC-43: the stdlib is also whatever is under `libDir`.
   if libDir != libraryFileMemoDir:
-    libraryFileMemo.clear()
+    libraryFileMemo.setLen(0)
     libraryFileMemoDir = libDir
-  let m = libraryFileMemo.getOrDefault(path)
+  let m = libraryFileMemo.memoGet(pathId(path))
   if m != 0: return m == 2
   result = isLibraryFileRaw(path, libDir)
-  libraryFileMemo[path] = if result: 2'i8 else: 1'i8
+  libraryFileMemo.memoSet(pathId(path), result)
 
 const stdlibDirs = ["pure", "core", "arch", "pure/collections",
                     "pure/concurrency", "pure/unidecode", "impure", "wrappers",

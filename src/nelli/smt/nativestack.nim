@@ -114,7 +114,7 @@ proc scrubChunks(n: int) {.noinline.} =
   while i < a.len:
     a[i] = 0
     inc i
-  i = 0
+  i = 0 # precaution only; see `scrubStackTail`
   if n > 1: scrubChunks(n - 1)
 
 proc scrubStackBelow*() {.noinline.} =
@@ -141,9 +141,15 @@ proc scrubStackTail() {.noinline.} =
   ## the routine's frame lands. This frame holds nothing but zeros, so
   ## called right after it the region reads zero from the caller's frame
   ## down.
-  ## The loop counter is a volatile local reset to zero at the end: a
-  ## counter left at its final value would sit in the topmost slot, which is
-  ## the first one a routine's own frame lands on.
+  ## The loop counter is reset to zero at the end as a precaution, and the
+  ## reset has no observable effect in the suites' build: the counter is a
+  ## volatile stack slot, and in the generated C (`-O0`) it sits at the LOW
+  ## end of this frame (rbp-0x2008, below the array, which ends at rbp), 8 KB
+  ## under the caller. The first slot a routine's own frame uses (rbp-8) is
+  ## array, already zero, and a routine with a frame of 8 KB or more would
+  ## also meet this frame's TFrame record (rbp-0x2040), which is not zero.
+  ## `tsymex_0016_int43_s5_scrub` pins the first slot reading zero; removing
+  ## the reset leaves it and `w1d3_undefined` green. It costs one store.
   var a {.volatile.}: array[replayScrubChunk div 2, int]
   var i {.volatile.} = 0
   while i < a.len:

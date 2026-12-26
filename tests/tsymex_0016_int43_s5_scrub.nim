@@ -15,6 +15,7 @@ import nelli
 import nelli/symex
 import nelli/smt/[types, dsl, runtime, canonicalize, replayproc]
 import nelli/engine/types
+import nelli/smt/nativestack
 import ./s8cu_helpers
 
 proc depth(n: int): int =
@@ -30,6 +31,25 @@ proc sutDeepThenWritten() =
   var y {.noinit.}: int
   y = 5
   if k == 10 and y == 5: symexTarget("w")
+
+proc dirty(n: int): int {.noinline.} =
+  ## Fills the frames below the caller with a nonzero pattern.
+  var a {.volatile.}: array[512, int]
+  var i {.volatile.} = 0
+  while i < a.len:
+    a[i] = 0x5555
+    inc i
+  if n > 0: dirty(n - 1) + a[3] else: a[7]
+
+proc readOneSlot(): int {.noinline.} =
+  ## A routine whose only local is an unwritten slot: it lands on the first
+  ## word under the caller, which the scrub must leave zero.
+  var x {.noinit, volatile.}: int
+  x
+
+proc scrubThenRead(): int {.noinline.} =
+  scrubReplayStack()
+  readOneSlot()
 
 suite "INT-43 slice 5: the replay child scrubs its own frames":
   test "version floor":
@@ -50,3 +70,7 @@ suite "INT-43 slice 5: the replay child scrubs its own frames":
     check r.status == sxSat
     check r.soundness.witnessUndefined == {}
     check r.trusted
+
+  test "the first slot under the scrub reads zero (no loop counter left)":
+    check dirty(40) != 0
+    check scrubThenRead() == 0

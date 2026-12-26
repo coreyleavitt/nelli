@@ -6884,7 +6884,7 @@ cells = []
 pins = ["tsymex_0016_win_f3b_unknown", "tsymex_0016_win_f3b_ifreen", "tsymex_0016_win_f3b_dfbare"]
 
 [[row]]
-id = "WIN-F3d"
+id = "WIN-F3h"
 table = "5.8c"
 title = "modSign (`tsymex_0016_prc41_libm_sym`) is refuted but spends 165 to 278.7 s on Z3 4.13.4 against the suite's 70 s clock"
 class = "precision (a verdict decided correctly, past its clock)"

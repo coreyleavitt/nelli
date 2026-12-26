@@ -10160,6 +10160,8 @@ Committed 853f97c2. Runs launched at that sha on eos, labels f3bz-sc (c, 5.1) an
 
 ## 2026-12-25 -- WIN-F3b part 3: dfBare and iFreeN pinned by mutation, row closed; WIN-F3d opened (walker 1028, a placeholder)
 
+(Integration note: this WIN-F3d, the modSign row, is WIN-F3h in the worklist. wip/w6-win opened a different WIN-F3d, the scalar-key sampling limit, on 2026-12-24; the later id was renamed when the two branches merged. The pin file keeps its name, `tests/tsymex_0016_win_f3d_modsign.nim`.)
+
 Branch wip/w6-f3b (not pushed). Row WIN-F3b is closed with three pins: win_f3b_unknown (modFree), win_f3b_ifreen (iFreeN), win_f3b_dfbare (dfBare, dfG8, dfL). New open row WIN-F3d (modSign, `tsymex_0016_prc41_libm_sym`): the verdict is refuted but takes 165 to 278.7 s on 4.13.4 against a 70 s clock, spent outside Z3; it is owned by WIN-F6's integration. Its precise `sxUnsat` inside 70 s is open work, not accepted; the registered pin `tsymex_0016_win_f3d_modsign` holds only the never-`sxSat` invariant.
 
 Fixes after the audits at 6e39e72c: `int2bvReadBack` and `plainBv2Int` take owned Z3AnyAst handles, the int2bv decl kind is probed per `bvTermToZ3Int` call (the threadvar is gone), `padOf` compares `astId` rather than a cast pointer, and the strtwins pins name `beSolverUndef`.

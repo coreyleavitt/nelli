@@ -1,4 +1,5 @@
-## RFC-0016 WIN-F3d (open). `modSign` of `tsymex_0016_prc41_libm_sym`
+## RFC-0016 WIN-F3h (open; opened on wip/w6-f3b as WIN-F3d, renamed at
+## integration because wip/w6-win had opened its own WIN-F3d). `modSign` of `tsymex_0016_prc41_libm_sym`
 ## (`r = a mod b`, then `r == r and r != 0.0 and signbit(r) != signbit(a)`):
 ## the label is unreachable (C fmod's result has the dividend's sign), and
 ## Z3 decides that, but the walker spends 165 s (eos) to 278.7 s (local) on
@@ -25,7 +26,7 @@ proc modSign(a, b: float) =
   let r = a mod b
   if r == r and r != 0.0 and signbit(r) != signbit(a): symexTarget("hit")
 
-suite "WIN-F3d: modSign (open)":
+suite "WIN-F3h: modSign (open)":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 1028
   test "the unreachable sign shape is never reported sat":

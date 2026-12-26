@@ -376,7 +376,7 @@ run_one() {
   # The universe test in the PARALLEL set (a filtered shard) sees a partial
   # directory; it gets none, as before K1a-last.
   if [ "$name" = "$universe_name" ] && [ "${universe_joined:-0}" != 1 ]; then unset NELLI_PIN_DIR; fi
-  local t0=$EPOCHREALTIME
+  local t0=$EPOCHREALTIME peak_kb=-
   # Peak memory of the test's largest process (the compiler or the test
   # binary), a sidecar like .times: `<kB> <backend> <file>` in <outlog>.rss.
   # A hosted runner has 16 GB for -j 4 concurrent builds, and a compile that
@@ -391,6 +391,7 @@ run_one() {
     python3 -I scripts/peak-rss.py "$rss_tmp" scripts/dt-bounded.sh "$b" "$f" "$t" >"$stdout_tmp" 2>"$stderr_tmp"
     rc=$?
     awk -v bk="$b" -v f="$f" '$1 ~ /^[0-9]+$/ { printf "%s %s %s\n", $1, bk, f }' "$rss_tmp" >> "$outlog.rss"
+    peak_kb="$(awk '$1 ~ /^[0-9]+$/ { print $1; exit }' "$rss_tmp")"; peak_kb="${peak_kb:--}"
     rm -f "$rss_tmp"
   else
     scripts/dt-bounded.sh "$b" "$f" "$t" >"$stdout_tmp" 2>"$stderr_tmp"
@@ -430,6 +431,9 @@ run_one() {
     } > "$warn_dir/$b.$name"
   fi
   rm -f "$stderr_tmp"
+  # Progress to the job log (stderr: stdout is the outlog). A runner killed
+  # mid-sweep leaves no artifact, so this is the only record of what finished.
+  printf 'sweep: done rc=%s %s %s peak_rss_kb=%s %s\n' "$rc" "$b" "$f" "$peak_kb" "$(date -u +%H:%M:%S)" >&2
   echo "$rc $b $f $warn_n"
 }
 export -f run_one

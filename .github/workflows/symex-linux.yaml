@@ -121,8 +121,12 @@ jobs:
           # this shard's slice, so the shard fails on a red test outside the
           # allowlist or an allowlisted test that now passes. The `gate` job
           # keeps the whole-suite checks (missing results, typos).
+          # Memory evidence in the job log (survives a runner kill).
+          scripts/ci-mem-sampler.sh 10 &
+          sampler=$!
           scripts/sweep.sh --host --derive -j 4 -f "$regex" "$RUNNER_TEMP/sweep/shard-$SHARD.log"
           rc=$?
+          kill "$sampler" 2>/dev/null || true
           {
             echo "### shard $SHARD: $(( (SECONDS - start) / 60 )) min $(( (SECONDS - start) % 60 )) s"
             echo '```'
